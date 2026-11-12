@@ -53,7 +53,7 @@ elif sys.argv[1] == "publish":
     staged = set(output("git", "diff", "--cached", "--name-only").splitlines())
     assert staged and staged <= expected
     run("git", "diff", "--cached", "--check")
-    run("git", "commit", "-m", "Always exclude core dump files from backups")
+    run("git", "commit", "-m", "Exclude Firefox default-release profile from backups")
     run("git", "push", "origin", "master")
     run("git", "status", "--short")
     run("git", "log", "-1", "--oneline")
