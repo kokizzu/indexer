@@ -838,12 +838,18 @@ func isPermissionErr(err error) bool {
 	return errors.Is(err, os.ErrPermission) || strings.Contains(strings.ToLower(err.Error()), "permission denied")
 }
 
-const backupExcludedFirefoxProfile = ".mozilla/firefox/7ar5s7y5.default-release"
+var backupExcludedSubtrees = [...]string{
+	".mozilla/firefox/7ar5s7y5.default-release",
+	".codex/sessions",
+}
 
 func backupPathExcluded(path string, excludes []string) bool {
 	path = filepath.Clean(path)
-	if strings.Contains("/"+filepath.ToSlash(path)+"/", "/"+backupExcludedFirefoxProfile+"/") {
-		return true
+	normalized := "/" + filepath.ToSlash(path) + "/"
+	for _, subtree := range backupExcludedSubtrees {
+		if strings.Contains(normalized, "/"+subtree+"/") {
+			return true
+		}
 	}
 	for _, component := range strings.Split(path, string(os.PathSeparator)) {
 		if component == ".git" {
@@ -896,8 +902,10 @@ func backupRsyncExcludeArgs(raw []string) []string {
 	}
 	// A basename pattern excludes Git metadata at every depth, including worktrees.
 	add(".git")
-	add(backupExcludedFirefoxProfile)
-	add(backupExcludedFirefoxProfile + "/***")
+	for _, subtree := range backupExcludedSubtrees {
+		add(subtree)
+		add(subtree + "/***")
+	}
 	for _, exclude := range excludes {
 		add(exclude)
 		if !strings.ContainsAny(exclude, "*?[") {
