@@ -392,6 +392,8 @@ func (d *Domain) BackupRun() (model.ActionResponse, error) {
 	for _, pattern := range backupRsyncExcludeArgs(d.Cfg.ExcludeSources) {
 		args = append(args, "--exclude", pattern)
 	}
+	// Keep directories named core traversable, but omit core dump files at any depth.
+	args = append(args, "--filter=+ core/", "--exclude=core")
 	args = append(args, sources...)
 	args = append(args, d.Cfg.BackupTarget)
 	cmd := exec.CommandContext(ctx, "rsync", args...)
@@ -844,6 +846,11 @@ func backupPathExcluded(path string, excludes []string) bool {
 		}
 	}
 	base := filepath.Base(path)
+	if base == "core" {
+		if info, err := os.Lstat(path); err == nil && !info.IsDir() {
+			return true
+		}
+	}
 	for _, pattern := range excludes {
 		if pattern == "" {
 			continue

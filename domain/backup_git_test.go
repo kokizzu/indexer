@@ -9,12 +9,12 @@ import (
 	"indexer/conf"
 )
 
-func TestBackupAlwaysExcludesGitMetadata(t *testing.T) {
+func TestBackupAlwaysExcludesGitMetadataAndCoreDumps(t *testing.T) {
 	base := t.TempDir()
 	source := filepath.Join(base, "source")
 	target := filepath.Join(base, "target")
-	keep := []string{"main.go", ".gitignore", ".github/workflows/test.yml", "nested/not.git/data"}
-	omit := []string{".git/config", "nested/repo/.git/objects/data", "worktree/.git"}
+	keep := []string{"main.go", ".gitignore", ".github/workflows/test.yml", "nested/not.git/data", "core.go", "library/core/data"}
+	omit := []string{".git/config", "nested/repo/.git/objects/data", "worktree/.git", "core", "nested/core", "library/core/core"}
 	for _, rel := range append(append([]string{}, keep...), omit...) {
 		path := filepath.Join(source, rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -30,7 +30,7 @@ func TestBackupAlwaysExcludesGitMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	if estimate.SourceSize != int64(len(keep)*4) {
-		t.Errorf("source size=%d, want %d (Git metadata must be excluded)", estimate.SourceSize, len(keep)*4)
+		t.Errorf("source size=%d, want %d (Git metadata and core dumps must be excluded)", estimate.SourceSize, len(keep)*4)
 	}
 	if _, err := exec.LookPath("rsync"); err != nil {
 		t.Fatal("rsync required for backup exclusion verification")
@@ -45,8 +45,19 @@ func TestBackupAlwaysExcludesGitMetadata(t *testing.T) {
 	}
 	for _, rel := range omit {
 		if _, err := os.Lstat(backupTargetPath(target, filepath.Join(source, rel))); !os.IsNotExist(err) {
-			t.Errorf("Git metadata copied: %s (%v)", rel, err)
+			t.Errorf("excluded file copied: %s (%v)", rel, err)
 		}
+	}
+}
+
+func TestBackupExcludesExplicitCoreSource(t *testing.T) {
+	root := t.TempDir()
+	core := filepath.Join(root, "core")
+	if err := os.WriteFile(core, []byte("dump"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !backupPathExcluded(core, nil) {
+		t.Fatal("explicit core file source was not excluded")
 	}
 }
 

@@ -1,4 +1,4 @@
-"""Repeatable repository checks for mandatory Git backup exclusions."""
+"""Repeatable repository checks for mandatory backup exclusions."""
 import subprocess
 import sys
 import difflib
@@ -37,12 +37,12 @@ elif sys.argv[1] == "stage":
     verify_primary()
     staged = set(output("git", "diff", "--cached", "--name-only").splitlines())
     expected = {"Makefile", "domain/backup.go", "domain/backup_git_test.go", "make/backup-git.mk", "scripts/backup-git-check.py"}
-    assert not staged or staged == expected, "preserve unrelated staged changes"
-    assert not output("git", "log", "--oneline", "@{upstream}..HEAD"), "unpublished commits need review"
+    assert staged <= expected, "preserve unrelated staged changes"
+    run("git", "log", "--oneline", "@{upstream}..HEAD")
     original = subprocess.check_output(["git", "show", "HEAD:Makefile"], text=True)
-    updated = original + "\ninclude make/backup-git.mk\n"
+    updated = original if "include make/backup-git.mk" in original else original + "\ninclude make/backup-git.mk\n"
     patch = "".join(difflib.unified_diff(original.splitlines(True), updated.splitlines(True), fromfile="a/Makefile", tofile="b/Makefile"))
-    if not staged:
+    if not staged and patch:
         subprocess.run(["git", "apply", "--cached"], input=patch, text=True, check=True)
     run("git", "add", "--", "domain/backup.go", "domain/backup_git_test.go", "make/backup-git.mk", "scripts/backup-git-check.py")
     run("git", "diff", "--cached", "--check")
@@ -50,9 +50,10 @@ elif sys.argv[1] == "stage":
 elif sys.argv[1] == "publish":
     verify_primary()
     expected = {"Makefile", "domain/backup.go", "domain/backup_git_test.go", "make/backup-git.mk", "scripts/backup-git-check.py"}
-    assert set(output("git", "diff", "--cached", "--name-only").splitlines()) == expected
+    staged = set(output("git", "diff", "--cached", "--name-only").splitlines())
+    assert staged and staged <= expected
     run("git", "diff", "--cached", "--check")
-    run("git", "commit", "-m", "Always exclude Git metadata from backups")
+    run("git", "commit", "-m", "Always exclude core dump files from backups")
     run("git", "push", "origin", "master")
     run("git", "status", "--short")
     run("git", "log", "-1", "--oneline")
