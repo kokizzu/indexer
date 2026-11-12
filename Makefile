@@ -52,3 +52,5 @@ gen-views:
 
 verify-dependency-security:
 	bash ./scripts/verify-dependency-security.sh
+
+include make/backup-git.mk

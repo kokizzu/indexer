@@ -838,6 +838,11 @@ func isPermissionErr(err error) bool {
 
 func backupPathExcluded(path string, excludes []string) bool {
 	path = filepath.Clean(path)
+	for _, component := range strings.Split(path, string(os.PathSeparator)) {
+		if component == ".git" {
+			return true
+		}
+	}
 	base := filepath.Base(path)
 	for _, pattern := range excludes {
 		if pattern == "" {
@@ -877,6 +882,8 @@ func backupRsyncExcludeArgs(raw []string) []string {
 		seen[pattern] = struct{}{}
 		out = append(out, pattern)
 	}
+	// A basename pattern excludes Git metadata at every depth, including worktrees.
+	add(".git")
 	for _, exclude := range excludes {
 		add(exclude)
 		if !strings.ContainsAny(exclude, "*?[") {
