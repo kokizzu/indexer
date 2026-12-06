@@ -644,3 +644,48 @@ func TestLoadBackupStatusBackfillsOldMissingBackupAt(t *testing.T) {
 		t.Fatalf("expected last backup start fallback: %#v", status)
 	}
 }
+
+func TestBackupArtifactExclusions(t *testing.T) {
+	if _, err := exec.LookPath("rsync"); err != nil {
+		t.Fatal("rsync required for artifact exclusion verification")
+	}
+	base := t.TempDir()
+	source := filepath.Join(base, "source")
+	target := filepath.Join(base, "target")
+	rels := []string{"hatrie_cache/recovery-artifacts", "tacticduar/.artifacts", "music-yt-ops/auto"}
+	excludes := []string{}
+	for _, rel := range rels {
+		excluded := filepath.Join(source, rel)
+		excludes = append(excludes, excluded)
+		for _, dir := range []string{excluded, excluded + "-keep"} {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "sentinel"), []byte("data"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	dom := New(conf.Config{Password: "test", BackupSources: []string{source}, ExcludeSources: excludes, BackupTarget: target})
+	estimate, err := dom.BackupEstimate(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if estimate.SourceSize != 12 {
+		t.Fatalf("included bytes=%d, want 12", estimate.SourceSize)
+	}
+	if _, err := dom.BackupRun(); err != nil {
+		t.Fatal(err)
+	}
+	for _, excluded := range excludes {
+		if _, err := os.Lstat(backupTargetPath(target, excluded)); !os.IsNotExist(err) {
+			t.Fatalf("excluded path copied: %s (%v)", excluded, err)
+		}
+		if _, err := os.Stat(backupTargetPath(target, excluded+"-keep/sentinel")); err != nil {
+			t.Fatalf("neighbor was excluded: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(excluded, "sentinel")); err != nil {
+			t.Fatalf("source changed: %v", err)
+		}
+	}
+}

@@ -4,3 +4,4 @@ backup/
 indexer
 tmp/
 .idea
+build/

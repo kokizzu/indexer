@@ -54,3 +54,19 @@ verify-dependency-security:
 	bash ./scripts/verify-dependency-security.sh
 
 include make/backup-git.mk
+
+.PHONY: backup-artifacts-status backup-artifacts-test backup-artifacts-plan
+backup-artifacts-status:
+	python3 scripts/artifact-backup-maintenance.py status
+backup-artifacts-test:
+	python3 scripts/artifact-backup-maintenance.py test
+backup-artifacts-plan:
+	python3 scripts/artifact-backup-maintenance.py plan
+
+.PHONY: backup-artifacts-plan-root
+backup-artifacts-plan-root:
+	sudo -n python3 scripts/artifact-backup-maintenance.py plan
+
+.PHONY: backup-artifacts-verify
+backup-artifacts-verify:
+	python3 scripts/artifact-backup-maintenance.py verify
