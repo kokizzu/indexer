@@ -2,6 +2,7 @@ services:
   clickhouse:
     image: clickhouse/clickhouse-server:latest
     container_name: indexer-clickhouse
+    restart: unless-stopped
     ports:
       - "8127:8123"
       - "9006:9000"

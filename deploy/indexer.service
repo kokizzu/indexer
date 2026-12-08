@@ -1,0 +1,13 @@
+[Unit]
+Description=Indexer web and search service
+
+[Service]
+Type=exec
+WorkingDirectory=%h/go/src/indexer
+ExecStart=%h/go/bin/indexer web
+Environment=PATH=%h/go/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

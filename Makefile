@@ -54,6 +54,7 @@ verify-dependency-security:
 	bash ./scripts/verify-dependency-security.sh
 
 include make/backup-git.mk
+include make/user-service.mk
 
 .PHONY: backup-artifacts-status backup-artifacts-test backup-artifacts-plan
 backup-artifacts-status:

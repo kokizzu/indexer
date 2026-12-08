@@ -455,6 +455,28 @@ make cli-search q="kensei"
 make svelte-watch
 ```
 
+### Local systemd user service
+
+From the checkout at `~/go/src/indexer`, run `make install-user-service` to build
+`~/go/bin/indexer` and enable and start `indexer.service` for your user. Keep
+the built Svelte assets in the checkout. Run `make svelte-build` after frontend
+changes before restarting the service.
+
+The service uses the checkout as its working directory so Indexer loads
+`.env`, `.env.override`, and the web assets through its usual paths. The default
+ClickHouse HTTP endpoint is `127.0.0.1:8127`, and local Compose keeps its data in
+`_tmpdb/var_lib_clickhouse`. The user account needs access to the configured
+ClickHouse server and, for automatic local container startup, its Docker daemon.
+The unit starts when the user systemd manager starts.
+
+```sh
+systemctl --user start indexer
+systemctl --user restart indexer
+systemctl --user stop indexer
+systemctl --user status indexer
+journalctl --user -u indexer
+```
+
 ## Notes
 
 - File-management actions are protected by the local password loaded from `.env.override` when present, otherwise `.env`.
