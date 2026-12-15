@@ -388,7 +388,7 @@ func (d *Domain) BackupRun() (model.ActionResponse, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 24*time.Hour)
 	defer cancel()
-	args := []string{"-a", "--force", "--no-owner", "--no-group", "--relative"}
+	args := []string{"-a", "--no-specials", "--force", "--no-owner", "--no-group", "--relative"}
 	for _, pattern := range backupRsyncExcludeArgs(d.Cfg.ExcludeSources) {
 		args = append(args, "--exclude", pattern)
 	}

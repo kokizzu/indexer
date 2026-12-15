@@ -115,6 +115,7 @@ Frontend notes:
 - [x] Show largest estimate rows.
 - [x] Apply estimate row limiting after sorting.
 - [x] Run backups incrementally with `rsync`.
+- [x] Skip Unix sockets and named pipes regardless of filename. Reinstall the backup helper with `make install-backup-sudoers` after upgrading.
 - [x] Preserve original directory structure under the backup target.
 - [x] Apply `EXCLUDE_SOURCES` to estimate and backup.
 - [x] Add backup run elapsed duration to API response.
