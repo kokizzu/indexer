@@ -3,7 +3,9 @@
 import json, os, pathlib, stat, subprocess, sys, hashlib, time, re
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 REL=['hatrie_cache/recovery-artifacts','tacticduar/.artifacts','music-yt-ops/auto']
-BASE=pathlib.Path('/mnt/team512/popos-backup/home/kyz/go/src')
+MOUNT=pathlib.Path('/media/kyz/sshglashtor')
+BACKUP=MOUNT/'popos-backup'
+BASE=BACKUP/'home/kyz/go/src'
 PLAN=ROOT/'tmp/artifact-backup-cleanup.json'
 ERRORS=[]
 def run(args): subprocess.run(args,check=True,cwd=ROOT)
@@ -22,9 +24,15 @@ def inventory():
  return sorted(rows,key=lambda r:r['path'])
 def digest(rows):return hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest()
 mode=sys.argv[1]
+if mode in ('status','plan','verify'):
+ run(['findmnt','--mountpoint',str(MOUNT),'-t','fuse.sshfs','-o','TARGET,FSTYPE'])
+ print('Backup directory:',BACKUP)
+ if not BASE.is_dir() or BASE.resolve()!=BASE:
+  message=f'Backup source tree unavailable or redirected: {BASE}'
+  if mode!='status': raise SystemExit(message)
+  print(message)
 if mode=='status':
  run(['git','status','--short']);run(['git','branch','--show-current'])
- run(['findmnt','--target',str(BASE),'-o','SOURCE,TARGET,FSTYPE,OPTIONS'])
  subprocess.run(['ps','-C','indexer,rsync,air','-o','pid,comm'],check=False)
 elif mode=='test':
  run(['go','test','./domain','-run','TestBackup|TestNextDailyBackupTime','-count=1','-v'])
@@ -55,7 +63,7 @@ elif mode=='verify':
  for x in sources:
   if x not in existing:print('Source currently absent; exclusion retained for future:',x)
  assert existing, 'no existing sources for dry-run'
- args+=existing+[str(BASE.parents[3])]
+ args+=existing+[str(BACKUP)]
  result=subprocess.run(args,capture_output=True,text=True,check=False)
  if result.returncode:raise SystemExit(result.stderr)
  assert not any(rel in result.stdout for rel in REL+['indexer/_tmpdb']),result.stdout
