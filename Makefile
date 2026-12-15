@@ -38,6 +38,10 @@ svelte-watch:
 svelte-build:
 	cd svelte && npm run build
 
+.PHONY: svelte-progress-check
+svelte-progress-check:
+	node scripts/check-progress.cjs
+
 test:
 	go test ./...
 

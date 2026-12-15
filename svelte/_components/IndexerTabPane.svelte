@@ -177,15 +177,20 @@
   <div class="card">
     <div class="cardInner">
       <h2>Per Root Progress</h2>
-      <div class="progressGrid">
-        {#if !status.mounts?.length}
-          <div class="empty">No mounted root progress yet</div>
-        {:else}
+      {#if !status.mounts?.length}
+        <div class="empty">No mounted root progress yet</div>
+      {:else}
+        <div class="progressGrid" role="group" aria-label="Mount summaries">
           {#each status.mounts || [] as mount}
             <div class="mountCard">
               <div><strong>{mount.mountPoint || '(unknown)'}</strong> <span class="mono">{Number(mount.progressPct || 0).toFixed(2)}%</span></div>
               <div class="progressBar" style="margin:6px 0 8px"><div class="progressFill" style={`width:${Number(mount.progressPct || 0).toFixed(2)}%`}></div></div>
-              {#each mount.roots || [] as root}
+            </div>
+          {/each}
+        </div>
+        <div class="progressGrid" role="group" aria-label="Roots">
+          {#each status.mounts as mount}
+            {#each mount.roots || [] as root}
                 <div class="rootCard">
                   <div><span class="pill">{root.kind || ''}</span>{root.path || ''}</div>
                   <div class="mono" style="color:var(--muted); margin-top:3px">
@@ -193,11 +198,10 @@
                   </div>
                   <div class="progressBar" style="margin-top:4px"><div class="progressFill" style={`width:${Number(root.progressPct || 0).toFixed(2)}%`}></div></div>
                 </div>
-              {/each}
-            </div>
+            {/each}
           {/each}
-        {/if}
-      </div>
+        </div>
+      {/if}
     </div>
   </div>
 </section>

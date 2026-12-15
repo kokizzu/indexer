@@ -7758,9 +7758,10 @@ ${component_stack}
   var root_23 = from_html(`<option> </option>`);
   var root_5 = from_html(`<pre> </pre>`);
   var root_62 = from_html(`<div class="empty">No mounted root progress yet</div>`);
-  var root_92 = from_html(`<div class="rootCard"><div><span class="pill"> </span> </div> <div class="mono" style="color:var(--muted); margin-top:3px"><!> / <!></div> <div class="progressBar" style="margin-top:4px"><div class="progressFill"></div></div></div>`);
-  var root_82 = from_html(`<div class="mountCard"><div><strong> </strong> <span class="mono"> </span></div> <div class="progressBar" style="margin:6px 0 8px"><div class="progressFill"></div></div> <!></div>`);
-  var root_18 = from_html(`<section id="tab-indexer"><section class="hero"><div class="card"><div class="cardInner"><h1>Indexer</h1> <p>Local media indexer for video libraries. Search is built from folder names and video filenames, with resumable mount-aware reindex and safe local file operations.</p> <div class="row" style="margin-top:14px"><button> </button> <select multiple="" size="5" style="min-width:340px"></select></div> <div class="progressWrap"><div class="progressBar"><div class="progressFill"></div></div> <div class="progressMeta"> </div></div> <div class="heroMeta"><div class="metric"><div class="metricLabel">Workers</div><div class="metricValue"> </div></div> <div class="metric"><div class="metricLabel">Roots</div><div class="metricValue"> </div></div> <div class="metric"><div class="metricLabel">Files / Dirs</div><div class="metricValue"> </div></div> <div class="metric"><div class="metricLabel">Indexed Size</div><div class="metricValue"></div></div> <div class="metric"><div class="metricLabel">Duration</div><div class="metricValue mono"> </div></div></div></div></div> <div class="card"><div class="cardInner"><h2>Status</h2> <div class="statusBox"><!></div></div></div></section> <div class="card"><div class="cardInner"><h2>Per Root Progress</h2> <div class="progressGrid"><!></div></div></div></section>`);
+  var root_82 = from_html(`<div class="mountCard"><div><strong> </strong> <span class="mono"> </span></div> <div class="progressBar" style="margin:6px 0 8px"><div class="progressFill"></div></div></div>`);
+  var root_102 = from_html(`<div class="rootCard"><div><span class="pill"> </span> </div> <div class="mono" style="color:var(--muted); margin-top:3px"><!> / <!></div> <div class="progressBar" style="margin-top:4px"><div class="progressFill"></div></div></div>`);
+  var root_73 = from_html(`<div class="progressGrid" role="group" aria-label="Mount summaries"></div> <div class="progressGrid" role="group" aria-label="Roots"></div>`, 1);
+  var root_18 = from_html(`<section id="tab-indexer"><section class="hero"><div class="card"><div class="cardInner"><h1>Indexer</h1> <p>Local media indexer for video libraries. Search is built from folder names and video filenames, with resumable mount-aware reindex and safe local file operations.</p> <div class="row" style="margin-top:14px"><button> </button> <select multiple="" size="5" style="min-width:340px"></select></div> <div class="progressWrap"><div class="progressBar"><div class="progressFill"></div></div> <div class="progressMeta"> </div></div> <div class="heroMeta"><div class="metric"><div class="metricLabel">Workers</div><div class="metricValue"> </div></div> <div class="metric"><div class="metricLabel">Roots</div><div class="metricValue"> </div></div> <div class="metric"><div class="metricLabel">Files / Dirs</div><div class="metricValue"> </div></div> <div class="metric"><div class="metricLabel">Indexed Size</div><div class="metricValue"></div></div> <div class="metric"><div class="metricLabel">Duration</div><div class="metricValue mono"> </div></div></div></div></div> <div class="card"><div class="cardInner"><h2>Status</h2> <div class="statusBox"><!></div></div></div></section> <div class="card"><div class="cardInner"><h2>Per Root Progress</h2> <!></div></div></section>`);
   function IndexerTabPane($$anchor, $$props) {
     push($$props, false);
     const $activeTab = () => store_get(activeTab, "$activeTab", $$stores);
@@ -7988,17 +7989,16 @@ ${component_stack}
     reset(section_1);
     var div_21 = sibling(section_1, 2);
     var div_22 = child(div_21);
-    var div_23 = sibling(child(div_22), 2);
-    var node_1 = child(div_23);
+    var node_1 = sibling(child(div_22), 2);
     {
       var consequent_2 = ($$anchor2) => {
-        var div_24 = root_62();
-        append($$anchor2, div_24);
+        var div_23 = root_62();
+        append($$anchor2, div_23);
       };
       var alternate_1 = ($$anchor2) => {
-        var fragment_1 = comment();
-        var node_2 = first_child(fragment_1);
-        each(node_2, 1, () => (get2(status), untrack(() => get2(status).mounts || [])), index, ($$anchor3, mount2) => {
+        var fragment_1 = root_73();
+        var div_24 = first_child(fragment_1);
+        each(div_24, 5, () => (get2(status), untrack(() => get2(status).mounts || [])), index, ($$anchor3, mount2) => {
           var div_25 = root_82();
           var div_26 = child(div_25);
           var strong = child(div_26);
@@ -8011,37 +8011,6 @@ ${component_stack}
           var div_27 = sibling(div_26, 2);
           var div_28 = child(div_27);
           reset(div_27);
-          var node_3 = sibling(div_27, 2);
-          each(node_3, 1, () => (get2(mount2), untrack(() => get2(mount2).roots || [])), index, ($$anchor4, root15) => {
-            var div_29 = root_92();
-            var div_30 = child(div_29);
-            var span_1 = child(div_30);
-            var text_13 = child(span_1, true);
-            reset(span_1);
-            var text_14 = sibling(span_1, 1, true);
-            reset(div_30);
-            var div_31 = sibling(div_30, 2);
-            var node_4 = child(div_31);
-            html(node_4, () => (deep_read_state(formatBytesHtml), get2(root15), untrack(() => formatBytesHtml(get2(root15).processedBytes || 0))));
-            var node_5 = sibling(node_4, 2);
-            html(node_5, () => (deep_read_state(formatBytesHtml), get2(root15), untrack(() => formatBytesHtml(get2(root15).totalBytes || 0))));
-            reset(div_31);
-            var div_32 = sibling(div_31, 2);
-            var div_33 = child(div_32);
-            reset(div_32);
-            reset(div_29);
-            template_effect(
-              ($0) => {
-                set_text(text_13, (get2(root15), untrack(() => get2(root15).kind || "")));
-                set_text(text_14, (get2(root15), untrack(() => get2(root15).path || "")));
-                set_style(div_33, $0);
-              },
-              [
-                () => (get2(root15), untrack(() => `width:${Number(get2(root15).progressPct || 0).toFixed(2)}%`))
-              ]
-            );
-            append($$anchor4, div_29);
-          });
           reset(div_25);
           template_effect(
             ($0, $1) => {
@@ -8056,6 +8025,44 @@ ${component_stack}
           );
           append($$anchor3, div_25);
         });
+        reset(div_24);
+        var div_29 = sibling(div_24, 2);
+        each(div_29, 5, () => (get2(status), untrack(() => get2(status).mounts)), index, ($$anchor3, mount2) => {
+          var fragment_2 = comment();
+          var node_2 = first_child(fragment_2);
+          each(node_2, 1, () => (get2(mount2), untrack(() => get2(mount2).roots || [])), index, ($$anchor4, root15) => {
+            var div_30 = root_102();
+            var div_31 = child(div_30);
+            var span_1 = child(div_31);
+            var text_13 = child(span_1, true);
+            reset(span_1);
+            var text_14 = sibling(span_1, 1, true);
+            reset(div_31);
+            var div_32 = sibling(div_31, 2);
+            var node_3 = child(div_32);
+            html(node_3, () => (deep_read_state(formatBytesHtml), get2(root15), untrack(() => formatBytesHtml(get2(root15).processedBytes || 0))));
+            var node_4 = sibling(node_3, 2);
+            html(node_4, () => (deep_read_state(formatBytesHtml), get2(root15), untrack(() => formatBytesHtml(get2(root15).totalBytes || 0))));
+            reset(div_32);
+            var div_33 = sibling(div_32, 2);
+            var div_34 = child(div_33);
+            reset(div_33);
+            reset(div_30);
+            template_effect(
+              ($0) => {
+                set_text(text_13, (get2(root15), untrack(() => get2(root15).kind || "")));
+                set_text(text_14, (get2(root15), untrack(() => get2(root15).path || "")));
+                set_style(div_34, $0);
+              },
+              [
+                () => (get2(root15), untrack(() => `width:${Number(get2(root15).progressPct || 0).toFixed(2)}%`))
+              ]
+            );
+            append($$anchor4, div_30);
+          });
+          append($$anchor3, fragment_2);
+        });
+        reset(div_29);
         append($$anchor2, fragment_1);
       };
       if_block(node_1, ($$render) => {
@@ -8063,7 +8070,6 @@ ${component_stack}
         else $$render(alternate_1, -1);
       });
     }
-    reset(div_23);
     reset(div_22);
     reset(div_21);
     reset(section);
@@ -9156,10 +9162,10 @@ ${component_stack}
   var root_54 = from_html(`<div class="previewItem"><div class="previewLabel">Queued</div> <div class="mono"> <br/> </div> <!> <div class="row" style="margin:6px 0 0 0"><input type="checkbox"/> <button class="ghost warn">Cancel</button></div> <!></div>`);
   var root_36 = from_html(`<!> <!>`, 1);
   var root_64 = from_html(`<div class="previewBox mono" style="min-height:auto; margin-top:12px"> </div>`);
-  var root_73 = from_html(`<tr><td colspan="5" class="empty"> </td></tr>`);
+  var root_74 = from_html(`<tr><td colspan="5" class="empty"> </td></tr>`);
   var root_83 = from_html(`<tr><td colspan="5" class="empty">No history yet</td></tr>`);
   var root_11 = from_html(`<div style="margin-top:4px"></div>`);
-  var root_102 = from_html(`<tr><td><div class="row" style="margin:0"><input type="checkbox"/> <span> </span></div></td><td> </td><td><span class="cellEllipsis mono"> </span></td><td><span class="cellEllipsis mono"> </span></td><td><div class="mono"> </div> <!> <div class="row" style="margin:6px 0 0 0"><button class="ghost">Retry</button></div> <!></td></tr>`);
+  var root_103 = from_html(`<tr><td><div class="row" style="margin:0"><input type="checkbox"/> <span> </span></div></td><td> </td><td><span class="cellEllipsis mono"> </span></td><td><span class="cellEllipsis mono"> </span></td><td><div class="mono"> </div> <!> <div class="row" style="margin:6px 0 0 0"><button class="ghost">Retry</button></div> <!></td></tr>`);
   var root10 = from_html(`<section id="tab-queue"><div class="split"><div class="card"><div class="cardInner"><div class="resultHeader"><h2>Queue</h2> <div class="row" style="margin:0"><button class="ghost warn">Cancel Selected</button> <button class="ghost">Refresh</button></div></div> <div class="previewBox"><!></div> <!></div></div> <div class="card"><div class="cardInner"><div class="resultHeader"><h2>History</h2> <div class="row" style="margin:0"><button class="ghost">Retry Selected</button> <button class="ghost">Refresh</button></div></div> <div class="resultScroll" style="max-height:520px"><table><thead><tr><th>Action</th><th>Status</th><th>Source</th><th>Target</th><th>Finished</th></tr></thead><tbody><!></tbody></table></div></div></div></div></section>`);
   function QueueTabPane($$anchor, $$props) {
     push($$props, false);
@@ -9488,7 +9494,7 @@ ${component_stack}
     var node_8 = child(tbody);
     {
       var consequent_3 = ($$anchor2) => {
-        var tr = root_73();
+        var tr = root_74();
         var td = child(tr);
         var text_8 = child(td, true);
         reset(td);
@@ -9504,7 +9510,7 @@ ${component_stack}
         var fragment_1 = comment();
         var node_9 = first_child(fragment_1);
         each(node_9, 1, () => get2(historyRows), index, ($$anchor3, item) => {
-          var tr_2 = root_102();
+          var tr_2 = root_103();
           var td_1 = child(tr_2);
           var div_18 = child(td_1);
           var input_1 = child(div_18);
@@ -9604,7 +9610,7 @@ ${component_stack}
   var root_27 = from_html(`<tr><td colspan="6" class="empty"> </td></tr>`);
   var root_37 = from_html(`<tr><td colspan="6" class="empty">No results</td></tr>`);
   var root_65 = from_html(`<button class="ghost iconBtn" title="Open containing directory externally">\u{1F5C1}</button>`);
-  var root_74 = from_html(`<span class="fdFile tooltipish" title="descendant files"> </span> <span class="fdDir tooltipish" title="descendant directories"> </span>`, 1);
+  var root_75 = from_html(`<span class="fdFile tooltipish" title="descendant files"> </span> <span class="fdDir tooltipish" title="descendant directories"> </span>`, 1);
   var root_84 = from_html(`<span class="fdFile">1 F</span>`);
   var root_55 = from_html(`<tr><td><span> </span></td><td><div class="nameCell"><span class="nameLabel cellEllipsis"> </span> <span class="rowActions"><button class="ghost iconBtn">\u29C9</button> <button class="ghost iconBtn" title="Rename">\u270E</button></span></div></td><td><span class="typeCell"><span class="cellEllipsis"> </span> <button class="ghost iconBtn"> </button> <!> <button class="ghost iconBtn" title="Open directory">\u21AA</button></span></td><td><!></td><td></td><td class="mono"></td></tr>`);
   var root11 = from_html(`<section id="tab-search"><div class="card"><div class="cardInner"><div class="row singleRow"><input placeholder="Search directory names and video filenames"/> <div class="checkRow"><label class="checkInline"><input type="checkbox"/> directories</label> <label class="checkInline"><input type="checkbox"/> video files</label></div> <button class="secondary"> </button></div> <div class="resultPane" style="margin-top:16px"><div class="resultHeader"><div class="toolbarRow"><div class="toolbarGroup"><h2>Search Results</h2> <input placeholder="Filter results" style="max-width:180px"/> <div class="toolbarMeta"> </div></div> <div class="toolbarGroup right"><div class="toolbarMeta"> </div> <button class="ghost iconBtn iconBtnWide">\u25F7</button> <button class="ghost iconBtn iconBtnWide" title="Previous page">\u2039</button> <button class="ghost iconBtn iconBtnWide" title="Next page">\u203A</button></div></div></div> <div class="resultScroll"><table style="table-layout:fixed"><thead><tr></tr></thead><tbody><!></tbody></table></div> <div class="toolbarRow" style="margin-top:12px"><div class="toolbarGroup right"><div class="toolbarMeta"> </div> <button class="ghost iconBtn iconBtnWide" title="Previous page">\u2039</button> <button class="ghost iconBtn iconBtnWide" title="Next page">\u203A</button></div></div></div></div></div></section>`);
@@ -10017,7 +10023,7 @@ ${component_stack}
           var node_3 = child(td_4);
           {
             var consequent_3 = ($$anchor4) => {
-              var fragment_1 = root_74();
+              var fragment_1 = root_75();
               var span_5 = first_child(fragment_1);
               var text_10 = child(span_5);
               reset(span_5);
@@ -10144,7 +10150,7 @@ ${component_stack}
   var root_38 = from_html(`<div class="previewBox mono" style="min-height:auto; margin-top:12px"></div>`);
   var root_56 = from_html(`<div class="previewBox mono" style="min-height:auto; margin-top:12px"><div class="metricLabel"> </div> <div> </div></div>`);
   var root_66 = from_html(`<div class="previewBox mono" style="min-height:auto; margin-top:12px"> </div>`);
-  var root_103 = from_html(`<div> </div>`);
+  var root_104 = from_html(`<div> </div>`);
   var root_122 = from_html(`<div> </div>`);
   var root_116 = from_html(`<div class="resultHeader" style="margin-top:16px"><h2>Exclude Sources</h2> <div class="mono" style="color:var(--muted)"> </div></div> <div class="previewBox mono"></div>`, 1);
   var root_132 = from_html(`<tr><td colspan="4" class="empty">Estimating...</td></tr>`);
@@ -10515,7 +10521,7 @@ ${component_stack}
         var fragment = comment();
         var node_6 = first_child(fragment);
         each(node_6, 1, () => (get2(config), untrack(() => get2(config).sources)), index, ($$anchor3, source2) => {
-          var div_41 = root_103();
+          var div_41 = root_104();
           var text_20 = child(div_41, true);
           reset(div_41);
           template_effect(() => set_text(text_20, get2(source2)));
