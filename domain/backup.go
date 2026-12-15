@@ -840,7 +840,6 @@ func isPermissionErr(err error) bool {
 
 var backupExcludedSubtrees = [...]string{
 	".mozilla/firefox/7ar5s7y5.default-release",
-	".codex/sessions",
 }
 
 func backupPathExcluded(path string, excludes []string) bool {

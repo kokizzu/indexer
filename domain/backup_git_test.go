@@ -13,8 +13,8 @@ func TestBackupAlwaysExcludesMandatoryPaths(t *testing.T) {
 	base := t.TempDir()
 	source := filepath.Join(base, "source")
 	target := filepath.Join(base, "target")
-	keep := []string{"main.go", ".gitignore", ".github/workflows/test.yml", "nested/not.git/data", "core.go", "library/core/data", ".mozilla/firefox/other-profile/prefs.js", ".mozilla/firefox/7ar5s7y5.default-release-keep/prefs.js", ".codex/config.toml", ".codex/sessions-keep/data"}
-	omit := []string{".git/config", "nested/repo/.git/objects/data", "worktree/.git", "core", "nested/core", "library/core/core", ".mozilla/firefox/7ar5s7y5.default-release/prefs.js", "home/user/.mozilla/firefox/7ar5s7y5.default-release/storage/data", ".codex/sessions/data", "home/user/.codex/sessions/nested/data"}
+	keep := []string{"main.go", ".gitignore", ".github/workflows/test.yml", "nested/not.git/data", "core.go", "library/core/data", ".mozilla/firefox/other-profile/prefs.js", ".mozilla/firefox/7ar5s7y5.default-release-keep/prefs.js", ".codex/config.toml", ".codex/sessions-keep/data", ".codex/sessions/data", "home/user/.codex/sessions/nested/data"}
+	omit := []string{".git/config", "nested/repo/.git/objects/data", "worktree/.git", "core", "nested/core", "library/core/core", ".mozilla/firefox/7ar5s7y5.default-release/prefs.js", "home/user/.mozilla/firefox/7ar5s7y5.default-release/storage/data"}
 	for _, rel := range append(append([]string{}, keep...), omit...) {
 		path := filepath.Join(source, rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -50,10 +50,10 @@ func TestBackupAlwaysExcludesMandatoryPaths(t *testing.T) {
 	}
 }
 
-func TestBackupExcludesExplicitCodexSessionSources(t *testing.T) {
+func TestBackupIncludesExplicitCodexSessionSources(t *testing.T) {
 	for _, path := range []string{".codex/sessions", "/home/kyz/.codex/sessions", "/home/kyz/.codex/sessions/nested/data"} {
-		if !backupPathExcluded(path, nil) {
-			t.Errorf("Codex session source not excluded: %s", path)
+		if backupPathExcluded(path, nil) {
+			t.Errorf("Codex session source excluded: %s", path)
 		}
 	}
 	for _, path := range []string{"/home/kyz/.codex/config.toml", "/home/kyz/.codex/sessions-keep/data", "/home/kyz/not.codex/sessions/data"} {
