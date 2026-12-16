@@ -115,6 +115,17 @@ def read_config() -> tuple[str, str]:
     return FSTAB.read_text(), FUSE_CONF.read_text()
 
 
+def backup_visibility() -> str:
+    try:
+        if not BACKUP.is_dir():
+            return "no"
+        with os.scandir(BACKUP) as entries:
+            next(entries, None)
+    except PermissionError:
+        return "no (permission denied before allow_root is enabled)"
+    return "yes"
+
+
 def plan() -> tuple[str, str, bool, bool]:
     fstab, fuse_conf = read_config()
     new_fstab, fstab_changed = configure_fstab(fstab)
@@ -122,7 +133,7 @@ def plan() -> tuple[str, str, bool, bool]:
     print(f"Mount: {MOUNT}")
     print(f"allow_root in fstab: {'already set' if not fstab_changed else 'will be added'}")
     print(f"user_allow_other in fuse.conf: {'already enabled' if not fuse_changed else 'will be enabled'}")
-    print(f"Destination currently visible to this user: {'yes' if BACKUP.is_dir() else 'no'}")
+    print(f"Destination list access from this process: {backup_visibility()}")
     return new_fstab, new_fuse_conf, fstab_changed, fuse_changed
 
 
