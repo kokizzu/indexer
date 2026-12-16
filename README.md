@@ -474,7 +474,7 @@ The unit starts when the user systemd manager starts.
 systemctl --user start indexer
 systemctl --user restart indexer
 systemctl --user stop indexer
-systemctl --user status indexer
+make user-service-status
 journalctl --user -u indexer
 ```
 

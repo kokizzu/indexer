@@ -1,7 +1,7 @@
 # Local user service
 INDEXER_USER_BUILD := build/bin/indexer
 
-.PHONY: install-user-service
+.PHONY: install-user-service user-service-status
 install-user-service:
 	mkdir -p "$(dir $(INDEXER_USER_BUILD))"
 	go build -o "$(INDEXER_USER_BUILD)" .
@@ -10,3 +10,6 @@ install-user-service:
 	systemctl --user daemon-reload
 	systemctl --user enable indexer.service
 	systemctl --user restart indexer.service
+
+user-service-status:
+	systemctl --user --no-pager --full status indexer.service
