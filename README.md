@@ -162,6 +162,16 @@ Frontend notes:
 - [x] Prevent the scheduled backup and manual backup from running at the same time.
 - [x] Persist scheduled backup result and error status.
 
+The installed backup helper runs as local root. For the SSHFS backup target, configure `allow_root` so both the mounting user and root can access that mount. The configuration target enables FUSE's `user_allow_other` setting for this option, keeps root-only rollback copies of the previous config, and refuses to remount while processes are using the mount:
+
+```sh
+make backup-sshfs-access-plan
+make backup-sshfs-access-configure
+make backup-sshfs-access-remount
+make backup-sshfs-access-verify
+make backup-sshfs-access-verify-user
+```
+
 ## Configuration
 
 `.env` uses one configured directory per line inside the multiline values:
