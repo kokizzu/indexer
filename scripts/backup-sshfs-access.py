@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
@@ -186,6 +187,42 @@ def run_quietly(args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
 
 
+def sanitize_diagnostic(text: str) -> str:
+    text = re.sub(r"\b[\w.-]+@[\w.-]+\b", "<remote>", text)
+    text = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "<address>", text)
+    return re.sub(r"/home/[^/\s]+(?:/[^\s,;]*)?", "<home-path>", text)
+
+
+def diagnose_unit(unit: str) -> None:
+    print(f"{unit}:")
+    fields = ("LoadState", "ActiveState", "SubState", "Result", "ExecMainCode", "ExecMainStatus", "StatusText")
+    result = run_quietly(["systemctl", "show", unit, "--no-pager", *[f"--property={field}" for field in fields]])
+    if result.returncode:
+        print(f"  status query failed ({result.returncode})")
+    else:
+        for line in result.stdout.splitlines():
+            if line:
+                print(" ", sanitize_diagnostic(line))
+    journal = run_quietly(["journalctl", "--no-pager", "--boot", "--unit", unit, "--lines=40", "--output=cat"])
+    if journal.returncode:
+        print(f"  recent journal unavailable ({journal.returncode})")
+        return
+    relevant = [
+        sanitize_diagnostic(line)
+        for line in journal.stdout.splitlines()
+        if re.search(r"(?i)(fail|error|denied|permission|sshfs|fuse|mount|exit|refus|timeout|connection|not found)", line)
+    ]
+    if not relevant:
+        print("  no recent failure-related journal lines")
+    for line in relevant[-12:]:
+        print("  " + line[:500])
+
+
+def diagnose() -> None:
+    diagnose_unit(MOUNT_UNIT)
+    diagnose_unit(AUTOMOUNT_UNIT)
+
+
 def mount_info() -> tuple[str, str]:
     result = run_quietly(["findmnt", "--kernel", "--noheadings", "--mountpoint", str(MOUNT), "--output", "FSTYPE,OPTIONS"])
     if result.returncode:
@@ -252,7 +289,7 @@ def verify_user() -> None:
 
 def main() -> None:
     if len(sys.argv) != 2:
-        raise SystemExit("usage: backup-sshfs-access.py plan|configure|remount|verify-root|verify-user")
+        raise SystemExit("usage: backup-sshfs-access.py plan|configure|remount|verify-root|verify-user|diagnose")
     mode = sys.argv[1]
     if mode == "plan":
         plan()
@@ -264,6 +301,8 @@ def main() -> None:
         verify_root()
     elif mode == "verify-user":
         verify_user()
+    elif mode == "diagnose":
+        diagnose()
     else:
         raise SystemExit("unknown mode")
 
