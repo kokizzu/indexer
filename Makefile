@@ -60,6 +60,7 @@ verify-dependency-security:
 include make/backup-git.mk
 include make/backup-storage.mk
 include make/user-service.mk
+include make/media-sort.mk
 
 .PHONY: backup-artifacts-status backup-artifacts-test backup-artifacts-plan
 backup-artifacts-status:

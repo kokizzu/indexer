@@ -5,3 +5,7 @@ indexer
 tmp/
 .idea
 build/
+*.log
+/state/media-sort/
+__pycache__/
+/scripts/media-sort/legacy/compare_exact_duplicates.sh
