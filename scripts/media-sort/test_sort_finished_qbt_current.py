@@ -576,6 +576,22 @@ def main() -> None:
     assert bel_ami_rule.kind == "western_movie_existing"
     assert bel_ami_rule.root == Path("/media/kyz/sshglashtor/_w2012/Bel Ami 2012 [w0]")
 
+    through_the_fire_source = Path(
+        "/media/kyz/sshglashtor/_w2018/Through the Fire, Sauver ou Peril 2018 FRENCH [w0]=raw/"
+        "Through The Fire 2018 720p BluRay x264 Ganool/"
+        "Through The Fire 2018 720p BluRay x264 Ganool.mkv"
+    )
+    through_the_fire_rule = MODULE.rule_for(
+        None,
+        {"name": "Through The Fire 2018 720p BluRay x264 Ganool"},
+        through_the_fire_source,
+    )
+    assert through_the_fire_rule is not None
+    assert through_the_fire_rule.kind == "western_movie_existing"
+    assert through_the_fire_rule.root == Path(
+        "/media/kyz/sshglashtor/_w2018/Through the Fire, Sauver ou Peril 2018 FRENCH [w0]=raw"
+    )
+
     contextual_rule = MODULE.Rule(
         "contextual_anime_s01",
         "anime_episode",

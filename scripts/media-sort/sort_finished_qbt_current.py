@@ -1214,6 +1214,8 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
                 folder_title = re.sub(r"\s*\[[^]]+\].*$", "", title_dir.name).strip()
                 folder_title = re.sub(rf"(?<!\d){year}(?!\d)", " ", folder_title)
                 folder_title = re.sub(r"\s+", " ", folder_title).strip(" ,.-")
+                release_title = re.sub(rf"(?<!\d){year}(?!\d)", " ", title)
+                release_title = re.sub(r"\s+", " ", release_title).strip(" ,.-")
                 folder_tokens = {
                     token for token in re.findall(r"[a-z0-9]+", folder_title.casefold())
                     if token not in {str(year), "the", "a", "an"}
@@ -1221,6 +1223,10 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
                 release_tokens = set(re.findall(r"[a-z0-9]+", name.casefold()))
                 title_matches_folder = (
                     norm(title) in norm(title_dir.name)
+                    or (
+                        len(norm(release_title)) >= 8
+                        and norm(release_title) in norm(folder_title)
+                    )
                     or (bool(folder_tokens) and folder_tokens.issubset(release_tokens))
                 )
             else:
