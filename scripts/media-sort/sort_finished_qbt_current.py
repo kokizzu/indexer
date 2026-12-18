@@ -418,16 +418,19 @@ def loose_episode(name: str) -> tuple[int, int] | None:
 def global_anime_episode(name: str) -> tuple[str, tuple[str, ...], int, int, int] | None:
     """Map a known anime's absolute release number to its season-local episode."""
     loose = loose_episode(name)
-    if loose is None:
+    parsed = parse_season_episode(name)
+    mislabelled_s01 = loose is None and parsed is not None and parsed[0] == 1
+    if loose is None and not mislabelled_s01:
         return None
-    number = loose[1]
+    number = loose[1] if loose is not None else parsed[1]
     normalized = norm(name)
     for needle, display, ranges, total in GLOBAL_ANIME_EPISODE_NUMBERING:
-        if norm(needle) not in normalized:
+        canonical, aliases = known_anime_aliases(display)
+        title_keys = {norm(needle), norm(canonical), *(norm(alias) for alias in aliases)}
+        if not any(key and key in normalized for key in title_keys):
             continue
         for first, last, season, offset in ranges:
             if first <= number <= last:
-                canonical, aliases = known_anime_aliases(display)
                 return canonical, aliases, season, number - offset, total
         return None
     return None
@@ -929,7 +932,13 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
     parsed = parse_season_episode(name)
 
     mapped_global = global_anime_episode(name) or global_anime_episode(source.name)
-    if mapped_global is not None and parsed is None:
+    if mapped_global is not None and (
+        parsed is None
+        or (
+            parsed[0] == 1
+            and (mapped_global[2] != 1 or mapped_global[3] == parsed[1])
+        )
+    ):
         display, aliases, season, episode, total = mapped_global
         year_match = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", name)
         year = int(year_match.group(0)) if year_match else None
@@ -944,6 +953,18 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
             year=year,
             total=total,
         )
+
+    if parsed is not None and parsed[0] == 1 and mapped_global is None:
+        for candidate in (name, source.name):
+            normalized = norm(candidate)
+            for needle, display, ranges, _ in GLOBAL_ANIME_EPISODE_NUMBERING:
+                canonical, aliases = known_anime_aliases(display)
+                title_keys = {norm(needle), norm(canonical), *(norm(alias) for alias in aliases)}
+                if not any(key and key in normalized for key in title_keys):
+                    continue
+                first_season_end = max(last for _, last, season, _ in ranges if season == 1)
+                if parsed[1] > first_season_end:
+                    return None
 
     if "basquash" in lower:
         compact = loose_episode(name.replace("_", " "))
@@ -1965,8 +1986,13 @@ def destination_for(
         and all_eps == set(range(1, total + 1))
     ):
         target_root = EASTERN_FINAL
+    display = rule.display
+    if old:
+        season_matches = list(re.finditer(rf"\sS0*{rule.season}(?=\D|$)", old.name, re.IGNORECASE))
+        if season_matches:
+            display = old.name[:season_matches[-1].start()].strip()
     marker = format_episode_marker(all_eps, watch_state=watch_state, total=total)
-    target = target_root / f"{rule.display} S{rule.season:02d}{year_suffix} {marker}{suffix}"
+    target = target_root / f"{display} S{rule.season:02d}{year_suffix} {marker}{suffix}"
     if old == target:
         rename_from = None
     else:

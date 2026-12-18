@@ -132,6 +132,82 @@ def main() -> None:
     assert returners_rule is not None
     assert (returners_rule.season, returners_rule.episode, returners_rule.total) == (2, 11, 12)
 
+    mislabeled_absolute_sources = (
+        (
+            "[ASW] Tensei Kizoku, Kantei Skill de Nariagaru S01E36.mkv",
+            (3, 12, 12),
+        ),
+        (
+            "[ASW] Kikansha no Mahou wa Tokubetsu desu S01E23.mkv",
+            (2, 11, 12),
+        ),
+        (
+            "[ASW] Chitose-kun wa Ramune Bin no Naka S01E23.mkv",
+            (1, 23, 24),
+        ),
+    )
+    for name, expected in mislabeled_absolute_sources:
+        mapped_source = Path("/tmp/media-sort-fixture") / name
+        mapped_rule = MODULE.rule_for(empty_qbt, {"name": name}, mapped_source)
+        assert mapped_rule is not None
+        assert (mapped_rule.season, mapped_rule.episode, mapped_rule.total) == expected, mapped_rule
+
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        anime_final = base / "_as"
+        anime_staging = base / "_as-new"
+        anime_final.mkdir()
+        anime_staging.mkdir()
+        cases = (
+            (
+                "Tensei Kizoku, Kantei Skill de Nariagaru, As a Reincarnated Aristocrat Ill Use My Appraisal Skill to Rise in the World",
+                "[ASW] Tensei Kizoku, Kantei Skill de Nariagaru S01E36.mkv",
+                3,
+                12,
+                12,
+                "Tensei Kizoku S01 [36-36of_w0]",
+            ),
+            (
+                "Kikansha no Mahou wa Tokubetsu desu, A Returners Magic Should Be Special",
+                "[ASW] Kikansha no Mahou wa Tokubetsu desu S01E23.mkv",
+                2,
+                11,
+                12,
+                "Kikansha no Mahou wa Tokubetsu desu S01 [23-23of_w0]",
+            ),
+            (
+                "Chitose-kun wa Ramune Bin no Naka, Chitose Is in the Ramune Bottle, Chiramune",
+                "[ASW] Chitose-kun wa Ramune Bin no Naka S01E23.mkv",
+                1,
+                23,
+                24,
+                "Chiramune S01 [23-23of_w0]",
+            ),
+        )
+        old_roots = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = anime_final, anime_staging
+        MODULE.existing_season_folders.cache_clear()
+        try:
+            for display, source_name, season, expected_episode, total, alias_name in cases:
+                canonical = anime_staging / f"{display} S{season:02d} 2026 [{total}Ew0]"
+                canonical.mkdir()
+                for episode in range(1, total + 1):
+                    (canonical / f"{display} S{season:02d}E{episode:02d}.mkv").write_bytes(b"keeper")
+                alias = anime_staging / alias_name
+                alias.mkdir()
+                source = alias / source_name
+                source.write_bytes(b"incoming")
+                mapped_rule = MODULE.rule_for(empty_qbt, {"name": source_name}, source)
+                assert mapped_rule is not None
+                assert (mapped_rule.season, mapped_rule.episode, mapped_rule.total) == (
+                    season, expected_episode, total,
+                ), mapped_rule
+                destination, _, _, _, _ = MODULE.destination_for(mapped_rule, source)
+                assert destination == canonical, (source, destination, canonical)
+        finally:
+            MODULE.existing_season_folders.cache_clear()
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_roots
+
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         anime_final = root / "_as"
