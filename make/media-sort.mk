@@ -6,6 +6,7 @@ MEDIA_INTEGRITY_ROOT ?= state/media-sort/full_decode
 MEDIA_OPS_URL ?= http://127.0.0.1:18080
 
 .PHONY: media-sort-migration-plan media-sort-migration-copy media-sort-migration-verify-copy media-sort-migration-retire media-sort-migration-apply media-sort-migration-verify media-sort-migration-test media-sort-integrity-cache-plan media-sort-integrity-cache-copy media-sort-integrity-cache-verify media-sort-integrity-cache-retire media-sort-integrity-cache-test media-sort-integrity-gate-test media-sort-sorter-test media-sort-sorter-plan media-sort-sorter-apply-selected media-sort-sorter-verify-selected media-sort-sorter-inspect-hash media-sort-sorter-inspect-path media-sort-sorter-inspect-title media-sort-sorter-canonicalize media-sort-anime-alias-test media-sort-anime-alias-plan media-sort-anime-alias-verify media-sort-anime-alias-apply media-sort-anime-marker-test media-sort-anime-marker-plan media-sort-anime-marker-verify media-sort-anime-marker-apply plan-sort-finished-qbt-current apply-sort-finished-qbt-current-selected verify-sort-finished-qbt-current-selected media-ops-test media-ops-tidy media-ops-progress-test media-ops-polling-test media-ops-sort-start media-ops-sort-status
+.PHONY: media-sort-qbt-search media-sort-qbt-search-queue media-sort-qbt-search-test
 
 media-sort-migration-plan:
 	python3 scripts/media_sort_migrate.py plan --repo . --legacy-root "$(MEDIA_SORT_LEGACY_ROOT)" --plan "$(MEDIA_SORT_MIGRATION_PLAN)"
@@ -112,6 +113,23 @@ QBT_SORT_TITLE ?=
 media-sort-sorter-inspect-title:
 	@test -n "$(QBT_SORT_TITLE)" || { printf '%s\n' 'Set QBT_SORT_TITLE to a torrent title'; exit 2; }
 	python3 -u scripts/media-sort/sort_finished_qbt_current.py inspect-title "$(QBT_SORT_TITLE)"
+
+QBT_SEARCH_TITLE ?=
+QBT_SEARCH_ID ?=
+QBT_SEARCH_INDEX ?=
+QBT_SEARCH_DESTINATION ?=
+media-sort-qbt-search:
+	@test -n "$(QBT_SEARCH_TITLE)" || { printf '%s\n' 'Set QBT_SEARCH_TITLE to a search title'; exit 2; }
+	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" python3 -u scripts/media-sort/qbt_search_queue.py search "$(QBT_SEARCH_TITLE)"
+
+media-sort-qbt-search-queue:
+	@test -n "$(QBT_SEARCH_ID)" || { printf '%s\n' 'Set QBT_SEARCH_ID to the search plan ID'; exit 2; }
+	@test -n "$(QBT_SEARCH_INDEX)" || { printf '%s\n' 'Set QBT_SEARCH_INDEX to a listed result index'; exit 2; }
+	@test -n "$(QBT_SEARCH_DESTINATION)" || { printf '%s\n' 'Set QBT_SEARCH_DESTINATION to an approved library staging path'; exit 2; }
+	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" python3 -u scripts/media-sort/qbt_search_queue.py queue "$(QBT_SEARCH_ID)" "$(QBT_SEARCH_INDEX)" "$(QBT_SEARCH_DESTINATION)"
+
+media-sort-qbt-search-test:
+	python3 -B scripts/media-sort/test_qbt_search_queue.py
 
 media-sort-sorter-canonicalize:
 	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" PLAN_MODE="$(PLAN_MODE)" python3 -u scripts/media-sort/canonicalize_sort_finished_qbt_plan.py
