@@ -1,10 +1,23 @@
 MEDIA_SORT_MIGRATION_MANIFEST ?= state/media-sort/legacy-migration-manifest.json
 MEDIA_SORT_MIGRATION_PLAN ?= state/media-sort/legacy-migration-plan.json
+MEDIA_SORT_LEGACY_ROOT ?= ../movie-ops
+MEDIA_SORT_STATE_DIR ?= state/media-sort/sorter
+MEDIA_INTEGRITY_ROOT ?= state/media-sort/full_decode
+MEDIA_OPS_URL ?= http://127.0.0.1:18080
 
-.PHONY: media-sort-migration-plan media-sort-migration-apply media-sort-migration-verify media-sort-migration-test
+.PHONY: media-sort-migration-plan media-sort-migration-copy media-sort-migration-verify-copy media-sort-migration-retire media-sort-migration-apply media-sort-migration-verify media-sort-migration-test media-sort-integrity-cache-plan media-sort-integrity-cache-copy media-sort-integrity-cache-verify media-sort-integrity-cache-retire media-sort-integrity-cache-test media-sort-integrity-gate-test media-sort-sorter-test media-sort-sorter-plan media-sort-sorter-apply-selected media-sort-sorter-verify-selected media-sort-sorter-inspect-hash media-sort-sorter-inspect-path media-sort-sorter-inspect-title media-sort-sorter-canonicalize media-sort-anime-alias-test media-sort-anime-alias-plan media-sort-anime-alias-verify media-sort-anime-alias-apply media-sort-anime-marker-test media-sort-anime-marker-plan media-sort-anime-marker-verify media-sort-anime-marker-apply plan-sort-finished-qbt-current apply-sort-finished-qbt-current-selected verify-sort-finished-qbt-current-selected media-ops-test media-ops-tidy media-ops-progress-test media-ops-polling-test media-ops-sort-start media-ops-sort-status
 
 media-sort-migration-plan:
-	python3 scripts/media_sort_migrate.py plan --repo . --manifest "$(MEDIA_SORT_MIGRATION_MANIFEST)" --plan "$(MEDIA_SORT_MIGRATION_PLAN)"
+	python3 scripts/media_sort_migrate.py plan --repo . --legacy-root "$(MEDIA_SORT_LEGACY_ROOT)" --plan "$(MEDIA_SORT_MIGRATION_PLAN)"
+
+media-sort-migration-copy:
+	python3 scripts/media_sort_migrate.py copy --repo . --plan "$(MEDIA_SORT_MIGRATION_PLAN)"
+
+media-sort-migration-verify-copy:
+	python3 scripts/media_sort_migrate.py verify-copy --repo . --plan "$(MEDIA_SORT_MIGRATION_PLAN)"
+
+media-sort-migration-retire:
+	python3 scripts/media_sort_migrate.py retire --repo . --plan "$(MEDIA_SORT_MIGRATION_PLAN)"
 
 media-sort-migration-apply:
 	python3 scripts/media_sort_migrate.py apply --repo . --plan "$(MEDIA_SORT_MIGRATION_PLAN)"
@@ -14,3 +27,123 @@ media-sort-migration-verify:
 
 media-sort-migration-test:
 	python3 -B -m unittest scripts/test_media_sort_migrate.py
+
+media-sort-integrity-cache-plan:
+	python3 -B scripts/media-sort/migrate_integrity_cache.py plan --repo .
+
+media-sort-integrity-cache-copy:
+	python3 -B scripts/media-sort/migrate_integrity_cache.py copy --repo .
+
+media-sort-integrity-cache-verify:
+	python3 -B scripts/media-sort/migrate_integrity_cache.py verify --repo .
+
+media-sort-integrity-cache-retire:
+	python3 -B scripts/media-sort/migrate_integrity_cache.py retire --repo .
+
+media-sort-integrity-cache-test:
+	python3 -B scripts/media-sort/test_migrate_integrity_cache.py
+
+media-sort-integrity-gate-test:
+	python3 -B scripts/media-sort/test_media_integrity_gate.py
+
+media-sort-sorter-test: media-sort-integrity-gate-test
+	python3 -B scripts/media-sort/test_sort_finished_qbt_current.py
+
+media-sort-anime-alias-test:
+	python3 -B scripts/media-sort/test_reconcile_anime_alias_folders.py
+
+MEDIA_SORT_ALIAS_RECONCILE_STATE ?= state/media-sort/anime-alias-reconcile
+media-sort-anime-alias-plan:
+	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py plan
+
+media-sort-anime-alias-verify:
+	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py verify
+
+media-sort-anime-alias-apply:
+	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py apply
+
+media-sort-anime-marker-test:
+	python3 -B scripts/media-sort/test_reconcile_anime_alias_folders.py
+
+media-sort-anime-marker-plan:
+	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py marker-plan
+
+media-sort-anime-marker-verify:
+	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py marker-verify
+
+media-sort-anime-marker-apply:
+	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py marker-apply
+
+media-sort-sorter-plan:
+	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -u scripts/media-sort/sort_finished_qbt_current.py plan
+
+media-sort-sorter-apply-selected:
+	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -u scripts/media-sort/sort_finished_qbt_current.py apply-selected
+
+media-sort-sorter-verify-selected:
+	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -u scripts/media-sort/sort_finished_qbt_current.py verify-selected
+
+media-sort-sorter-flatten-mixed-selected:
+	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -u scripts/media-sort/sort_finished_qbt_current.py flatten-mixed-selected
+
+QBT_SORT_HASH ?=
+media-sort-sorter-inspect-hash:
+	@test -n "$(QBT_SORT_HASH)" || { printf '%s\n' 'Set QBT_SORT_HASH to a torrent hash'; exit 2; }
+	python3 -u scripts/media-sort/sort_finished_qbt_current.py inspect-hash "$(QBT_SORT_HASH)"
+
+MEDIA_ARCHIVE ?=
+media-sort-archive-inspect:
+	@test -n "$(MEDIA_ARCHIVE)" || { printf '%s\n' 'Set MEDIA_ARCHIVE to an archive path'; exit 2; }
+	python3 -B scripts/media-sort/inspect_archive.py "$(MEDIA_ARCHIVE)"
+
+media-sort-archive-inspect-all:
+	@test -n "$(MEDIA_ARCHIVE)" || { printf '%s\n' 'Set MEDIA_ARCHIVE to an archive path'; exit 2; }
+	python3 -B scripts/media-sort/inspect_archive.py --all "$(MEDIA_ARCHIVE)"
+
+media-sort-archive-test:
+	python3 -B scripts/media-sort/test_inspect_archive.py
+
+QBT_SORT_PATH ?=
+media-sort-sorter-inspect-path:
+	@test -n "$(QBT_SORT_PATH)" || { printf '%s\n' 'Set QBT_SORT_PATH to an absolute path'; exit 2; }
+	python3 -u scripts/media-sort/sort_finished_qbt_current.py inspect-path "$(QBT_SORT_PATH)"
+
+QBT_SORT_TITLE ?=
+media-sort-sorter-inspect-title:
+	@test -n "$(QBT_SORT_TITLE)" || { printf '%s\n' 'Set QBT_SORT_TITLE to a torrent title'; exit 2; }
+	python3 -u scripts/media-sort/sort_finished_qbt_current.py inspect-title "$(QBT_SORT_TITLE)"
+
+media-sort-sorter-canonicalize:
+	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" PLAN_MODE="$(PLAN_MODE)" python3 -u scripts/media-sort/canonicalize_sort_finished_qbt_plan.py
+
+plan-sort-finished-qbt-current: media-sort-sorter-plan
+	$(MAKE) -s media-sort-sorter-canonicalize PLAN_MODE=apply
+
+apply-sort-finished-qbt-current-selected:
+	$(MAKE) -s media-sort-sorter-apply-selected
+
+verify-sort-finished-qbt-current-selected:
+	$(MAKE) -s media-sort-sorter-verify-selected
+
+media-ops-test: media-ops-polling-test
+	GOCACHE=$(CURDIR)/_tmp/media-ops-build-cache go test ./conf ./domain ./mediaops ./model ./presentation
+	python3 -B -m unittest scripts/test_media_sort_progress.py
+
+media-ops-progress-test:
+	python3 -B -m unittest scripts/test_media_sort_progress.py
+
+media-ops-polling-test:
+	node --test scripts/test_media_ops_polling.mjs
+
+media-ops-sort-start:
+	curl --fail --silent --show-error --request POST "$(MEDIA_OPS_URL)/api/media-ops/start"
+
+media-ops-sort-status:
+	curl --fail --silent --show-error "$(MEDIA_OPS_URL)/api/media-ops/progress"
+
+media-ops-tidy:
+	GOCACHE=$(CURDIR)/_tmp/media-ops-build-cache go mod tidy
+
+.PHONY: media-ops-clean-cache
+media-ops-clean-cache:
+	GOCACHE=$(CURDIR)/_tmp/media-ops-build-cache go clean -cache

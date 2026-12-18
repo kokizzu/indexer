@@ -1,4 +1,5 @@
 _tmpdb/
+_tmp/media-ops-build-cache/
 backup/
 .env.override
 indexer
@@ -7,5 +8,6 @@ tmp/
 build/
 *.log
 /state/media-sort/
+/data/media-sort/
 __pycache__/
 /scripts/media-sort/legacy/compare_exact_duplicates.sh

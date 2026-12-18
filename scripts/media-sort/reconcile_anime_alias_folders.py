@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+"""Safely consolidate known detached anime episode aliases into existing seasons."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO = SCRIPT_DIR.parents[1]
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+import sort_finished_qbt_current as sorter
+from media_integrity_gate import verify as verify_media_integrity
+
+STATE_DIR = Path(os.environ.get("MEDIA_SORT_ALIAS_RECONCILE_STATE", "state/media-sort/anime-alias-reconcile"))
+if not STATE_DIR.is_absolute():
+    STATE_DIR = REPO / STATE_DIR
+PLAN = STATE_DIR / "plan.json"
+MARKER_PLAN = STATE_DIR / "marker-plan.json"
+MARKER_FOLDER = Path(
+    "/media/kyz/sshflashtor/_as-new/"
+    "Uchi no Otouto-domo ga Sumimasen, Please Excuse My Younger Brothers S01 2026 [24of_w0]=check"
+)
+
+SPECS = (
+    {
+        "key": "tensei-kizoku-s03",
+        "season": 3,
+        "total": 12,
+        "display": "Tensei Kizoku, Kantei Skill de Nariagaru, As a Reincarnated Aristocrat Ill Use My Appraisal Skill to Rise in the World",
+        "source": "/media/kyz/sshflashtor/_as-new/Tensei Kizoku, Kantei Skill de Nariagaru S01 [36-36of_w0]",
+        "canonical": "/media/kyz/sshflashtor/_as-new/Tensei Kizoku, Kantei Skill de Nariagaru, As a Reincarnated Aristocrat Ill Use My Appraisal Skill to Rise in the World S03 2026 [-5,7-9,11-12,30,34-35of_w0]=check",
+    },
+    {
+        "key": "chiramune-s01",
+        "season": 1,
+        "total": 24,
+        "display": "Chitose-kun wa Ramune Bin no Naka, Chitose Is in the Ramune Bottle, Chiramune",
+        "source": "/media/kyz/sshflashtor/_as-new/Chiramune S01 [23-23of_w0]",
+        "canonical": "/media/kyz/sshflashtor/_as-new/Chitose-kun wa Ramune Bin no Naka, Chitose Is in the Ramune Bottle, Chiramune S01 2025 [22of_w0]=check",
+    },
+    {
+        "key": "kikansha-s02",
+        "season": 2,
+        "total": 12,
+        "display": "Kikansha no Mahou wa Tokubetsu desu, A Returners Magic Should Be Special",
+        "source": "/media/kyz/sshflashtor/_as-new/Kikansha no Mahou wa Tokubetsu desu S01 [23-23of_w0]",
+        "canonical": "/media/kyz/sshflashtor/_as-new/Kikansha no Mahou wa Tokubetsu desu, A Returners Magic Should Be Special S02 2026 [10of_w0]=check",
+    },
+)
+
+
+def file_hash(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def snapshot(path: Path, episode: int, group: str, include_hash: bool = False) -> dict[str, Any]:
+    stat = path.stat()
+    result = {
+        "path": str(path),
+        "size": stat.st_size,
+        "mtime_ns": stat.st_mtime_ns,
+        "episode": episode,
+        "group": group,
+    }
+    if include_hash:
+        result["sha256"] = file_hash(path)
+    return result
+
+
+def atomic_json(path: Path, value: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".plan-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(value, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def episode_for(path: Path, season: int) -> int | None:
+    parsed = sorter.parse_season_episode(path.name)
+    if parsed is not None:
+        return parsed[1] if parsed[0] == season else None
+    mapped = sorter.global_anime_episode(path.name)
+    if mapped is not None:
+        return mapped[3] if mapped[2] == season else None
+    loose = sorter.loose_episode(path.name)
+    return loose[1] if loose is not None else sorter.parse_episode(path.name, season)
+
+
+def choose_keeper(paths: list[Path], display: str) -> tuple[Path, list[Path]]:
+    by_group: dict[str, list[Path]] = {}
+    for path in paths:
+        by_group.setdefault(sorter.group_of(path.name), []).append(path)
+    preferred = [
+        path for group in ("ASW", "SubsPlease", "Trix")
+        for path in by_group.get(group, [])
+    ]
+    judas = by_group.get("Judas", [])
+    if preferred:
+        keeper = min(preferred, key=lambda path: (path.stat().st_size, str(path).casefold()))
+        title_key = sorter.norm(display)
+        for candidate in judas:
+            if title_key not in sorter.norm(candidate.name):
+                continue
+            if candidate.stat().st_size * 100 <= keeper.stat().st_size * 90:
+                keeper = candidate
+        return keeper, [path for path in paths if path != keeper]
+    pool = judas or by_group.get("Other", [])
+    if not pool:
+        raise ValueError("episode has no eligible ASW/SubsPlease/Trix/Judas candidate")
+    keeper = min(pool, key=lambda path: (path.stat().st_size, str(path).casefold()))
+    return keeper, [path for path in paths if path != keeper]
+
+
+def build_plan(specs: tuple[dict[str, Any], ...] = SPECS, qbt_infos: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    if qbt_infos is None:
+        qbt_infos = sorter.QbtClient().info()
+    records = []
+    for spec in specs:
+        source = Path(spec["source"])
+        canonical = Path(spec["canonical"])
+        if not source.is_dir() or not canonical.is_dir():
+            raise FileNotFoundError(f"expected source and canonical season directories: {source} ; {canonical}")
+        inventory: list[dict[str, Any]] = []
+        episode_files: dict[int, list[Path]] = {}
+        source_episodes: set[int] = set()
+        for folder in (canonical, source):
+            for path in sorter.iter_library_files(folder):
+                if path.suffix.lower() not in sorter.VIDEO_EXTENSIONS:
+                    raise ValueError(f"unexpected sidecar requires separate review: {path}")
+                episode = episode_for(path, spec["season"])
+                if episode is None or episode < 1:
+                    raise ValueError(f"cannot map file into the declared season: {path}")
+                inventory.append(snapshot(path, episode, sorter.group_of(path.name)))
+                episode_files.setdefault(episode, []).append(path)
+                if path.is_relative_to(source):
+                    source_episodes.add(episode)
+
+        if not any(Path(item["path"]).parent == source for item in inventory):
+            raise ValueError(f"source alias has no direct episode files: {source}")
+        candidates: dict[str, dict[str, Any]] = {}
+        for item in inventory:
+            if item["episode"] in source_episodes:
+                path = Path(item["path"])
+                candidates[item["path"]] = snapshot(path, item["episode"], item["group"], include_hash=True)
+                if any(sorter.qbt_owns_path(info, path) for info in qbt_infos):
+                    raise ValueError(f"qB manages detached reconciliation candidate: {path}")
+
+        keepers = []
+        losers = []
+        for episode in sorted(source_episodes):
+            paths = episode_files[episode]
+            keeper, losing_paths = choose_keeper(paths, spec["display"])
+            keepers.append(candidates[str(keeper)])
+            losers.extend(candidates[str(path)] for path in losing_paths)
+
+        episodes = sorted(episode_files)
+        marker_total, watch_state, suffix = sorter.folder_marker_metadata(canonical.name)
+        total = spec["total"] or marker_total
+        marker = sorter.format_episode_marker(episodes, watch_state=watch_state, total=total)
+        base = sorter.re.sub(r"\s+\[[^\]]*\].*$", "", canonical.name)
+        destination = canonical.with_name(f"{base} {marker}{suffix}")
+        moves = []
+        for keeper in keepers:
+            path = Path(keeper["path"])
+            if path.parent == source:
+                target = canonical / path.name
+                if target.exists():
+                    raise FileExistsError(f"keeper destination already exists: {target}")
+                moves.append({"source": str(path), "destination": str(target), "sha256": keeper["sha256"]})
+        records.append({
+            **spec,
+            "source": str(source),
+            "canonical": str(canonical),
+            "destination": str(destination),
+            "inventory": inventory,
+            "candidates": candidates,
+            "keepers": keepers,
+            "losers": losers,
+            "moves": moves,
+            "episodes": episodes,
+            "completed_moves": [],
+            "completed_deletes": [],
+            "renamed": False,
+            "source_removed": False,
+        })
+    return {"version": 1, "verified_keepers": {}, "applied": False, "records": records}
+
+
+def load_plan() -> dict[str, Any]:
+    return json.loads(PLAN.read_text(encoding="utf-8"))
+
+
+def current_matches(record: dict[str, Any]) -> None:
+    source = Path(record["source"])
+    original_canonical = Path(record["canonical"])
+    destination_canonical = Path(record["destination"])
+    renamed_on_disk = record.get("renamed") or (not original_canonical.exists() and destination_canonical.is_dir())
+    canonical = destination_canonical if renamed_on_disk else original_canonical
+    moved = {item["source"]: item for item in record["moves"] if item["source"] in record["completed_moves"]}
+    deleted = set(record["completed_deletes"])
+    expected: set[str] = set()
+    for item in record["inventory"]:
+        original = Path(item["path"])
+        if str(original) in deleted:
+            continue
+        if str(original) in moved:
+            move = moved[str(original)]
+            path = Path(move["destination"])
+            if not path.is_file() or path.stat().st_size != item["size"] or file_hash(path) != move["sha256"]:
+                raise ValueError(f"completed move is not present at its verified destination: {path}")
+            expected.add(str(path))
+            continue
+        path = original
+        if renamed_on_disk and path.is_relative_to(original_canonical):
+            path = canonical / path.relative_to(original_canonical)
+        if not path.is_file() or path.stat().st_size != item["size"] or path.stat().st_mtime_ns != item["mtime_ns"]:
+            raise ValueError(f"planned file changed since inventory: {path}")
+        expected.add(str(path))
+    actual = {str(path) for folder in (canonical, source) for path in sorter.iter_videos(folder)}
+    if actual != expected:
+        raise ValueError(f"folder contents changed since inventory: {record['key']}")
+
+
+def verify() -> None:
+    plan = load_plan()
+    receipts_db = sorter.Path(os.environ.get("MEDIA_INTEGRITY_ROOT", "state/media-sort/full_decode"))
+    if not receipts_db.is_absolute():
+        receipts_db = REPO / receipts_db
+    receipts_db = receipts_db / "receipts.sqlite"
+    qbt_infos = sorter.QbtClient().info()
+    verified: dict[str, str] = dict(plan.get("verified_keepers", {}))
+    for record in plan["records"]:
+        current_matches(record)
+        for keeper in record["keepers"]:
+            path = Path(keeper["path"])
+            if any(sorter.qbt_owns_path(info, path) for info in qbt_infos):
+                raise ValueError(f"qB ownership appeared before verification: {path}")
+            digest = verify_media_integrity(path)
+            if digest != keeper["sha256"]:
+                raise ValueError(f"content changed during full decode: {path}")
+            with sqlite3.connect(receipts_db) as connection:
+                row = connection.execute("SELECT result FROM receipts WHERE hash=?", (digest,)).fetchone()
+            if row is None:
+                raise ValueError(f"full-decode receipt missing: {path}")
+            receipt = json.loads(row[0])
+            subs = [stream for stream in receipt["probe"].get("streams", []) if stream.get("codec_type") == "subtitle"]
+            english = [stream for stream in subs if str(stream.get("tags", {}).get("language", "")).lower() in {"eng", "en"}
+                       or "english" in str(stream.get("tags", {}).get("title", "")).lower()]
+            if not english:
+                raise ValueError(f"no explicitly tagged English subtitle stream in keeper; duplicates retained: {path}")
+            verified[keeper["path"]] = digest
+            print(f"KEEPER VERIFIED\t{path}\t{keeper['size']} bytes\tsha256={digest}\tEnglish subtitle streams={len(english)}", flush=True)
+    plan["verified_keepers"] = verified
+    atomic_json(PLAN, plan)
+    print(f"verified_keepers={len(verified)}")
+
+
+def apply() -> None:
+    plan = load_plan()
+    if not plan.get("verified_keepers"):
+        raise ValueError("verify the frozen plan before apply")
+    qbt_infos = sorter.QbtClient().info()
+    for record_index, record in enumerate(plan["records"]):
+        current_matches(record)
+        for item in record["candidates"].values():
+            if any(sorter.qbt_owns_path(info, Path(item["path"])) for info in qbt_infos):
+                raise ValueError(f"qB ownership appeared before apply: {item['path']}")
+        for keeper in record["keepers"]:
+            if plan["verified_keepers"].get(keeper["path"]) != keeper["sha256"]:
+                raise ValueError(f"keeper lacks a matching successful verification: {keeper['path']}")
+
+    for record in plan["records"]:
+        for move in record["moves"]:
+            source, destination = Path(move["source"]), Path(move["destination"])
+            if move["source"] in record["completed_moves"]:
+                continue
+            if not source.is_file() or destination.exists() or file_hash(source) != move["sha256"]:
+                raise ValueError(f"move no longer matches frozen plan: {source} -> {destination}")
+            source.rename(destination)
+            record["completed_moves"].append(move["source"])
+            atomic_json(PLAN, plan)
+            print(f"MOVED\t{source}\t{destination}\t{move['sha256']}", flush=True)
+        for loser in record["losers"]:
+            path = Path(loser["path"])
+            if loser["path"] in record["completed_deletes"]:
+                continue
+            if file_hash(path) != loser["sha256"]:
+                raise ValueError(f"duplicate changed since plan: {path}")
+            path.unlink()
+            record["completed_deletes"].append(loser["path"])
+            atomic_json(PLAN, plan)
+            print(f"DELETED VERIFIED DUPLICATE\t{path}\t{loser['size']} bytes\t{loser['sha256']}", flush=True)
+        old, new = Path(record["canonical"]), Path(record["destination"])
+        if old != new and not record["renamed"]:
+            if old.exists() and not new.exists():
+                old.rename(new)
+            elif not new.is_dir():
+                raise ValueError(f"renamed canonical season missing: {new}")
+            record["renamed"] = True
+            atomic_json(PLAN, plan)
+        source = Path(record["source"])
+        if source.exists() and not record["source_removed"]:
+            if any(source.iterdir()):
+                raise ValueError(f"source alias still contains files; preserved: {source}")
+            source.rmdir()
+            record["source_removed"] = True
+            atomic_json(PLAN, plan)
+        elif not source.exists() and not record["source_removed"]:
+            record["source_removed"] = True
+            atomic_json(PLAN, plan)
+        print(f"MERGED\t{record['key']}\t{new}\tunique_episodes={len(record['episodes'])}", flush=True)
+    plan["applied"] = True
+    atomic_json(PLAN, plan)
+
+
+def build_marker_plan(
+    folder: Path = MARKER_FOLDER,
+    season: int = 1,
+    total: int = 24,
+    focus_episode: int = 24,
+    qbt_infos: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    if qbt_infos is None:
+        qbt_infos = sorter.QbtClient().info()
+    if not folder.is_dir():
+        raise FileNotFoundError(folder)
+    files = sorter.iter_videos(folder)
+    by_episode: dict[int, Path] = {}
+    inventory = []
+    for path in files:
+        episode = episode_for(path, season)
+        if episode is None or episode in by_episode:
+            raise ValueError(f"missing or duplicate episode identity in {folder}: {path}")
+        by_episode[episode] = path
+        if any(sorter.qbt_owns_path(info, path) for info in qbt_infos):
+            raise ValueError(f"qB manages marker-reconciliation file: {path}")
+        inventory.append(snapshot(path, episode, sorter.group_of(path.name)))
+    if set(by_episode) != set(range(1, total + 1)):
+        raise ValueError(f"actual episode set is not complete 1-{total}: {sorted(by_episode)}")
+    focus = by_episode[focus_episode]
+    marker_total, watch_state, suffix = sorter.folder_marker_metadata(folder.name)
+    marker = sorter.format_episode_marker(by_episode, watch_state=watch_state, total=total)
+    base = sorter.re.sub(r"\s+\[[^\]]*\].*$", "", folder.name)
+    destination = folder.with_name(f"{base} {marker}{suffix}")
+    if destination.exists() and destination != folder:
+        raise FileExistsError(f"marker-corrected folder already exists: {destination}")
+    return {
+        "version": 1,
+        "folder": str(folder),
+        "destination": str(destination),
+        "season": season,
+        "total": total,
+        "focus_episode": focus_episode,
+        "inventory": inventory,
+        "focus": snapshot(focus, focus_episode, sorter.group_of(focus.name), include_hash=True),
+        "verified_hash": "",
+        "renamed": False,
+    }
+
+
+def current_marker_matches(plan: dict[str, Any]) -> None:
+    old = Path(plan["folder"])
+    new = Path(plan["destination"])
+    renamed = plan.get("renamed") or (not old.exists() and new.is_dir())
+    current_root = new if renamed else old
+    expected = set()
+    for item in plan["inventory"]:
+        original = Path(item["path"])
+        path = current_root / original.relative_to(old) if renamed else original
+        if not path.is_file() or path.stat().st_size != item["size"] or path.stat().st_mtime_ns != item["mtime_ns"]:
+            raise ValueError(f"marker plan file changed: {path}")
+        expected.add(str(path))
+    actual = {str(path) for path in sorter.iter_videos(current_root)}
+    if actual != expected:
+        raise ValueError(f"marker folder contents changed: {current_root}")
+
+
+def verify_marker() -> None:
+    plan = json.loads(MARKER_PLAN.read_text(encoding="utf-8"))
+    current_marker_matches(plan)
+    focus_path = Path(plan["focus"]["path"])
+    digest = verify_media_integrity(focus_path)
+    if digest != plan["focus"]["sha256"]:
+        raise ValueError(f"focus episode content changed during decode: {focus_path}")
+    receipts_db = Path(os.environ.get("MEDIA_INTEGRITY_ROOT", "state/media-sort/full_decode"))
+    if not receipts_db.is_absolute():
+        receipts_db = REPO / receipts_db
+    with sqlite3.connect(receipts_db / "receipts.sqlite") as connection:
+        row = connection.execute("SELECT result FROM receipts WHERE hash=?", (digest,)).fetchone()
+    if row is None:
+        raise ValueError(f"full-decode receipt missing: {focus_path}")
+    receipt = json.loads(row[0])
+    subs = [stream for stream in receipt["probe"].get("streams", []) if stream.get("codec_type") == "subtitle"]
+    english = [stream for stream in subs if str(stream.get("tags", {}).get("language", "")).lower() in {"eng", "en"}
+               or "english" in str(stream.get("tags", {}).get("title", "")).lower()]
+    if not english:
+        raise ValueError(f"no explicitly tagged English subtitle stream: {focus_path}")
+    qbt_infos = sorter.QbtClient().info()
+    if any(sorter.qbt_owns_path(info, focus_path) for info in qbt_infos):
+        raise ValueError(f"qB ownership appeared during marker verification: {focus_path}")
+    plan["verified_hash"] = digest
+    atomic_json(MARKER_PLAN, plan)
+    print(f"MARKER FOCUS VERIFIED\t{focus_path}\t{plan['focus']['size']} bytes\tEnglish subtitle streams={len(english)}", flush=True)
+
+
+def apply_marker() -> None:
+    plan = json.loads(MARKER_PLAN.read_text(encoding="utf-8"))
+    if plan.get("verified_hash") != plan["focus"]["sha256"]:
+        raise ValueError("verify the focused episode before changing the marker")
+    current_marker_matches(plan)
+    qbt_infos = sorter.QbtClient().info()
+    for item in plan["inventory"]:
+        if any(sorter.qbt_owns_path(info, Path(item["path"])) for info in qbt_infos):
+            raise ValueError(f"qB ownership appeared before marker rename: {item['path']}")
+    old, new = Path(plan["folder"]), Path(plan["destination"])
+    if old != new and not plan.get("renamed"):
+        if old.exists() and not new.exists():
+            old.rename(new)
+        elif not new.is_dir():
+            raise ValueError(f"marker-corrected folder missing: {new}")
+        plan["renamed"] = True
+        atomic_json(MARKER_PLAN, plan)
+    current_marker_matches(plan)
+    print(f"MARKER RENAMED\t{old}\t{new}", flush=True)
+
+
+def main(argv: list[str]) -> int:
+    modes = {"plan", "verify", "apply", "marker-plan", "marker-verify", "marker-apply"}
+    if len(argv) != 2 or argv[1] not in modes:
+        print("usage: reconcile_anime_alias_folders.py plan|verify|apply|marker-plan|marker-verify|marker-apply", file=sys.stderr)
+        return 2
+    try:
+        if argv[1] == "plan":
+            value = build_plan()
+            atomic_json(PLAN, value)
+            print(f"plan={PLAN}")
+            for record in value["records"]:
+                print(f"{record['key']}\tepisodes={record['episodes']}\tkeepers={len(record['keepers'])}\tdelete={len(record['losers'])}")
+                for move in record["moves"]:
+                    print(f"  MOVE {move['source']} -> {move['destination']} size={Path(move['source']).stat().st_size}")
+                for loser in record["losers"]:
+                    print(f"  DELETE {loser['path']} size={loser['size']} keeper-by-episode={next(k['path'] for k in record['keepers'] if k['episode'] == loser['episode'])}")
+                print(f"  RENAME {record['canonical']} -> {record['destination']}")
+                print(f"  REMOVE_EMPTY_ALIAS {record['source']}")
+            return 0
+        if argv[1] == "marker-plan":
+            value = build_marker_plan()
+            atomic_json(MARKER_PLAN, value)
+            print(f"plan={MARKER_PLAN}")
+            print(f"{value['folder']} -> {value['destination']} episodes=1-{value['total']} focus={value['focus']['path']} size={value['focus']['size']}")
+            return 0
+        if argv[1] == "marker-verify":
+            verify_marker()
+        elif argv[1] == "marker-apply":
+            apply_marker()
+        elif argv[1] == "verify":
+            verify()
+        else:
+            apply()
+        return 0
+    except Exception as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

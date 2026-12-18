@@ -1,0 +1,3928 @@
+#!/usr/bin/env python3
+"""Reconcile currently finished qBittorrent downloads with the media library.
+
+The plan is deliberately narrow: only torrents that qBittorrent reports as
+complete and whose local content is present are eligible for mutation.  The
+apply mode consumes the exact TSV produced by plan mode.
+"""
+
+from __future__ import annotations
+
+import csv
+import filecmp
+from functools import lru_cache
+import hashlib
+import http.cookiejar
+import json
+import os
+import re
+import sys
+import time
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Iterable
+from urllib.parse import urlencode
+from urllib.request import Request, build_opener, HTTPCookieProcessor, HTTPError, URLError
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO = SCRIPT_DIR.parents[1]
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+from media_integrity_gate import verify as verify_media_integrity
+from media_library_roots import validate_qbt_destination
+
+
+STATE_DIR = Path(os.environ.get("MEDIA_SORT_STATE_DIR", "state/media-sort/sorter"))
+if not STATE_DIR.is_absolute():
+    STATE_DIR = REPO / STATE_DIR
+PLAN = STATE_DIR / "sort_finished_qbt_current_plan.tsv"
+RESULTS = STATE_DIR / "sort_finished_qbt_current_results.tsv"
+SELECTION = STATE_DIR / "sort_finished_qbt_current_selection.tsv"
+
+ANIME_FINAL = Path("/media/kyz/sshflashtor/_as")
+ANIME_STAGING = Path("/media/kyz/sshflashtor/_as-new")
+EASTERN_FINAL = Path("/media/kyz/sshglashtor/_es")
+EASTERN_STAGING = Path("/media/kyz/sshglashtor/_es2sort")
+WESTERN_FINAL = Path("/media/kyz/sshhlashtor/_ws")
+
+VIDEO_EXTENSIONS = {".mkv", ".mp4", ".avi", ".webm", ".m4v", ".mov", ".ts"}
+SUBTITLE_EXTENSIONS = {".srt", ".ass", ".ssa", ".vtt", ".sub"}
+PREFERRED_GROUPS = {"ASW", "SubsPlease", "Trix", "Judas"}
+NON_JUDAS_PREFERRED = {"ASW", "SubsPlease", "Trix"}
+GLOBAL_ANIME_EPISODE_NUMBERING = (
+    (
+        "tensei kizoku",
+        "Tensei Kizoku, Kantei Skill de Nariagaru, As a Reincarnated Aristocrat Ill Use My Appraisal Skill to Rise in the World",
+        ((1, 12, 1, 0), (13, 24, 2, 12), (25, 36, 3, 24)),
+        12,
+    ),
+    (
+        "kikansha no mahou",
+        "Kikansha no Mahou wa Tokubetsu desu, A Returners Magic Should Be Special",
+        ((1, 12, 1, 0), (13, 24, 2, 12)),
+        12,
+    ),
+    (
+        "chiramune",
+        "Chiramune, Chitose-kun wa Ramune Bin no Naka, Chitose Is in the Ramune Bottle",
+        ((1, 24, 1, 0),),
+        24,
+    ),
+)
+
+
+def clean_text(value: Any) -> str:
+    return str(value or "").replace("\t", " ").replace("\r", " ").replace("\n", " ").strip()
+
+
+def norm(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", value.lower())
+
+
+def group_of(name: str) -> str:
+    lower = name.lower()
+    if "subsplease" in lower:
+        return "SubsPlease"
+    if "[asw]" in lower or lower.startswith("asw"):
+        return "ASW"
+    if "[trix]" in lower or lower.startswith("trix"):
+        return "Trix"
+    if "judas" in lower or lower.startswith("[judas]"):
+        return "Judas"
+    if "me gusta" in lower or "megusta" in lower:
+        return "MeGusta"
+    if "toonshub" in lower or "toonsub" in lower:
+        return "ToonHub"
+    return "Other"
+
+
+def is_video(path: Path) -> bool:
+    return path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS and not any(
+        part.endswith(".!qB") or part.endswith(".qb!") for part in path.parts
+    )
+
+
+def iter_videos(path: Path) -> list[Path]:
+    if path.is_file():
+        return [path] if is_video(path) else []
+    if not path.is_dir():
+        return []
+    try:
+        return sorted((candidate for candidate in path.rglob("*") if is_video(candidate)))
+    except OSError:
+        return []
+
+
+def iter_library_files(path: Path) -> list[Path]:
+    if not path.is_dir():
+        return []
+    try:
+        return sorted(
+            candidate
+            for candidate in path.rglob("*")
+            if candidate.is_file()
+            and candidate.suffix.lower() in VIDEO_EXTENSIONS | SUBTITLE_EXTENSIONS
+            and not candidate.name.endswith(".!qB")
+            and not candidate.name.endswith(".qb!")
+        )
+    except OSError:
+        return []
+
+
+def parse_episode(name: str, season: int | None = None) -> int | None:
+    japanese_episode = re.search(r"第\s*0*(\d{1,3})\s*(?:話|回)", name)
+    if japanese_episode:
+        return int(japanese_episode.group(1))
+    if "merryberrylove" in norm(name) and season in (None, 1):
+        episode = re.search(r"\bEP\s*0*(\d{1,3})(?!\d)", name, flags=re.IGNORECASE)
+        if episode:
+            return int(episode.group(1))
+    if "kusuriya no hitorigoto" in name.lower():
+        absolute = re.search(r"kusuriya\s+no\s+hitorigoto\s*-\s*(\d{1,3})(?!\d)", name, re.I)
+        if absolute:
+            number = int(absolute.group(1))
+            if 1 <= number <= 24:
+                mapped_season, mapped_episode = 1, number
+            elif 25 <= number <= 48:
+                mapped_season, mapped_episode = 2, number - 24
+            elif 49 <= number <= 72:
+                mapped_season, mapped_episode = 3, number - 48
+            else:
+                return None
+            return mapped_episode if season is None or season == mapped_season else None
+    if "hotaru no yomeiri" in name.lower():
+        absolute = re.search(r"hotaru\s+no\s+yomeiri\s*-\s*(\d{1,3})(?!\d)", name, re.I)
+        if absolute:
+            return int(absolute.group(1)) if season in (None, 1) else None
+    if "toaru anbu no item" in name.lower():
+        absolute = re.search(r"toaru\s+anbu\s+no\s+item\s*-\s*(\d{1,3})(?!\d)", name, re.I)
+        if absolute:
+            return int(absolute.group(1)) if season in (None, 1) else None
+    mapped = global_anime_episode(name)
+    if mapped is not None:
+        _, _, mapped_season, mapped_episode, _ = mapped
+        return mapped_episode if season in (None, mapped_season) else None
+    patterns = []
+    if season is not None:
+        patterns.extend(
+            [
+                rf"s0*{season}\s*e\s*0*(\d{{1,3}})(?!\d)",
+                rf"s0*{season}\D{{1,8}}0*(\d{{1,3}})(?!\d)",
+            ]
+        )
+    patterns.append(r"s\d{1,3}\s*e\s*0*(\d{1,3})(?!\d)")
+    for pattern in patterns:
+        match = re.search(pattern, name, flags=re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def parse_season_episode(name: str) -> tuple[int, int] | None:
+    patterns = (
+        r"s0*(\d{1,3})\s*e\s*0*(\d{1,3})(?!\d)",
+        r"s0*(\d{1,3})\s*[-_. ]{1,8}\s*0*(\d{1,3})(?!\d)",
+        r"(?<!\d)(\d{1,2})x0*(\d{1,3})(?!\d)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, name, flags=re.IGNORECASE)
+        if match:
+            return int(match.group(1)), int(match.group(2))
+    return None
+
+
+def parse_compact_episode(name: str, aliases: Iterable[str]) -> int | None:
+    normalized = norm(name)
+    if not any((alias_norm := norm(alias)) and len(alias_norm) >= 10 and alias_norm in normalized for alias in aliases):
+        return None
+    match = re.search(r"\s-\s0*(\d{1,3})(?:v\d+)?(?=\s*(?:\(|\[|$))", name, flags=re.IGNORECASE)
+    return int(match.group(1)) if match else None
+
+
+def parse_marker(name: str) -> set[int]:
+    matches = re.findall(r"\[([^\]]+)\]", name)
+    if not matches:
+        return set()
+    payload = matches[-1]
+    payload = re.split(r"of_|of\d+E|Ew|w", payload, maxsplit=1, flags=re.IGNORECASE)[0]
+    if not re.fullmatch(r"[0-9,\-]+", payload):
+        return set()
+    if payload.isdigit():
+        return set(range(1, int(payload) + 1))
+    values: set[int] = set()
+    for token in payload.split(","):
+        token = token.strip()
+        if not token:
+            continue
+        if "-" in token:
+            start, end = token.split("-", 1)
+            if not start:
+                start = "1"
+            if start.isdigit() and end.isdigit():
+                values.update(range(int(start), int(end) + 1))
+        elif token.isdigit():
+            number = int(token)
+            if number > 0:
+                values.add(number)
+    return values
+
+
+def episode_set(folder: Path, season: int) -> set[int]:
+    values: set[int] = set()
+    for path in iter_videos(folder):
+        episode = parse_episode(path.name, season)
+        if episode is not None:
+            values.add(episode)
+    if not values:
+        values.update(parse_marker(folder.name))
+    return values
+
+
+def format_episode_marker(
+    episodes: Iterable[int], watch_state: str = "w0", total: int | None = None
+) -> str:
+    values = sorted(set(episodes))
+    if not values:
+        return f"[{watch_state}]"
+    if total is not None and values == list(range(1, total + 1)):
+        return f"[{total}E{watch_state}]"
+    if total is None and values == list(range(1, values[-1] + 1)):
+        return f"[{values[-1]}of_{watch_state}]"
+    if total is None and len(values) == 1:
+        return f"[{values[0]}-{values[0]}of_{watch_state}]"
+    ranges: list[str] = []
+    index = 0
+    while index < len(values):
+        start = values[index]
+        end = start
+        while index + 1 < len(values) and values[index + 1] == end + 1:
+            index += 1
+            end = values[index]
+        if start == 1 and end > 1 and not ranges:
+            ranges.append(f"-{end}")
+        elif start == end and ranges:
+            ranges.append(str(start))
+        else:
+            ranges.append(f"{start}-{end}")
+        index += 1
+    if total is not None:
+        return f"[{','.join(ranges)}of{total}E{watch_state}]"
+    return f"[{','.join(ranges)}of_{watch_state}]"
+
+
+def folder_marker_metadata(name: str) -> tuple[int | None, str, str]:
+    """Keep known season totals, watch state and suffixes when a folder grows."""
+    for match in reversed(list(re.finditer(r"\[([^\]]+)\]", name))):
+        token = match.group(1)
+        if not re.search(r"\d", token) or not re.search(r"(?:of|Ew)", token, re.I):
+            continue
+        total_match = re.search(r"of(\d+)E", token, re.I)
+        watch_match = re.search(r"(?:of(?:\d+E)?_?|E)(w[A-Za-z0-9]+)$", token, re.I)
+        return (
+            int(total_match.group(1)) if total_match else None,
+            watch_match.group(1) if watch_match else "w0",
+            name[match.end():],
+        )
+    return None, "w0", ""
+
+
+def folder_base(name: str) -> str:
+    return re.sub(r"\s+\[[^\]]*\].*$", "", name).strip()
+
+
+def qbt_req_factory():
+    base = os.environ.get("QBT_URL") or "http://localhost:12345"
+    username = os.environ.get("QBT_USERNAME") or "admin"
+    password = os.environ.get("QBT_PASSWORD") or ""
+    credential_file = Path(os.environ.get("QBT_CREDENTIAL_FILE", "/tmp/movie-ops-qbt-credential"))
+    if not password:
+        try:
+            password = credential_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            password = ""
+    timeout = float(os.environ.get("QBT_TIMEOUT") or 300)
+    throttle = float(os.environ.get("QBT_THROTTLE_SECONDS") or 1)
+    jar = http.cookiejar.CookieJar()
+    opener = build_opener(HTTPCookieProcessor(jar))
+
+    def req(path, data=None):
+        if data is not None and throttle:
+            time.sleep(throttle)
+        headers = {"Referer": base, "Origin": base}
+        body = None
+        if data is not None:
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+            body = urlencode(data).encode()
+        return opener.open(Request(base + path, data=body, headers=headers), timeout=timeout)
+
+    if password:
+        req("/api/v2/auth/login", {"username": username, "password": password}).read()
+    return req
+
+
+class QbtError(RuntimeError):
+    pass
+
+
+class QbtClient:
+    def __init__(self) -> None:
+        self.req = qbt_req_factory()
+
+    def request(self, method: str, endpoint: str, values: dict[str, Any] | None = None) -> str:
+        validate_qbt_destination(endpoint, values)
+        try:
+            if method == "GET":
+                url = endpoint
+                if values:
+                    joiner = "&" if "?" in url else "?"
+                    url += joiner + urlencode({key: str(value) for key, value in values.items()})
+                return self.req(url).read().decode("utf-8", errors="replace")
+            return self.req(endpoint, values or {}).read().decode("utf-8", errors="replace")
+        except Exception as exc:  # repository helper exposes urllib errors directly
+            raise QbtError(f"qBittorrent {method} {endpoint} failed: {exc}") from exc
+
+    def json(self, endpoint: str, values: dict[str, Any] | None = None) -> Any:
+        import json
+
+        text = self.request("GET", endpoint, values)
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise QbtError(f"qBittorrent returned non-JSON for {endpoint}: {text[:200]}") from exc
+
+    def info(self, torrent_hash: str | None = None) -> list[dict[str, Any]]:
+        values = {"hashes": torrent_hash} if torrent_hash else None
+        result = self.json("/api/v2/torrents/info", values)
+        if not isinstance(result, list):
+            return []
+        if torrent_hash:
+            return [row for row in result if str(row.get("hash", "")).lower() == torrent_hash.lower()]
+        return result
+
+    def files(self, torrent_hash: str) -> list[dict[str, Any]]:
+        result = self.json("/api/v2/torrents/files", {"hash": torrent_hash})
+        return result if isinstance(result, list) else []
+
+    def set_location(self, torrent_hash: str, location: Path) -> None:
+        self.request(
+            "POST",
+            "/api/v2/torrents/setLocation",
+            {"hashes": torrent_hash, "location": str(location)},
+        )
+
+    def delete(self, torrent_hash: str, delete_files: bool) -> None:
+        self.request(
+            "POST",
+            "/api/v2/torrents/delete",
+            {"hashes": torrent_hash, "deleteFiles": "true" if delete_files else "false"},
+        )
+
+
+@dataclass(frozen=True)
+class Rule:
+    key: str
+    kind: str
+    root: Path
+    display: str
+    aliases: tuple[str, ...]
+    season: int | None = None
+    episode: int | None = None
+    big: bool = False
+    year: int | None = None
+    total: int | None = None
+
+
+def ws_root_for(source: Path) -> Path:
+    for parent in (source.parent, *source.parents):
+        if parent.name == "_ws2sort":
+            return parent
+        if parent.name == "Downloads":
+            return parent / "_ws2sort"
+    return Path("/media/kyz/Sea8TBG/Downloads/_ws2sort")
+
+
+def under_root(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def loose_episode(name: str) -> tuple[int, int] | None:
+    match = re.search(r"\s[-–—]\s*0*(\d{1,3})(?:v\d+)?(?:\s|$)", name, flags=re.IGNORECASE)
+    if match:
+        return 1, int(match.group(1))
+    return None
+
+
+def global_anime_episode(name: str) -> tuple[str, tuple[str, ...], int, int, int] | None:
+    """Map a known anime's absolute release number to its season-local episode."""
+    loose = loose_episode(name)
+    if loose is None:
+        return None
+    number = loose[1]
+    normalized = norm(name)
+    for needle, display, ranges, total in GLOBAL_ANIME_EPISODE_NUMBERING:
+        if norm(needle) not in normalized:
+            continue
+        for first, last, season, offset in ranges:
+            if first <= number <= last:
+                canonical, aliases = known_anime_aliases(display)
+                return canonical, aliases, season, number - offset, total
+        return None
+    return None
+
+
+def global_anime_season_total(name: str, season: int) -> int | None:
+    normalized = norm(name)
+    for needle, _, ranges, total in GLOBAL_ANIME_EPISODE_NUMBERING:
+        if norm(needle) in normalized and any(mapped_season == season for _, _, mapped_season, _ in ranges):
+            return total
+    return None
+
+
+def display_title(name: str) -> str:
+    text = re.sub(r"^\s*(?:\[[^]]*\]\s*)+", "", name)
+    text = text.replace(".", " ").replace("_", " ")
+    episode_match = re.search(r"S\d{1,3}\s*E\d{1,4}", text, flags=re.IGNORECASE)
+    if episode_match:
+        text = text[: episode_match.start()]
+    else:
+        season_match = re.search(r"\bS\d{1,3}\b", text, flags=re.IGNORECASE)
+        if season_match:
+            text = text[: season_match.start()]
+        else:
+            batch_match = re.search(r"\(\s*\d{1,3}\s*[-–—]\s*\d{1,3}\s*\)", text)
+            if batch_match:
+                text = text[: batch_match.start()]
+            else:
+                loose_match = re.search(r"\s[-–—]\s*0*\d{1,3}(?:\s|$)", text)
+                if loose_match:
+                    text = text[: loose_match.start()]
+    text = re.sub(
+        r"\s+(?:1080p|720p|480p|2160p|WEB|HEVC|x264|x265|DVDrip|HDTS|CAM|AAC|DDP).*$",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(r"\s*\([^)]*\)\s*$", "", text).strip(" -–—")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
+    lower = title.casefold()
+    known = (
+        (
+            "tensei kizoku",
+            "Tensei Kizoku, Kantei Skill de Nariagaru, As a Reincarnated Aristocrat Ill Use My Appraisal Skill to Rise in the World",
+        ),
+        (
+            "kikansha no mahou",
+            "Kikansha no Mahou wa Tokubetsu desu, A Returners Magic Should Be Special",
+        ),
+        (
+            "chiramune",
+            "Chiramune, Chitose-kun wa Ramune Bin no Naka, Chitose Is in the Ramune Bottle",
+        ),
+        (
+            "tsuihou sareta tensei juukishi",
+            "Tsuihou sareta Tensei Juukishi wa Game Chishiki de Musou suru, The Exiled Heavy Knight Knows How to Game the System",
+        ),
+        ("ramparts of ice", "Koori no Jouheki, The Ramparts of Ice"),
+        ("beyond times gaze", "Beyond Times Gaze"),
+        ("kamui hes behind you", "KAMUI, KAMUI Hes Behind You"),
+        ("marikas love meter", "Marika's Love Meter Malfunction"),
+        ("with vengeance sincerely your broken saintess", "With Vengeance, Sincerely, Your Broken Saintess"),
+        ("ganso bang dream chan", "GANSO BanG Dream Chan"),
+        (
+            "tougen anki nikko kegon",
+            "Tougen Anki Nikko Kegon no Taki-hen, Tougen Anki Nikko Kegon Falls Arc",
+        ),
+    )
+    for needle, display in known:
+        if needle in lower:
+            return display, tuple(part.strip() for part in display.split(","))
+    return title, (title,)
+
+
+def expand_manual_rule_aliases(rule: Rule) -> Rule:
+    """Expand a routing rule from the approved alias database, scoped by season."""
+    mapping = REPO / "data/media-sort/asnew_title_alias_manual.tsv"
+    if not mapping.is_file():
+        return rule
+    try:
+        with mapping.open("r", encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.DictReader(handle, delimiter="\t"))
+    except (OSError, csv.Error):
+        return rule
+
+    def in_scope(row: dict[str, str]) -> bool:
+        value = clean_text(row.get("season"))
+        if not value:
+            return True
+        try:
+            mapped_season = int(value)
+        except ValueError:
+            return False
+        return mapped_season == 0 or rule.season is None or mapped_season == rule.season
+
+    eligible = [
+        row for row in rows
+        if clean_text(row.get("active")).casefold() == "yes"
+        and clean_text(row.get("mapping_type")) == "alias_append"
+        and in_scope(row)
+    ]
+    seed_norms = {norm(alias) for alias in rule.aliases if norm(alias)}
+    seeds = [row for row in eligible if norm(clean_text(row.get("alias"))) in seed_norms]
+    canonical_norms = {norm(clean_text(row.get("canonical_title"))) for row in seeds}
+    related = [
+        row for row in eligible
+        if norm(clean_text(row.get("canonical_title"))) in canonical_norms
+    ]
+    if not related:
+        return rule
+
+    canonical = clean_text(seeds[0].get("canonical_title"))
+    aliases: list[str] = []
+    for value in [*rule.aliases, *canonical.split(","), *(clean_text(row.get("alias")) for row in related)]:
+        value = value.strip()
+        if value and norm(value) not in {norm(item) for item in aliases}:
+            aliases.append(value)
+    display = canonical
+    for alias in aliases:
+        if norm(alias) not in norm(display):
+            display += ", " + alias
+    return replace(rule, display=display, aliases=tuple(aliases))
+
+
+def torrent_member_paths(client: QbtClient, info: dict[str, Any], *, entries=None) -> list[tuple[dict[str, Any], Path]]:
+    content = Path(str(info.get("content_path") or ""))
+    save_path = Path(str(info.get("save_path") or ""))
+    result: list[tuple[dict[str, Any], Path]] = []
+    if entries is None:
+        try:
+            entries = client.files(str(info.get("hash") or ""))
+        except QbtError:
+            return []
+    for entry in entries:
+        if entry.get("priority", 1) <= 0:
+            continue
+        name = str(entry.get("name") or "")
+        if not name:
+            continue
+        relative = Path(name)
+        if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+            continue
+        candidates: list[Path] = []
+        if content.is_absolute():
+            if content.is_file() and content.name == relative.name:
+                candidates.append(content)
+            elif content.is_dir():
+                candidates.append(content / relative)
+                # qB lists the wrapper in member names even when content_path
+                # already points inside that wrapper on the temporary disk.
+                if relative.parts[0] == content.name:
+                    candidates.append(content.parent / relative)
+        if save_path.is_absolute():
+            candidates.append(save_path / relative)
+        for candidate in candidates:
+            if (not candidate.is_symlink() and candidate.is_file()
+                    and entry.get("size", 0) > 0
+                    and candidate.stat().st_size == entry["size"]):
+                result.append((entry, candidate))
+                break
+    return result
+
+
+def torrent_video_paths(client: QbtClient, info: dict[str, Any]) -> list[Path]:
+    return [path for entry, path in torrent_member_paths(client, info) if is_video(path)]
+
+
+def qbt_batch_manifest(
+    client: QbtClient, info: dict[str, Any], destination_dir: Path
+) -> list[dict[str, Any]]:
+    entries = client.files(str(info.get("hash") or ""))
+    video_entries = sorted(
+        (
+            entry for entry in entries
+            if entry.get("priority", 1) > 0
+            and Path(str(entry.get("name") or "")).suffix.lower() in VIDEO_EXTENSIONS
+        ),
+        key=lambda entry: str(entry.get("name") or "").casefold(),
+    )
+    resolved = {
+        str(entry.get("name") or ""): (entry, path)
+        for entry, path in torrent_member_paths(client, info, entries=entries)
+        if is_video(path)
+    }
+    if not video_entries or len(resolved) != len(video_entries):
+        raise ValueError("qB batch video members are not all resolved to exact local files")
+
+    manifest: list[dict[str, Any]] = []
+    for entry in video_entries:
+        name = str(entry.get("name") or "")
+        relative = Path(name)
+        if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+            raise ValueError(f"unsafe qB batch member path: {name}")
+        resolved_entry = resolved.get(name)
+        if resolved_entry is None:
+            raise ValueError(f"qB batch video member is missing locally: {name}")
+        _, source = resolved_entry
+        size = int(entry.get("size") or -1)
+        if size <= 0 or source.stat().st_size != size:
+            raise ValueError(f"qB batch member size mismatch: {source}")
+        manifest.append({
+            "name": name,
+            "source": str(source),
+            "destination": str(destination_dir / relative),
+            "size": size,
+        })
+    return manifest
+
+
+def qbt_video_entries(client: QbtClient, info: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        entry
+        for entry in client.files(str(info.get("hash") or ""))
+        if entry.get("priority", 1) > 0
+        and Path(str(entry.get("name") or "")).suffix.lower() in VIDEO_EXTENSIONS
+    ]
+
+
+def same_file(left: Path, right: Path) -> bool:
+    try:
+        return left.is_file() and right.is_file() and left.stat().st_size == right.stat().st_size and filecmp.cmp(
+            left, right, shallow=False
+        )
+    except OSError:
+        return False
+
+
+def batch_episode_end(client: QbtClient, info: dict[str, Any], season: int) -> int | None:
+    name = str(info.get("name") or "")
+    match = re.search(r"\(\s*\d{1,3}\s*[-–—]\s*(\d{1,3})\s*\)", name)
+    if match:
+        return int(match.group(1))
+    try:
+        entries = client.files(str(info.get("hash") or ""))
+    except QbtError:
+        entries = []
+    listed_episodes = {
+        parsed[1]
+        for entry in entries
+        for parsed in [parse_season_episode(str(entry.get("name") or ""))]
+        if parsed is not None and parsed[0] == season
+    }
+    if len(listed_episodes) > 1:
+        return max(listed_episodes)
+    videos = torrent_video_paths(client, info)
+    episodes = {
+        parsed[1]
+        for path in videos
+        for parsed in [parse_season_episode(path.name)]
+        if parsed is not None and parsed[0] == season
+    }
+    return max(max(episodes), len(videos)) if len(videos) > 1 and episodes else None
+
+
+def contextual_staging_rule(
+    info: dict[str, Any], source: Path, name: str,
+) -> Rule | None:
+    """Infer a generic episode route only from an explicit library bucket and season context."""
+    bucket = next(
+        (parent for parent in source.parents if parent.name in {
+            "_as", "_as-new", "_es", "_es2sort", "_ws", "_ws2sort", "_w2sort",
+        }),
+        None,
+    )
+    if bucket is None:
+        return None
+
+    parsed_name = parse_season_episode(name)
+    parsed_source = parse_season_episode(source.name)
+    parsed = parsed_name or parsed_source
+    if parsed_name and parsed_source and parsed_name[0] != parsed_source[0]:
+        return None
+
+    season_parent = next(
+        (
+            parent for parent in source.parents
+            if parent != bucket and re.search(r"\bS\s*0*\d{1,3}\b", parent.name, re.IGNORECASE)
+        ),
+        None,
+    )
+    season_match = re.search(
+        r"\bS\s*0*(\d{1,3})\b",
+        season_parent.name if season_parent else "",
+        re.IGNORECASE,
+    )
+    season = parsed[0] if parsed else int(season_match.group(1)) if season_match else None
+    if season is None:
+        return None
+
+    episode = parsed[1] if parsed else None
+    if episode is None:
+        for candidate in (name, source.name):
+            loose = loose_episode(candidate)
+            if loose:
+                episode = loose[1]
+                break
+    if episode is None:
+        numbered = re.fullmatch(
+            r"(?:episode|episodes|ep|e)?[ ._-]*0*(\d{1,3})(?:v\d+)?",
+            source.stem,
+            re.IGNORECASE,
+        )
+        if numbered:
+            episode = int(numbered.group(1))
+    if episode is None:
+        return None
+
+    display = display_title(name)
+    if not display or not re.search(r"[a-z]", norm(display)):
+        display = display_title(season_parent.name if season_parent else "")
+    if not display:
+        return None
+    display, aliases = known_anime_aliases(display)
+    year_match = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", name)
+    year = int(year_match.group(0)) if year_match else None
+    total, _, _ = folder_marker_metadata(season_parent.name) if season_parent else (None, "w0", "")
+
+    if bucket.name in {"_as", "_as-new"}:
+        root = ANIME_FINAL if bucket.name == "_as" else ANIME_STAGING
+        return Rule("contextual_anime_episode", "anime_episode", root, display, aliases, season, episode, year=year, total=total)
+    if bucket.name in {"_es", "_es2sort"}:
+        root = EASTERN_FINAL if bucket.name == "_es" else EASTERN_STAGING
+        return Rule("contextual_eastern_episode", "live_action_episode", root, display, aliases, season, episode, year=year, total=total)
+    if bucket.name == "_ws":
+        return Rule("contextual_western_episode", "live_action_episode", WESTERN_FINAL, display, aliases, season, episode, year=year, total=total)
+    return Rule("contextual_western_episode", "live_action_episode", ws_root_for(source), display, aliases, season, episode, year=year, total=total)
+
+
+def library_context_roots(source: Path) -> tuple[tuple[Path, str], ...]:
+    roots = [
+        (ANIME_FINAL, "anime"),
+        (ANIME_STAGING, "anime"),
+        (EASTERN_FINAL, "eastern"),
+        (EASTERN_STAGING, "eastern"),
+        (WESTERN_FINAL, "western"),
+        (WESTERN_FINAL.parent / "_ws2sort", "western"),
+        (WESTERN_FINAL.parent / "_w2sort", "western"),
+    ]
+    for parent in source.parents:
+        if parent.name.casefold() == "downloads":
+            roots.extend(
+                (parent / name, "western")
+                for name in ("_ws2sort", "_w2sort")
+            )
+    return tuple(dict.fromkeys(roots))
+
+
+@lru_cache(maxsize=16)
+def existing_season_folders(
+    roots: tuple[tuple[str, str, int], ...],
+) -> tuple[tuple[str, str, int, str, str, int | None], ...]:
+    """Index existing season directories once per sorter plan for exact fallback routing."""
+    result: list[tuple[str, str, int, str, str, int | None]] = []
+
+    def season_number(name: str) -> int | None:
+        match = re.search(r"\b(?:S\s*0*|season\s*0*)(\d{1,3})\b", name, re.IGNORECASE)
+        return int(match.group(1)) if match else None
+
+    for root_value, family, _ in roots:
+        root = Path(root_value)
+        try:
+            children = list(root.iterdir())
+        except OSError:
+            continue
+        for child in children:
+            if not child.is_dir():
+                continue
+            child_season = season_number(child.name)
+            if child_season is not None:
+                title = display_title(child.name)
+                if title:
+                    total, _, _ = folder_marker_metadata(child.name)
+                    result.append((family, root_value, child_season, title, str(child), total))
+                continue
+            try:
+                nested = list(child.iterdir())
+            except OSError:
+                continue
+            for season_dir in nested:
+                if not season_dir.is_dir():
+                    continue
+                season = season_number(season_dir.name)
+                if season is None:
+                    continue
+                title = display_title(child.name)
+                if title:
+                    total, _, _ = folder_marker_metadata(season_dir.name)
+                    result.append((family, root_value, season, title, str(season_dir), total))
+    return tuple(result)
+
+
+def title_keys(value: str) -> set[str]:
+    display, aliases = known_anime_aliases(value)
+    return {
+        key
+        for item in (value, display, *aliases)
+        for part in item.split(",")
+        if len(key := norm(part.strip())) >= 5
+    }
+
+
+def existing_library_episode_rule(
+    info: dict[str, Any], source: Path, name: str,
+) -> Rule | None:
+    parsed = parse_season_episode(name) or parse_season_episode(source.name)
+    loose = loose_episode(name) or loose_episode(source.name)
+    episode = parsed[1] if parsed else loose[1] if loose else None
+    if episode is None:
+        return None
+
+    query_title = display_title(name) or display_title(source.name)
+    query_keys = title_keys(query_title)
+    if not query_keys:
+        return None
+
+    roots = library_context_roots(source)
+    root_signature: list[tuple[str, str, int]] = []
+    for root, family in roots:
+        try:
+            stamp = root.stat().st_mtime_ns if root.is_dir() else 0
+        except OSError:
+            stamp = 0
+        root_signature.append((str(root), family, stamp))
+    records = existing_season_folders(tuple(root_signature))
+
+    matched = [record for record in records if query_keys & title_keys(record[3])]
+    if not matched:
+        return None
+    if parsed is not None:
+        season = parsed[0]
+        matched = [record for record in matched if record[2] == season]
+        if not matched:
+            return None
+    else:
+        seasons = {record[2] for record in matched}
+        if len(seasons) != 1:
+            return None
+        season = next(iter(seasons))
+
+    families = {record[0] for record in matched}
+    if len(families) != 1:
+        return None
+    family = next(iter(families))
+    final_root = {
+        "anime": ANIME_FINAL,
+        "eastern": EASTERN_FINAL,
+        "western": WESTERN_FINAL,
+    }[family]
+    final_matches = [record for record in matched if Path(record[1]) == final_root]
+    matching_roots = {Path(record[1]) for record in matched}
+    if final_matches:
+        selected = final_matches
+        destination_root = final_root
+    elif len(matching_roots) == 1:
+        destination_root = next(iter(matching_roots))
+        selected = matched
+    else:
+        source_root = next(
+            (parent for parent in (source, *source.parents) if parent.name in {"_ws2sort", "_w2sort"}),
+            None,
+        )
+        if source_root not in matching_roots:
+            return None
+        destination_root = source_root
+        selected = [record for record in matched if Path(record[1]) == destination_root]
+
+    canonical = max((record[3] for record in selected), key=len)
+    aliases = tuple(dict.fromkeys([
+        canonical,
+        query_title,
+        *(record[3] for record in selected),
+    ]))
+    kind = "anime_episode" if family == "anime" else "live_action_episode"
+    year_match = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", name)
+    year = int(year_match.group(0)) if year_match else None
+    totals = {record[5] for record in selected if record[5] is not None}
+    total = next(iter(totals)) if len(totals) == 1 else None
+    if total is None:
+        total = global_anime_season_total(query_title, season)
+    return Rule(
+        "existing_library_title_season",
+        kind,
+        destination_root,
+        canonical,
+        aliases,
+        season,
+        episode,
+        year=year,
+        total=total,
+    )
+
+
+def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | None:
+    name = str(info.get("name") or source.name)
+    lower = name.lower()
+    parsed = parse_season_episode(name)
+
+    mapped_global = global_anime_episode(name) or global_anime_episode(source.name)
+    if mapped_global is not None and parsed is None:
+        display, aliases, season, episode, total = mapped_global
+        year_match = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", name)
+        year = int(year_match.group(0)) if year_match else None
+        return Rule(
+            "verified_global_anime_episode",
+            "anime_episode",
+            ANIME_STAGING,
+            display,
+            aliases,
+            season,
+            episode,
+            year=year,
+            total=total,
+        )
+
+    if "basquash" in lower:
+        compact = loose_episode(name.replace("_", " "))
+        episode = parsed[1] if parsed and parsed[0] == 1 else (compact[1] if compact else None)
+        if episode is not None:
+            title = "Basquash!, Basukasshu"
+            return Rule(
+                "basquash_s01",
+                "anime_episode",
+                ANIME_FINAL,
+                title,
+                ("Basquash!", "Basukasshu"),
+                1,
+                episode,
+                year=2009,
+                total=26,
+            )
+
+    if "lets make a deal" in lower and re.search(r"\b2026[ ._-]+12[ ._-]+15\b", lower):
+        return Rule(
+            "lets_make_a_deal",
+            "live_action_episode",
+            ws_root_for(source),
+            "Let's Make a Deal",
+            ("Let's Make a Deal", "Lets Make a Deal"),
+            18,
+            60,
+            year=2026,
+        )
+
+    if "merry berry love" in lower and parsed:
+        return Rule(
+            "merry_berry_love",
+            "live_action_episode",
+            EASTERN_STAGING,
+            "Merry Berry Love",
+            ("Merry Berry Love",),
+            parsed[0],
+            parsed[1],
+            year=2026,
+            total=10,
+        )
+
+    if "occultic;nine" in lower or "occultic nine" in lower:
+        if client is not None:
+            try:
+                video_entries = [
+                    entry for entry in client.files(str(info.get("hash") or ""))
+                    if entry.get("priority", 1) > 0
+                    and Path(str(entry.get("name") or "")).suffix.lower() in VIDEO_EXTENSIONS
+                ]
+            except QbtError:
+                video_entries = []
+            episodes = {
+                episode
+                for entry in video_entries
+                for parsed_entry in [loose_episode(str(entry.get("name") or ""))]
+                for episode in [parsed_entry[1] if parsed_entry else None]
+                if episode is not None
+            }
+            if len(video_entries) == 12 and episodes == set(range(1, 13)):
+                return Rule(
+                    "occultic_nine",
+                    "anime_batch",
+                    ANIME_FINAL,
+                    "Occultic;Nine",
+                    ("Occultic;Nine", "Occultic Nine"),
+                    1,
+                    12,
+                    total=12,
+                )
+        episode = parsed[1] if parsed and parsed[0] == 1 else parse_episode(name, 1)
+        if episode is None:
+            episode = parse_episode(source.name, 1)
+        if episode is None:
+            loose = loose_episode(name) or loose_episode(source.name)
+            episode = loose[1] if loose else None
+        if episode is not None:
+            return Rule(
+                "occultic_nine",
+                "anime_episode",
+                ANIME_STAGING,
+                "Occultic;Nine",
+                ("Occultic;Nine", "Occultic Nine"),
+                1,
+                episode,
+                total=12,
+            )
+
+    if "kusuriya" in lower and parsed and parsed[0] == 3:
+        title = "Kusuriya no Hitorigoto, The Apothecary Diaries"
+        return Rule(
+            "kusuriya_no_hitorigoto_s03",
+            "anime_episode",
+            ANIME_STAGING,
+            title,
+            tuple(part.strip() for part in title.split(",")),
+            3,
+            parsed[1],
+            year=2026,
+        )
+
+    if "tougen anki" in lower and "nikko kegon" in lower:
+        loose = parsed or loose_episode(name) or loose_episode(source.name)
+        if loose:
+            title = "Tougen Anki Nikko Kegon no Taki-hen, Tougen Anki Nikko Kegon Falls Arc"
+            return Rule(
+                "tougen_anki_nikko_kegon_s02",
+                "anime_episode",
+                ANIME_STAGING,
+                title,
+                tuple(part.strip() for part in title.split(",")),
+                2,
+                loose[1],
+                year=2026,
+            )
+
+    if "kusuriya no hitorigoto" in lower and parsed is None:
+        absolute = re.search(r"kusuriya\s+no\s+hitorigoto\s*-\s*(\d{1,3})(?!\d)", name, re.I)
+        if absolute:
+            number = int(absolute.group(1))
+            if 1 <= number <= 24:
+                season, episode = 1, number
+            elif 25 <= number <= 48:
+                season, episode = 2, number - 24
+            elif 49 <= number <= 72:
+                season, episode = 3, number - 48
+            else:
+                season = episode = 0
+            if season:
+                title = "Kusuriya no Hitorigoto, The Apothecary Diaries"
+                return Rule(
+                    "kusuriya_no_hitorigoto_absolute",
+                    "anime_episode",
+                    ANIME_STAGING,
+                    title,
+                    tuple(part.strip() for part in title.split(",")),
+                    season,
+                    episode,
+                    year=2026 if season == 3 else None,
+                )
+
+    if "uchi no otouto-domo ga sumimasen" in lower and parsed is None:
+        loose = loose_episode(name) or loose_episode(source.name)
+        if loose:
+            title = "Uchi no Otouto-domo ga Sumimasen, Please Excuse My Younger Brothers"
+            return Rule(
+                "uchi_no_otouto_domo_ga_sumimasen",
+                "anime_episode",
+                ANIME_STAGING,
+                title,
+                tuple(part.strip() for part in title.split(",")),
+                1,
+                loose[1],
+                year=2026,
+            )
+
+    if "hotaru no yomeiri" in lower or "firefly wedding" in lower:
+        episode = parsed[1] if parsed and parsed[0] == 1 else parse_episode(name, 1)
+        if episode is None:
+            episode = parse_episode(source.name, 1)
+        if episode is not None:
+            title = "Hotaru no Yomeiri, Firefly Wedding"
+            aliases = ("Hotaru no Yomeiri", "Firefly Wedding")
+            return Rule(
+                "hotaru_no_yomeiri",
+                "anime_episode",
+                ANIME_STAGING,
+                title,
+                aliases,
+                1,
+                episode,
+                year=2026,
+            )
+
+    if "toaru anbu" in lower or "a certain dark side" in lower:
+        episode = parsed[1] if parsed and parsed[0] == 1 else parse_episode(name, 1)
+        if episode is None:
+            episode = parse_episode(source.name, 1)
+        if episode is not None:
+            title = "Toaru Anbu no Item, A Certain Dark Side's ITEM"
+            aliases = ("Toaru Anbu no Item", "A Certain Dark Side's ITEM")
+            return Rule(
+                "toaru_anbu_no_item",
+                "anime_episode",
+                ANIME_STAGING,
+                title,
+                aliases,
+                1,
+                episode,
+                year=2026,
+            )
+
+    if "lol last one laughing philippines" in lower and parsed:
+        season, episode = parsed
+        title = "LOL Last One Laughing Philippines"
+        return Rule(
+            "lol_last_one_laughing_philippines",
+            "live_action_episode",
+            EASTERN_STAGING,
+            title,
+            (title,),
+            season,
+            episode,
+            year=2026,
+        )
+
+    if "brothers" in lower and "atvp" in lower and parsed and parsed[0] == 1 and 1 <= parsed[1] <= 8:
+        return Rule(
+            "brothers_apple_tv_2026",
+            "live_action_episode",
+            ws_root_for(source),
+            "Brothers",
+            ("Brothers",),
+            parsed[0],
+            parsed[1],
+            year=2026,
+            total=8,
+        )
+
+    if "hotori.simply.wishing.for.hope" in lower:
+        return Rule(
+            "hotori",
+            "anime_movie",
+            ANIME_FINAL,
+            "Hotori Simply Wishing For Hope 2005",
+            ("Hotori Simply Wishing For Hope", "Hotori"),
+        )
+    if "junk.head.2022" in lower:
+        return Rule(
+            "junk_head",
+            "anime_movie",
+            ANIME_FINAL,
+            "Junk Head 2022",
+            ("Junk Head",),
+            big=True,
+        )
+
+    movie_year = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", name)
+    if movie_year and parsed is None and parse_season_episode(source.name) is None:
+        year = int(movie_year.group(1))
+        bucket = next((parent for parent in source.parents if parent.name == f"_w{year}"), None)
+        title = display_title(name)
+        if bucket is not None and title:
+            title_dir = next((parent for parent in source.parents if parent.parent == bucket), None)
+            if title_dir is not None and str(year) in title_dir.name:
+                folder_title = re.sub(r"\s*\[[^]]+\].*$", "", title_dir.name).strip()
+                folder_title = re.sub(rf"(?<!\d){year}(?!\d)", " ", folder_title)
+                folder_title = re.sub(r"\s+", " ", folder_title).strip(" ,.-")
+                folder_tokens = {
+                    token for token in re.findall(r"[a-z0-9]+", folder_title.casefold())
+                    if token not in {str(year), "the", "a", "an"}
+                }
+                release_tokens = set(re.findall(r"[a-z0-9]+", name.casefold()))
+                title_matches_folder = (
+                    norm(title) in norm(title_dir.name)
+                    or (bool(folder_tokens) and folder_tokens.issubset(release_tokens))
+                )
+            else:
+                folder_title = ""
+                title_matches_folder = False
+            if title_dir is not None and title_matches_folder:
+                return Rule(
+                    "western_movie_already_routed",
+                    "western_movie_existing",
+                    title_dir,
+                    folder_title or title,
+                    (folder_title or title,),
+                    year=year,
+                )
+
+    known = (
+        ("9 11 days that shocked the world", "9 11 Days That Shocked the World", ("9 11 Days That Shocked the World",)),
+        ("beyond the gates", "Beyond the Gates", ("Beyond the Gates",)),
+        ("cops", "Cops", ("Cops",)),
+        ("dark side of the ring", "Dark Side of the Ring", ("Dark Side of the Ring",)),
+        ("impractical jokers", "Impractical Jokers", ("Impractical Jokers",)),
+        ("the ark", "The Ark", ("The Ark",)),
+        ("the bold and the beautiful", "The Bold and the Beautiful", ("The Bold and the Beautiful",)),
+        (
+            "the librarians the next chapter",
+            "The Librarians The Next Chapter",
+            ("The Librarians The Next Chapter",),
+        ),
+        (
+            "the real housewives of london",
+            "The Real Housewives of London",
+            ("The Real Housewives of London",),
+        ),
+        ("the traitors au", "The Traitors AU", ("The Traitors AU",)),
+        ("the young and the restless", "The Young and the Restless", ("The Young and the Restless",)),
+    )
+    for needle, display, aliases in known:
+        if needle in lower and parsed:
+            season, episode = parsed
+            return Rule(
+                needle,
+                "live_action_episode",
+                ws_root_for(source),
+                display,
+                aliases,
+                season,
+                episode,
+            )
+
+    anime_aliases: tuple[str, ...] | None = None
+    anime_display = ""
+    if "otome game sekai wa mob" in lower or "trapped in a dating sim" in lower:
+        anime_aliases = (
+            "Otome Game Sekai wa Mob ni Kibishii Sekai desu",
+            "Trapped in a Dating Sim The World of Otome Games is Tough for Mobs",
+        )
+        anime_display = ", ".join(anime_aliases)
+    elif "hana-kimi" in lower or "hanazakari no kimitachi" in lower:
+        anime_aliases = ("Hana-Kimi", "Hanazakari no Kimitachi e")
+        anime_display = ", ".join(anime_aliases)
+    elif "trapped in a dating sim" in lower:
+        anime_aliases = ("Otome Game Sekai wa Mob ni Kibishii Sekai desu", "Trapped in a Dating Sim")
+        anime_display = ", ".join(anime_aliases)
+
+    if anime_aliases and parsed:
+        season, episode = parsed
+        if "otome game" in lower or "trapped in a dating sim" in lower:
+            return Rule(
+                "otome_game_sekai",
+                "anime_episode",
+                ANIME_STAGING,
+                anime_display,
+                anime_aliases,
+                season,
+                episode,
+            )
+        return Rule(
+            "hana_kimi",
+            "anime_episode",
+            ANIME_STAGING,
+            anime_display,
+            anime_aliases,
+            season,
+            episode,
+        )
+
+    loose = parsed or parse_season_episode(source.name) or loose_episode(name) or loose_episode(source.name)
+    anime_source = under_root(source, ANIME_STAGING) or under_root(source, ANIME_FINAL)
+    if anime_source and loose:
+        existing_library = existing_library_episode_rule(info, source, name)
+        if existing_library is not None:
+            return existing_library
+        season, episode = loose
+        title, aliases = known_anime_aliases(display_title(name))
+        batch_end = batch_episode_end(client, info, season)
+        if batch_end is not None:
+            return Rule(
+                "generic_anime_batch",
+                "anime_batch",
+                ANIME_FINAL,
+                title,
+                aliases,
+                season,
+                batch_end,
+            )
+        root = ANIME_FINAL if under_root(source, ANIME_FINAL) else ANIME_STAGING
+        return Rule(
+            "generic_anime_episode",
+            "anime_episode",
+            root,
+            title,
+            aliases,
+            season,
+            episode,
+        )
+
+    staging_root = next(
+        (parent for parent in source.parents if parent.name in {"_es2sort", "_ws2sort", "_w2sort"}),
+        None,
+    )
+    if staging_root is not None and loose:
+        season, episode = loose
+        title = display_title(name)
+        eastern = staging_root.name == "_es2sort"
+        return Rule(
+            "generic_live_action_episode",
+            "live_action_episode",
+            staging_root if eastern else ws_root_for(source),
+            title,
+            (title,),
+            season,
+            episode,
+        )
+    contextual = contextual_staging_rule(info, source, name)
+    if contextual is not None:
+        return contextual
+    existing_library = existing_library_episode_rule(info, source, name)
+    if existing_library is not None:
+        return existing_library
+    return None
+
+
+def complete(info: dict[str, Any]) -> bool:
+    try:
+        progress = float(info.get("progress", 0))
+        left = int(info.get("amount_left", 1))
+    except (TypeError, ValueError):
+        return False
+    return progress >= 0.999999 and left == 0
+
+
+def source_for(client: QbtClient, info: dict[str, Any]) -> Path | None:
+    content = str(info.get("content_path") or "")
+    if content:
+        videos = torrent_video_paths(client, info)
+        return videos[0] if videos else None
+    save = Path(str(info.get("save_path") or ""))
+    name = str(info.get("name") or "")
+    candidate = save / name
+    if candidate.is_file() and is_video(candidate):
+        return candidate
+    return None
+
+
+def qbt_single_video_matches(
+    client: QbtClient, torrent_hash: str, destination: Path, expected_size: int,
+) -> bool:
+    videos = [
+        item for item in client.files(torrent_hash)
+        if int(item.get("size") or 0) > 0
+        and Path(str(item.get("name") or "")).suffix.lower() in VIDEO_EXTENSIONS
+    ]
+    return (
+        len(videos) == 1
+        and Path(str(videos[0].get("name") or "")).name == destination.name
+        and int(videos[0].get("size") or 0) == expected_size
+    )
+
+
+def matching_dirs(root: Path, aliases: tuple[str, ...], season: int | None) -> list[Path]:
+    if not root.is_dir():
+        return []
+    alias_tokens = [
+        (norm(alias), re.findall(r"[a-z0-9]+", alias.casefold()))
+        for alias in aliases
+    ]
+    matches: list[Path] = []
+    try:
+        children = [path for path in root.iterdir() if path.is_dir() and not path.name.startswith(".")]
+    except OSError:
+        return []
+    for child in children:
+        base = norm(folder_base(child.name))
+        base_words = re.findall(r"[a-z0-9]+", folder_base(child.name).casefold())
+        if not any(
+            alias
+            and (
+                (len(words) >= 2 and alias in base)
+                or (len(words) == 1 and len(alias) >= 4 and base_words and norm(base_words[0]) == alias)
+            )
+            for alias, words in alias_tokens
+        ):
+            continue
+        if season is not None and not re.search(rf"s0*{season}(?:\D|$)", child.name, flags=re.IGNORECASE):
+            continue
+        matches.append(child)
+    return sorted(matches, key=lambda path: path.name)
+
+
+def matching_brothers_2026_dirs(root: Path) -> list[Path]:
+    """Avoid matching unrelated shows whose titles merely contain 'Brothers'."""
+    if not root.is_dir():
+        return []
+    prefix = re.compile(r"^Brothers S01 2026(?=\s|\[|=|$)", re.IGNORECASE)
+    try:
+        return sorted(
+            (path for path in root.iterdir() if path.is_dir() and prefix.search(path.name)),
+            key=lambda path: path.name,
+        )
+    except OSError:
+        return []
+
+
+def episode_files(folder: Path, season: int, episode: int, aliases: Iterable[str] = ()) -> list[Path]:
+    result: list[Path] = []
+    for path in iter_videos(folder):
+        parsed = parse_season_episode(path.name)
+        if parsed == (season, episode):
+            result.append(path)
+            continue
+        if parse_episode(path.name, season) == episode:
+            result.append(path)
+            continue
+        if parse_compact_episode(path.name, aliases) == episode:
+            result.append(path)
+            continue
+        if re.search(rf"s0*{season}\D{{1,8}}0*{episode}(?:\D|$)", path.name, flags=re.IGNORECASE):
+            result.append(path)
+    return result
+
+
+def preferred_files(folder: Path, season: int, episode: int, aliases: Iterable[str] = ()) -> list[Path]:
+    return [
+        path for path in episode_files(folder, season, episode, aliases) if group_of(path.name) in PREFERRED_GROUPS
+    ]
+
+
+def choose_preferred(source_group: str, source_size: int, existing: list[Path]) -> tuple[str, Path | None]:
+    """Return keep-source/keep-existing and the existing winner when present."""
+    if not existing:
+        return "source", None
+    ranked = sorted(existing, key=lambda path: path.stat().st_size if path.exists() else 1 << 62)
+    winner = ranked[0]
+    winner_group = group_of(winner.name)
+    winner_size = winner.stat().st_size if winner.exists() else 1 << 62
+    if source_group == "Judas" and winner_group in NON_JUDAS_PREFERRED:
+        return ("source", winner) if source_size < int(winner_size * 0.9) else ("existing", winner)
+    if winner_group == "Judas" and source_group in NON_JUDAS_PREFERRED:
+        return "source", winner
+    return ("source", winner) if source_size < winner_size else ("existing", winner)
+
+
+def release_version(name: str) -> int:
+    stem = Path(name).stem
+    match = re.search(r"(?i)\d{1,4}v([2-9]\d*)(?=$|[^0-9])", stem)
+    if match is None:
+        match = re.search(r"(?i)(?:^|[^a-z0-9])v([2-9]\d*)(?=$|[^0-9])", stem)
+    return int(match.group(1)) if match else 1
+
+
+def version_candidate(
+    candidates: list[tuple[str, int, Path | None, bool]],
+) -> tuple[str, int, Path | None, bool]:
+    by_version: dict[int, list[tuple[str, int, Path | None, bool]]] = {}
+    for candidate in candidates:
+        by_version.setdefault(release_version(candidate[0]), []).append(candidate)
+    first_version = min(by_version)
+    winner = min(by_version[first_version], key=lambda item: (item[1], item[3], item[0].casefold()))
+    for version in sorted(by_version):
+        if version <= first_version:
+            continue
+        newest = min(by_version[version], key=lambda item: (item[1], item[3], item[0].casefold()))
+        if newest[1] <= winner[1] * 1.10:
+            winner = newest
+    return winner
+
+
+def choose_episode_keeper(
+    source_group: str, source_size: int, existing: list[Path], source_name: str = ""
+) -> tuple[str, Path | None, list[Path]]:
+    """Choose a canonical copy and return all existing files that should lose."""
+    by_group: dict[str, list[Path]] = {}
+    for path in existing:
+        by_group.setdefault(group_of(path.name), []).append(path)
+
+    source_wins_group = False
+    source_compared = False
+    if source_name and source_group != "Other" and by_group.get(source_group):
+        selected = version_candidate([
+            (str(path), path.stat().st_size, path, False)
+            for path in by_group[source_group]
+        ] + [(source_name, source_size, None, True)])
+        source_compared = True
+        source_wins_group = selected[3]
+
+    group_winners: dict[str, Path] = {}
+    for group, paths in by_group.items():
+        if group == source_group and source_compared and source_wins_group:
+            continue
+        if group == "Other":
+            group_winners[group] = min(paths, key=lambda path: path.stat().st_size)
+            continue
+        selected = version_candidate([
+            (str(path), path.stat().st_size, path, False) for path in paths
+        ])
+        assert selected[2] is not None
+        group_winners[group] = selected[2]
+
+    preferred = [path for group, path in group_winners.items() if group in PREFERRED_GROUPS]
+    if source_compared and not source_wins_group:
+        comparison = preferred if preferred else list(group_winners.values())
+        if not comparison:
+            return "source", None, list(existing)
+        keeper = min(comparison, key=lambda path: path.stat().st_size)
+        return "existing", keeper, [path for path in existing if path != keeper]
+
+    source_is_preferred = source_group in PREFERRED_GROUPS
+    if source_is_preferred:
+        comparison = [path for path in preferred if group_of(path.name) != source_group]
+    elif preferred:
+        keeper = min(preferred, key=lambda path: path.stat().st_size)
+        return "existing", keeper, [path for path in existing if path != keeper]
+    else:
+        comparison = list(group_winners.values())
+
+    if not comparison:
+        return "source", None, list(existing)
+    winner, keeper = choose_preferred(source_group, source_size, comparison)
+    if winner == "source":
+        return "source", None, list(existing)
+    return "existing", keeper, [path for path in existing if path != keeper]
+
+
+def choose_existing_episode_keeper(existing: list[Path]) -> tuple[Path, list[Path]]:
+    """Choose one established keeper across detached copies of the same episode."""
+    if not existing:
+        raise ValueError("cannot select a keeper from an empty episode group")
+    by_group: dict[str, list[Path]] = {}
+    for path in existing:
+        by_group.setdefault(group_of(path.name), []).append(path)
+
+    group_winners: list[Path] = []
+    for group, paths in by_group.items():
+        if group == "Other":
+            group_winners.append(min(paths, key=lambda path: (path.stat().st_size, str(path).casefold())))
+            continue
+        winner = version_candidate([
+            (str(path), path.stat().st_size, path, False) for path in paths
+        ])
+        assert winner[2] is not None
+        group_winners.append(winner[2])
+
+    preferred = [path for path in group_winners if group_of(path.name) in PREFERRED_GROUPS]
+    candidates = preferred or group_winners
+    keeper = min(candidates, key=lambda path: (path.stat().st_size, str(path).casefold()))
+    return keeper, [path for path in existing if path != keeper]
+
+
+def plan_qbt_batch_duplicate_keepers(
+    manifest: list[dict[str, Any]], rule: Rule, existing_dirs: list[Path],
+    managed_paths: list[Path],
+) -> tuple[list[dict[str, Any]], list[str]] | None:
+    """Plan qB batch deletion only when every member loses to an existing copy."""
+    if not manifest:
+        return None
+    existing_by_episode: dict[int, list[Path]] = {}
+    seen_dirs: set[Path] = set()
+    for folder in existing_dirs:
+        if not folder.is_dir() or folder.resolve() in seen_dirs:
+            continue
+        seen_dirs.add(folder.resolve())
+        for video in iter_videos(folder):
+            if not merge_member_matches_rule(video, rule):
+                continue
+            episode = episode_key_for_rule(video, rule)
+            if episode is not None:
+                existing_by_episode.setdefault(episode, []).append(video)
+
+    keepers: list[dict[str, Any]] = []
+    losers: set[str] = set()
+    seen_episodes: set[int] = set()
+    for member in manifest:
+        name = str(member.get("name") or "")
+        episode = episode_key_for_rule(Path(name), rule)
+        size = int(member.get("size") or 0)
+        if episode is None or episode in seen_episodes or size <= 0:
+            return None
+        seen_episodes.add(episode)
+        candidates = existing_by_episode.get(episode, [])
+        if not candidates:
+            return None
+        winner, keeper, discarded = choose_episode_keeper(
+            group_of(name), size, candidates, name,
+        )
+        if winner != "existing" or keeper is None:
+            return None
+        if any(
+            path_under(managed, keeper) or path_under(keeper, managed)
+            for managed in managed_paths
+        ):
+            return None
+        keepers.append({
+            "episode": episode,
+            "path": str(keeper),
+            "size": keeper.stat().st_size,
+            "group": group_of(keeper.name),
+        })
+        losers.update(str(path) for path in discarded if path not in managed_paths)
+
+    if len(seen_episodes) != len(manifest):
+        return None
+    return sorted(keepers, key=lambda item: int(item["episode"])), sorted(losers)
+
+
+def plan_qbt_batch_source_wins(
+    manifest: list[dict[str, Any]], rule: Rule, existing_dirs: list[Path],
+    managed_paths: list[Path],
+) -> list[Path] | None:
+    """Return exact old copies to remove when every matching episode loses to qB."""
+    if not manifest:
+        return None
+    source_by_episode: dict[int, dict[str, Any]] = {}
+    for member in manifest:
+        episode = episode_key_for_rule(Path(str(member.get("name") or "")), rule)
+        size = int(member.get("size") or 0)
+        if episode is None or size <= 0 or episode in source_by_episode:
+            return None
+        source_by_episode[episode] = member
+
+    existing_by_episode: dict[int, list[Path]] = {}
+    seen_dirs: set[Path] = set()
+    for folder in existing_dirs:
+        if not folder.is_dir() or folder.resolve() in seen_dirs:
+            continue
+        seen_dirs.add(folder.resolve())
+        for video in iter_videos(folder):
+            if not merge_member_matches_rule(video, rule):
+                continue
+            episode = episode_key_for_rule(video, rule)
+            if episode in source_by_episode:
+                existing_by_episode.setdefault(episode, []).append(video)
+
+    losers: set[Path] = set()
+    for episode, paths in existing_by_episode.items():
+        member = source_by_episode[episode]
+        winner, _, discarded = choose_episode_keeper(
+            group_of(str(member["name"])), int(member["size"]), paths,
+            str(member["name"]),
+        )
+        if winner != "source":
+            return None
+        if any(
+            path_under(managed, path) or path_under(path, managed)
+            for path in discarded
+            for managed in managed_paths
+        ):
+            return None
+        losers.update(discarded)
+    return sorted(losers, key=lambda path: str(path).casefold())
+
+
+def plan_qbt_batch_keepers(
+    manifest: list[dict[str, Any]], rule: Rule, existing_dirs: list[Path],
+    managed_paths: list[Path], destination_dir: Path,
+) -> tuple[list[dict[str, Any]], list[Path], list[str]] | None:
+    """Choose one preferred/smallest keeper per episode across qB and detached files."""
+    if not manifest:
+        return None
+    source_by_episode: dict[int, dict[str, Any]] = {}
+    for member in manifest:
+        episode = episode_key_for_rule(Path(str(member.get("name") or "")), rule)
+        size = int(member.get("size") or 0)
+        if episode is None or size <= 0 or episode in source_by_episode:
+            return None
+        source_by_episode[episode] = member
+
+    existing_by_episode: dict[int, list[Path]] = {}
+    seen_dirs: set[Path] = set()
+    for folder in existing_dirs:
+        if not folder.is_dir() or folder.resolve() in seen_dirs:
+            continue
+        seen_dirs.add(folder.resolve())
+        for video in iter_videos(folder):
+            if not merge_member_matches_rule(video, rule):
+                continue
+            episode = episode_key_for_rule(video, rule)
+            if episode in source_by_episode:
+                if any(path_under(managed, video) or path_under(video, managed) for managed in managed_paths):
+                    return None
+                existing_by_episode.setdefault(episode, []).append(video)
+
+    keepers: list[dict[str, Any]] = []
+    existing_losers: set[Path] = set()
+    qbt_losers: list[str] = []
+    for episode, member in sorted(source_by_episode.items()):
+        name = str(member["name"])
+        size = int(member["size"])
+        candidates = existing_by_episode.get(episode, [])
+        winner, keeper, discarded = choose_episode_keeper(
+            group_of(name), size, candidates, name,
+        )
+        if winner == "source":
+            keepers.append({
+                "episode": episode,
+                "origin": "qbt",
+                "name": name,
+                "path": str(member["destination"]),
+                "size": size,
+                "group": group_of(name),
+            })
+            existing_losers.update(discarded)
+            continue
+        if keeper is None:
+            return None
+        keeper_destination = destination_dir / keeper.name
+        if (
+            keeper_destination.exists() and keeper_destination != keeper
+            or any(Path(str(source["destination"])) == keeper_destination for source in manifest)
+        ):
+            return None
+        keepers.append({
+            "episode": episode,
+            "origin": "existing",
+            "name": name,
+            "path": str(keeper),
+            "destination": str(keeper_destination),
+            "size": keeper.stat().st_size,
+            "group": group_of(keeper.name),
+            "sha256": sha256_file(keeper),
+        })
+        existing_losers.update(discarded)
+        qbt_losers.append(name)
+
+    if len(keepers) != len(source_by_episode) or len({item["episode"] for item in keepers}) != len(keepers):
+        return None
+    return keepers, sorted(existing_losers, key=lambda path: str(path).casefold()), qbt_losers
+
+
+def qbt_episode_duplicate_losers(
+    candidates: list[tuple[dict[str, Any], Path]], client: QbtClient | None = None
+) -> dict[str, Path]:
+    """Select smaller same-group qB duplicates for a single identified episode."""
+    grouped: dict[tuple[str, int, int], list[tuple[dict[str, Any], Path, str]]] = {}
+    for info, source in candidates:
+        if not source.is_file():
+            continue
+        if client is not None:
+            try:
+                if len(qbt_video_entries(client, info)) != 1:
+                    continue
+            except QbtError:
+                continue
+        rule = rule_for(client, info, source)
+        if (
+            rule is None
+            or rule.kind not in {"anime_episode", "live_action_episode"}
+            or rule.season is None
+            or rule.episode is None
+        ):
+            continue
+        grouped.setdefault((rule.key, rule.season, rule.episode), []).append(
+            (info, source, group_of(str(info.get("name") or source.name)))
+        )
+
+    losers: dict[str, Path] = {}
+    for members in grouped.values():
+        if len(members) < 2 or len({group for _, _, group in members}) != 1:
+            continue
+        keeper = min(members, key=lambda item: (item[1].stat().st_size, str(item[1]).casefold()))
+        keeper_path = keeper[1]
+        for info, source, _ in members:
+            if source != keeper_path:
+                torrent_hash = str(info.get("hash") or "").lower()
+                if torrent_hash:
+                    losers[torrent_hash] = keeper_path
+    return losers
+
+
+def cleanup_snapshot(paths: Iterable[Path]) -> str:
+    entries = []
+    for path in sorted(set(paths)):
+        if path.is_file():
+            entries.append({"path": str(path), "size": path.stat().st_size, "sha256": sha256_file(path)})
+    return json.dumps(entries, separators=(",", ":"))
+
+
+def append_cleanup_snapshot(row: dict[str, str], paths: Iterable[Path]) -> None:
+    current = [Path(str(entry["path"])) for entry in cleanup_entries(row.get("cleanup_extras", "[]"))]
+    row["cleanup_extras"] = cleanup_snapshot([*current, *paths])
+
+
+def batch_empty_directory_plan(roots: Iterable[Path], files_to_remove: Iterable[Path]) -> list[str]:
+    removable = {path.resolve() for path in files_to_remove}
+    directories: set[Path] = set()
+    for root in roots:
+        if not root.is_dir() or root.is_symlink():
+            continue
+        try:
+            descendants = list(root.rglob("*"))
+        except OSError:
+            continue
+        if any(path.is_symlink() for path in descendants):
+            continue
+        files = {path.resolve() for path in descendants if path.is_file()}
+        if not files.issubset(removable):
+            continue
+        directories.update(path for path in descendants if path.is_dir())
+        directories.add(root)
+    return [str(path) for path in sorted(directories, key=lambda item: (-len(item.parts), str(item)))]
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def cleanup_entries(raw: str) -> list[dict[str, Any]]:
+    entries = json.loads(raw or "[]")
+    if not isinstance(entries, list):
+        raise ValueError("cleanup snapshot is not a list")
+    for entry in entries:
+        if not isinstance(entry, dict) or not entry.get("path") or not entry.get("sha256"):
+            raise ValueError("cleanup snapshot entry is incomplete")
+    return entries
+
+
+def verify_cleanup_entries(raw: str, managed_paths: list[Path]) -> list[dict[str, Any]]:
+    entries = cleanup_entries(raw)
+    managed = {path.resolve() for path in managed_paths}
+    for entry in entries:
+        path = Path(str(entry["path"]))
+        if path.resolve() in managed:
+            raise ValueError(f"cleanup target is still qB-managed: {path}")
+        if not path.is_file() or path.stat().st_size != int(entry["size"]):
+            raise ValueError(f"cleanup target missing or size changed: {path}")
+        if sha256_file(path) != entry["sha256"]:
+            raise ValueError(f"cleanup target hash changed: {path}")
+    return entries
+
+
+def rebase_cleanup_snapshot(raw: str, old_root: Path, new_root: Path, require_under_old: bool = False) -> str:
+    """Rebase frozen duplicate paths after a detached parent directory rename."""
+    rebased: list[dict[str, Any]] = []
+    for original in cleanup_entries(raw):
+        entry = dict(original)
+        old_path = Path(str(entry["path"]))
+        if not path_under(old_path, old_root):
+            if require_under_old:
+                raise ValueError(f"cleanup target is outside the renamed directory: {old_path}")
+            candidate = old_path
+        else:
+            relative = old_path.resolve().relative_to(old_root.resolve())
+            candidate = old_path if old_path.exists() else new_root / relative
+        if not candidate.is_file() or candidate.stat().st_size != int(entry["size"]):
+            raise ValueError(f"cleanup target missing or size changed after directory rename: {candidate}")
+        if sha256_file(candidate) != entry["sha256"]:
+            raise ValueError(f"cleanup target hash changed after directory rename: {candidate}")
+        entry["path"] = str(candidate)
+        rebased.append(entry)
+    return json.dumps(rebased, separators=(",", ":"))
+
+
+def delete_cleanup_entries(raw: str, client: QbtClient) -> list[Path]:
+    entries = verify_cleanup_entries(raw, current_qbt_paths(client))
+    removed: list[Path] = []
+    for entry in entries:
+        path = Path(str(entry["path"]))
+        path.unlink()
+        removed.append(path)
+    return removed
+
+
+def destination_for(
+    rule: Rule, source: Path | None = None, *, additional_episodes: set[int] | None = None,
+    exclude_source_folder: bool = False,
+) -> tuple[Path, Path, Path | None, set[int], list[Path]]:
+    """Return destination, old primary directory, prior episodes, and merge sources."""
+    if rule.kind == "western_movie_existing":
+        return rule.root, rule.root, None, set(), []
+
+    if rule.kind == "anime_movie":
+        matches = matching_dirs(rule.root, rule.aliases, None)
+        if len(matches) > 1:
+            raise ValueError(f"multiple matching movie directories: {', '.join(str(p) for p in matches)}")
+        old = matches[0] if matches else None
+        suffix = "[w0]"
+        if rule.big:
+            suffix += "=big2reencode"
+        target = rule.root / f"{rule.display} {suffix}"
+        return target, target, old if old and old != target else None, set(), []
+
+    if rule.kind == "anime_batch":
+        matches = matching_dirs(ANIME_FINAL, rule.aliases, rule.season)
+        matches += matching_dirs(ANIME_STAGING, rule.aliases, rule.season)
+        if source is not None:
+            matches = [path for path in matches if not path_under(source, path)]
+        old = None
+        merge_sources: list[Path] = []
+        if matches:
+            scored = [(episode_set(path, rule.season or 1), len(iter_videos(path)), path) for path in matches]
+            scored.sort(key=lambda item: (len(item[0]), item[1], item[2].name), reverse=True)
+            old = scored[0][2]
+            merge_sources = [path for path in matches if path != old]
+        target = ANIME_FINAL / f"{rule.display} S{rule.season or 1:02d} [{rule.episode or 0}Ew0]"
+        return target, target, old if old and old != target else None, set(), merge_sources
+
+    assert rule.season is not None and rule.episode is not None
+    search_roots = [rule.root]
+    if rule.kind == "anime_episode" and rule.root == ANIME_STAGING:
+        search_roots = [ANIME_FINAL, ANIME_STAGING]
+    elif rule.kind == "live_action_episode" and rule.root.name == "_ws2sort":
+        search_roots = [WESTERN_FINAL, rule.root]
+    elif rule.kind == "live_action_episode" and rule.root.name == "_es2sort":
+        search_roots = [EASTERN_FINAL, rule.root]
+    matches: list[Path] = []
+    for search_root in search_roots:
+        if rule.key == "brothers_apple_tv_2026":
+            matches.extend(matching_brothers_2026_dirs(search_root))
+        else:
+            matches.extend(matching_dirs(search_root, rule.aliases, rule.season))
+    if exclude_source_folder and source is not None:
+        matches = [path for path in matches if not path_under(source, path)]
+    old = None
+    merge_sources: list[Path] = []
+    all_existing_eps: set[int] = set()
+    if matches:
+        scored = [(episode_set(path, rule.season), len(iter_videos(path)), path) for path in matches]
+        union = set().union(*(item[0] for item in scored))
+        scored.sort(key=lambda item: (len(item[0]), item[1], item[2].name), reverse=True)
+        _, _, best_path = scored[0]
+        old = best_path
+        all_existing_eps = union
+        merge_sources = [path for path in matches if path != old]
+    existing_eps = all_existing_eps or (episode_set(old, rule.season) if old else set())
+    all_eps = existing_eps | {rule.episode} | (additional_episodes or set())
+    target_root = old.parent if old else rule.root
+    year = rule.year
+    if old:
+        existing_year = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", old.name)
+        if existing_year:
+            year = int(existing_year.group(0))
+    year_suffix = f" {year}" if year is not None else ""
+    total, watch_state, suffix = folder_marker_metadata(old.name) if old else (None, "w0", "")
+    if rule.total is not None:
+        total = rule.total
+    if (
+        rule.kind == "live_action_episode"
+        and rule.root == EASTERN_STAGING
+        and total is not None
+        and all_eps == set(range(1, total + 1))
+    ):
+        target_root = EASTERN_FINAL
+    marker = format_episode_marker(all_eps, watch_state=watch_state, total=total)
+    target = target_root / f"{rule.display} S{rule.season:02d}{year_suffix} {marker}{suffix}"
+    if old == target:
+        rename_from = None
+    else:
+        rename_from = old
+    return target, target, rename_from, existing_eps, merge_sources
+
+
+def qbt_paths(info: dict[str, Any]) -> list[Path]:
+    content = str(info.get("content_path") or "")
+    if not content:
+        return []
+    return iter_videos(Path(content))
+
+
+def planned_destination(
+    client: QbtClient,
+    info: dict[str, Any],
+    rule: Rule,
+    destination_dir: Path,
+    destination: Path,
+    source: Path,
+) -> Path:
+    if rule.kind == "anime_batch" or (
+        rule.kind in {"anime_episode", "live_action_episode"}
+        and len(qbt_video_entries(client, info)) > 1
+    ):
+        manifest = qbt_batch_manifest(client, info, destination_dir)
+        matches = [item for item in manifest if Path(str(item["source"])) == source]
+        if len(matches) != 1:
+            raise ValueError(f"could not map one qB batch member to the source: {source}")
+        return Path(str(matches[0]["destination"]))
+    if rule.kind != "western_movie_existing":
+        return destination / source.name
+    matches = [
+        item
+        for item in client.files(str(info.get("hash") or ""))
+        if Path(str(item.get("name") or "")).name == source.name
+        and int(item.get("size") or -1) == source.stat().st_size
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"could not map one qB file member to the existing movie: {source}")
+    relative = Path(str(matches[0].get("name") or ""))
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError(f"unsafe qB file member path: {relative}")
+    return destination_dir / relative
+
+
+def qbt_auxiliary_cleanup(info: dict[str, Any], client: QbtClient) -> list[Path]:
+    save_path = Path(str(info.get("save_path") or ""))
+    if not save_path.is_dir():
+        return []
+    members = client.files(str(info.get("hash") or ""))
+    candidates: list[Path] = []
+    subtitle_hashes: set[str] = set()
+    for member in members:
+        relative = Path(str(member.get("name") or ""))
+        if relative.is_absolute() or ".." in relative.parts:
+            continue
+        path = save_path / relative
+        if not path.is_file() or path.stat().st_size != int(member.get("size") or -1):
+            continue
+        lower = path.name.casefold()
+        suffix = path.suffix.casefold()
+        if suffix == ".txt" and path.stat().st_size < 1024:
+            candidates.append(path)
+            continue
+        if suffix in {".jpg", ".jpeg", ".png"} and any(token in lower for token in ("yify", "yts", "rarbg")):
+            candidates.append(path)
+            continue
+        if suffix not in {".srt", ".ass", ".ssa"}:
+            continue
+        if any(token in lower for token in ("french", ".fre.", ".fra.")):
+            candidates.append(path)
+            continue
+        digest = sha256_file(path)
+        if digest in subtitle_hashes:
+            candidates.append(path)
+        else:
+            subtitle_hashes.add(digest)
+    return candidates
+
+
+def row_base(info: dict[str, Any], source: Path | None) -> dict[str, str]:
+    source_size = source.stat().st_size if source and source.exists() else 0
+    return {
+        "action": "review",
+        "status": "review",
+        "hash": clean_text(info.get("hash")),
+        "qbt_name": clean_text(info.get("name")),
+        "source": str(source) if source else clean_text(info.get("content_path") or info.get("save_path")),
+        "source_size": str(source_size),
+        "destination_dir": "",
+        "destination": "",
+        "rename_from": "",
+        "merge_sources": "",
+        "merge_plan": "",
+        "merge_count": "0",
+        "merge_bytes": "0",
+        "delete_files": "false",
+        "cleanup_path": "",
+        "cleanup_size": "",
+        "cleanup_extras": "[]",
+        "batch_members": "[]",
+        "batch_keeper_plan": "[]",
+        "batch_cleanup_dirs": "[]",
+        "group": group_of(clean_text(info.get("name"))),
+        "reason": "",
+    }
+
+
+FIELDS = [
+    "action",
+    "status",
+    "hash",
+    "qbt_name",
+    "source",
+    "source_size",
+    "destination_dir",
+    "destination",
+    "rename_from",
+    "merge_sources",
+    "merge_plan",
+    "merge_count",
+    "merge_bytes",
+    "delete_files",
+    "cleanup_path",
+    "cleanup_size",
+    "cleanup_extras",
+    "batch_members",
+    "batch_keeper_plan",
+    "batch_cleanup_dirs",
+    "group",
+    "reason",
+]
+RESULT_FIELDS = FIELDS + ["result", "detail", "member_receipts"]
+
+
+def build_plan(client: QbtClient) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    infos = client.info()
+    managed_paths = current_qbt_paths(client)
+    complete_infos = [info for info in infos if complete(info)]
+    duplicate_candidates = [
+        (info, source)
+        for info in complete_infos
+        for source in [source_for(client, info)]
+        if source is not None and source.is_file()
+    ]
+    duplicate_losers = qbt_episode_duplicate_losers(duplicate_candidates, client)
+    for info in sorted(complete_infos, key=lambda item: str(item.get("name") or "").lower()):
+        source = source_for(client, info)
+        row = row_base(info, source)
+        row_managed_paths = qbt_paths_from_infos(
+            infos, exclude_hash=str(info.get("hash") or "")
+        )
+        if source is None or not source.exists():
+            row["reason"] = "qB reports complete but local single video content was not resolved"
+            rows.append(row)
+            continue
+        if source.name.endswith(".!qB") or source.name.endswith(".qb!"):
+            row["reason"] = "unfinished qB partial content is never eligible"
+            rows.append(row)
+            continue
+        try:
+            rule = rule_for(client, info, source)
+            if rule is None:
+                row["reason"] = "completed torrent title is outside the current safe routing map"
+                rows.append(row)
+                continue
+            rule = expand_manual_rule_aliases(rule)
+            duplicate_keeper = duplicate_losers.get(str(info.get("hash") or "").lower())
+            if duplicate_keeper is not None:
+                row["action"] = "delete_qbt_duplicate"
+                row["status"] = "apply"
+                row["delete_files"] = "true"
+                row["cleanup_path"] = str(duplicate_keeper)
+                row["cleanup_size"] = str(duplicate_keeper.stat().st_size)
+                row["cleanup_extras"] = "[]"
+                row["reason"] = (
+                    "same title, season, and episode as another same-group completed qB torrent; "
+                    "remove the larger file after validating the smaller keeper"
+                )
+                rows.append(row)
+                continue
+            episode_batch = rule.kind == "anime_batch"
+            multi_video_episode = (
+                not episode_batch
+                and rule.kind in {"anime_episode", "live_action_episode"}
+                and len(qbt_video_entries(client, info)) > 1
+            )
+            destination_dir, destination, rename_from, _, merge_sources = destination_for(
+                rule, source, exclude_source_folder=multi_video_episode,
+            )
+            if (
+                multi_video_episode
+            ):
+                provisional = qbt_batch_manifest(client, info, destination_dir)
+                episodes = [
+                    episode_key_for_rule(Path(str(member["name"])), rule)
+                    for member in provisional
+                ]
+                if None in episodes or len(set(episodes)) != len(provisional):
+                    raise ValueError("multi-video qB torrent does not map to unique episodes in one season")
+                episode_batch = True
+                destination_dir, destination, rename_from, _, merge_sources = destination_for(
+                    rule,
+                    source,
+                    additional_episodes={int(episode) for episode in episodes},
+                    exclude_source_folder=True,
+                )
+            batch_source_wins = False
+            row["destination_dir"] = str(destination_dir)
+            row["destination"] = str(
+                planned_destination(client, info, rule, destination_dir, destination, source)
+            )
+            row["rename_from"] = str(rename_from) if rename_from else ""
+            if rename_from and not episode_batch:
+                merge_sources = list(dict.fromkeys([rename_from, *merge_sources]))
+            if episode_batch:
+                manifest = qbt_batch_manifest(client, info, destination_dir)
+                row["batch_members"] = json.dumps(manifest, separators=(",", ":"))
+                # qB owns the source season directory; its native location change
+                # must carry the complete nested torrent layout into the target.
+                if rule.kind == "anime_batch":
+                    row["rename_from"] = ""
+                if rename_from or merge_sources or destination_dir.is_dir():
+                    existing_dirs = list(dict.fromkeys(
+                        path for path in (destination_dir, rename_from, *merge_sources)
+                        if path is not None and path.is_dir()
+                    ))
+                    row["merge_sources"] = ";".join(
+                        str(path) for path in existing_dirs if path != destination_dir
+                    )
+                    batch_keeper_plan = plan_qbt_batch_duplicate_keepers(
+                        manifest,
+                        rule,
+                        existing_dirs,
+                        row_managed_paths,
+                    )
+                    if batch_keeper_plan is not None:
+                        keepers, losers = batch_keeper_plan
+                        loser_paths = [Path(path) for path in losers]
+                        keepers_in_target = destination_dir.is_dir() and all(
+                            path_under(Path(item["path"]), destination_dir) for item in keepers
+                        )
+                        keepers_in_rename_source = (
+                            rename_from is not None
+                            and rename_from.is_dir()
+                            and not destination_dir.exists()
+                            and all(path_under(Path(item["path"]), rename_from) for item in keepers)
+                        )
+                        if keepers_in_target or keepers_in_rename_source:
+                            row["action"] = "delete_qbt_duplicate"
+                            row["status"] = "apply"
+                            row["delete_files"] = "true"
+                            row["batch_keeper_plan"] = json.dumps(keepers, separators=(",", ":"))
+                            row["cleanup_extras"] = cleanup_snapshot(loser_paths)
+                            row["batch_cleanup_dirs"] = json.dumps(
+                                batch_empty_directory_plan(merge_sources, loser_paths),
+                                separators=(",", ":"),
+                            )
+                            row["rename_from"] = str(rename_from) if keepers_in_rename_source else ""
+                            row["reason"] = (
+                                f"all {len(manifest)} qB batch episodes lose to smaller preferred existing copies; "
+                                "delete the batch and exact frozen duplicate files"
+                            )
+                            rows.append(row)
+                            continue
+                    batch_source_losers = plan_qbt_batch_source_wins(
+                        manifest, rule, existing_dirs, row_managed_paths,
+                    )
+                    if batch_source_losers is not None:
+                        row["merge_sources"] = ";".join(
+                            str(path) for path in existing_dirs if path != destination_dir
+                        )
+                        append_cleanup_snapshot(row, batch_source_losers)
+                        row["batch_cleanup_dirs"] = json.dumps(
+                            batch_empty_directory_plan(
+                                [path for path in existing_dirs if path != destination_dir],
+                                batch_source_losers,
+                            ),
+                            separators=(",", ":"),
+                        )
+                        batch_source_wins = True
+                        row["reason"] = (
+                            f"qB batch is the preferred/smaller keeper for all {len(manifest)} episodes; "
+                            f"move natively and remove {len(batch_source_losers)} exact older copies"
+                        )
+                    else:
+                        selection = plan_qbt_batch_keepers(
+                            manifest, rule, existing_dirs, row_managed_paths, destination_dir,
+                        )
+                        if selection is None:
+                            row["reason"] = (
+                                "review required: batch duplicates do not have one unambiguous "
+                                "preferred/smaller keeper per episode"
+                            )
+                            rows.append(row)
+                            continue
+                        keepers, existing_losers, qbt_losers = selection
+                        origins = {str(item["origin"]) for item in keepers}
+                        if origins != {"qbt", "existing"} or not qbt_losers:
+                            row["reason"] = (
+                                "review required: batch keeper selection is not a true mixed source set"
+                            )
+                            rows.append(row)
+                            continue
+                        row["action"] = "merge_qbt_batch"
+                        row["status"] = "apply"
+                        row["batch_keeper_plan"] = json.dumps(keepers, separators=(",", ":"))
+                        row["merge_sources"] = ";".join(
+                            str(path) for path in existing_dirs if path != destination_dir
+                        )
+                        append_cleanup_snapshot(row, existing_losers)
+                        files_leaving_existing = [
+                            *existing_losers,
+                            *(Path(str(item["path"])) for item in keepers if item["origin"] == "existing"),
+                        ]
+                        row["batch_cleanup_dirs"] = json.dumps(
+                            batch_empty_directory_plan(
+                                [path for path in existing_dirs if path != destination_dir],
+                                files_leaving_existing,
+                            ),
+                            separators=(",", ":"),
+                        )
+                        batch_source_wins = True
+                        row["reason"] = (
+                            f"mixed batch winners: {sum(item['origin'] == 'qbt' for item in keepers)} qB and "
+                            f"{sum(item['origin'] == 'existing' for item in keepers)} existing per-episode keepers; "
+                            "move via qB, then consolidate and remove exact verified duplicates"
+                        )
+            if merge_sources and not batch_source_wins and not episode_batch:
+                merge_items, conflicts, merge_count, merge_bytes, merge_losers = build_merge_plan(
+                    merge_sources, destination_dir, row_managed_paths, rule,
+                    destination_dir if episode_batch else rename_from or destination_dir,
+                )
+                row["merge_sources"] = ";".join(str(path) for path in merge_sources)
+                row["merge_plan"] = "|".join(merge_items)
+                row["merge_count"] = str(merge_count)
+                row["merge_bytes"] = str(merge_bytes)
+                append_cleanup_snapshot(row, merge_losers)
+                if conflicts:
+                    row["reason"] = "review required: " + "; ".join(conflicts[:8])
+                    rows.append(row)
+                    continue
+                if (
+                    not episode_batch
+                    and rename_from
+                    and any(path_under(managed, rename_from) for managed in row_managed_paths)
+                ):
+                    row["reason"] = "review required: qB manages the selected primary directory"
+                    rows.append(row)
+                    continue
+
+            if (
+                not episode_batch
+                and rule.kind in {"anime_episode", "live_action_episode"}
+                and rule.season is not None
+                and rule.episode is not None
+            ):
+                existing = [
+                    path
+                    for path in episode_files(rename_from or destination_dir, rule.season, rule.episode, rule.aliases)
+                    if path != source
+                ]
+                source_group = group_of(source.name)
+                winner, winner_path, losers = choose_episode_keeper(
+                    source_group, source.stat().st_size, existing, source.name
+                )
+                managed_losers = [path for path in losers if path in managed_paths]
+                cleanup_extras = [path for path in losers if path not in managed_paths]
+                if existing and winner == "existing":
+                    if len(qbt_video_entries(client, info)) > 1:
+                        row["reason"] = (
+                            "review required: multi-video qB torrent has a duplicate episode; "
+                            "do not delete the whole batch as a single-episode duplicate"
+                        )
+                        rows.append(row)
+                        continue
+                    row["action"] = "delete_qbt_duplicate"
+                    row["status"] = "apply"
+                    row["delete_files"] = "true"
+                    row["cleanup_path"] = str(winner_path)
+                    row["cleanup_size"] = str(winner_path.stat().st_size)
+                    row["cleanup_extras"] = cleanup_snapshot(cleanup_extras)
+                    row["reason"] = f"duplicate loses to {winner_path.name}; remove larger/nonpreferred copies"
+                    if managed_losers:
+                        row["reason"] += "; other qB-managed duplicate(s) remain separately tracked"
+                    rows.append(row)
+                    continue
+                if winner == "source" and losers:
+                    append_cleanup_snapshot(row, cleanup_extras)
+                    if cleanup_extras:
+                        row["reason"] = f"keep {source_group} by release preference/size; remove older duplicate(s) after verified move"
+                    if managed_losers:
+                        row["reason"] += "; qB-managed duplicate(s) remain separately tracked"
+
+            if episode_batch:
+                collisions = [
+                    str(item["destination"])
+                    for item in json.loads(row["batch_members"])
+                    if Path(str(item["destination"])).exists()
+                ]
+                if collisions:
+                    row["reason"] = "review required: batch destination already contains member(s): " + ", ".join(collisions[:8])
+                    rows.append(row)
+                    continue
+            elif destination.exists() and destination != source.parent:
+                existing_destination = destination / source.name
+                if existing_destination.exists() and existing_destination != source:
+                    entries = qbt_video_entries(client, info)
+                    if len(entries) == 1 and same_file(source, existing_destination):
+                        row["action"] = "delete_qbt_duplicate"
+                        row["status"] = "apply"
+                        row["delete_files"] = "true"
+                        row["reason"] = "exact byte-identical single-file collision at canonical destination"
+                        rows.append(row)
+                        continue
+                    if len(entries) > 1:
+                        collision_safe = True
+                        missing_members = 0
+                        conflicting_members = 0
+                        for entry in entries:
+                            member_name = Path(str(entry.get("name") or "")).name
+                            member_destination = destination / member_name
+                            if not member_destination.exists():
+                                missing_members += 1
+                                continue
+                            try:
+                                if member_destination.stat().st_size != int(entry.get("size") or -1):
+                                    conflicting_members += 1
+                                    collision_safe = False
+                            except OSError:
+                                collision_safe = False
+                                conflicting_members += 1
+                        if collision_safe:
+                            row["action"] = "merge_qbt_collision" if missing_members else "delete_qbt_duplicate"
+                            row["status"] = "apply"
+                            row["delete_files"] = "false" if missing_members else "true"
+                            row["reason"] = (
+                                f"qB batch collision; merge {missing_members} missing member(s) after qB-native staging"
+                                if missing_members
+                                else "qB batch is an exact size-matched duplicate of the canonical folder"
+                            )
+                            rows.append(row)
+                            continue
+                        if missing_members == 0:
+                            row["action"] = "delete_qbt_duplicate"
+                            row["status"] = "apply"
+                            row["delete_files"] = "true"
+                            row["reason"] = (
+                                f"qB batch duplicate; canonical folder already contains all {len(entries)} members "
+                                f"({conflicting_members} size difference(s)); keep canonical files"
+                            )
+                            rows.append(row)
+                            continue
+                    row["reason"] = "destination filename already exists; review collision"
+                    rows.append(row)
+                    continue
+            if row.get("status") != "apply":
+                row["action"] = "move_remove_qbt"
+                row["status"] = "apply"
+            if rule.kind == "western_movie_existing":
+                row["cleanup_extras"] = cleanup_snapshot(qbt_auxiliary_cleanup(info, client))
+            if row["merge_count"] != "0":
+                row["reason"] = row["reason"] or f"qB complete; consolidate {row['merge_count']} files from duplicate season directories"
+            else:
+                row["reason"] = row["reason"] or f"qB complete; route as {rule.kind}"
+            rows.append(row)
+        except (OSError, ValueError) as exc:
+            row["reason"] = f"review required: {exc}"
+            rows.append(row)
+    return rows
+
+
+def write_rows(path: Path, rows: list[dict[str, str]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    with temporary.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=FIELDS, delimiter="\t", extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+    temporary.replace(path)
+
+
+def write_results(path: Path, rows: list[dict[str, str]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    with temporary.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=RESULT_FIELDS, delimiter="\t", extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+    temporary.replace(path)
+
+
+def read_rows(path: Path) -> list[dict[str, str]]:
+    with path.open(encoding="utf-8", newline="") as handle:
+        return list(csv.DictReader(handle, delimiter="\t"))
+
+
+def qbt_has_hash(client: QbtClient, torrent_hash: str) -> bool:
+    wanted = torrent_hash.lower()
+    return any(str(item.get("hash") or "").lower() == wanted for item in client.info())
+
+
+def qbt_info_by_hash(client: QbtClient, torrent_hash: str) -> dict[str, Any] | None:
+    wanted = torrent_hash.lower()
+    for item in client.info():
+        if str(item.get("hash") or "").lower() == wanted:
+            return item
+    return None
+
+
+def path_under(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def qbt_owns_path(info: dict[str, Any], target: Path) -> bool:
+    content = Path(str(info.get("content_path") or ""))
+    if not content.is_absolute():
+        return False
+    return path_under(target, content) or path_under(content, target)
+
+
+def qbt_paths_from_infos(
+    infos: Iterable[dict[str, Any]], exclude_hash: str | None = None
+) -> list[Path]:
+    result: list[Path] = []
+    for info in infos:
+        if exclude_hash and str(info.get("hash") or "").lower() == exclude_hash.lower():
+            continue
+        content = str(info.get("content_path") or "")
+        if content:
+            result.append(Path(content))
+    return result
+
+
+def qbt_title_matches(infos: Iterable[dict[str, Any]], title: str) -> list[dict[str, Any]]:
+    query = norm(title)
+    if not query:
+        return []
+    return [info for info in infos if query in norm(str(info.get("name") or ""))]
+
+
+def current_qbt_paths(client: QbtClient, exclude_hash: str | None = None) -> list[Path]:
+    return qbt_paths_from_infos(client.info(), exclude_hash)
+
+
+def merge_member_matches_rule(path: Path, rule: Rule) -> bool:
+    """Match by filename, or by explicit title/season folder for abbreviated releases."""
+    alias_norms = [norm(alias) for alias in rule.aliases if len(norm(alias)) >= 5]
+    filename_matches = any(alias in norm(path.stem) for alias in alias_norms)
+    parsed = parse_season_episode(path.name)
+    if parsed is not None and rule.season is not None and parsed[0] != rule.season:
+        return False
+    if not filename_matches:
+        if rule.season is None:
+            return False
+        episode = episode_key_for_rule(path, rule)
+        if episode is None:
+            return False
+        text = re.sub(r"^\s*(?:\[[^]]*\]\s*)+", "", path.stem)
+        text = text.replace(".", " ").replace("_", " ")
+        marker = re.search(
+            r"\bS\s*\d{1,3}\s*E\s*\d{1,4}(?:v\d+)?\b|\b\d{1,3}\s*x\s*\d{1,4}\b",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if marker is None:
+            marker = re.search(r"\s[-–—]\s*0*\d{1,3}(?:v\d+)?(?:\s|$)", text)
+        prefix_norm = norm(text[:marker.start()] if marker else "")
+        if prefix_norm and prefix_norm not in {"episode", "episodes", "ep"}:
+            numbered_stem = re.fullmatch(r"(?:episode|episodes|ep|e)?\d{1,3}(?:v\d+)?", prefix_norm)
+            if not numbered_stem and not any(
+                alias in prefix_norm or (len(prefix_norm) >= 5 and prefix_norm in alias)
+                for alias in alias_norms
+            ):
+                return False
+
+        context_matches = False
+        for parent in path.parents:
+            parent_norm = norm(parent.name)
+            if not any(alias in parent_norm for alias in alias_norms):
+                continue
+            season_match = re.search(
+                r"(?:^|[^a-z0-9])s\s*0*(\d{1,3})(?:[^0-9]|$)",
+                parent.name,
+                flags=re.IGNORECASE,
+            )
+            if season_match and int(season_match.group(1)) != rule.season:
+                continue
+            if parsed is not None or (season_match and int(season_match.group(1)) == rule.season):
+                context_matches = True
+                break
+        if not context_matches:
+            return False
+    return True
+
+
+def episode_key_for_rule(path: Path, rule: Rule) -> int | None:
+    parsed = parse_season_episode(path.name)
+    if parsed is not None:
+        return parsed[1] if rule.season is None or parsed[0] == rule.season else None
+    episode = parse_episode(path.name, rule.season)
+    if episode is not None:
+        return episode
+    episode = parse_compact_episode(path.name, rule.aliases)
+    if episode is not None:
+        return episode
+    if rule.season is not None:
+        numbered = re.fullmatch(
+            r"(?:episode|episodes|ep|e)?[ ._-]*0*(\d{1,3})(?:v\d+)?",
+            path.stem,
+            flags=re.IGNORECASE,
+        )
+        if numbered:
+            return int(numbered.group(1))
+    return None
+
+
+def build_merge_plan(
+    merge_sources: list[Path], target: Path, managed_paths: list[Path], rule: Rule,
+    primary_dir: Path,
+) -> tuple[list[str], list[str], int, int, list[Path]]:
+    """Plan exact file-level consolidation for duplicate season directories."""
+    items: list[str] = []
+    conflicts: list[str] = []
+    total_bytes = 0
+    episode_members: dict[int, list[Path]] = {}
+    checked_dirs: list[Path] = []
+    for folder in [primary_dir, *merge_sources]:
+        if not folder.is_dir() or any(folder.resolve() == item.resolve() for item in checked_dirs):
+            continue
+        checked_dirs.append(folder)
+        for video in iter_videos(folder):
+            if not merge_member_matches_rule(video, rule):
+                continue
+            episode = episode_key_for_rule(video, rule)
+            if episode is not None:
+                episode_members.setdefault(episode, []).append(video)
+    duplicate_losers: set[Path] = set()
+    for episode, members in sorted(episode_members.items()):
+        if len(members) > 1:
+            _, losers = choose_existing_episode_keeper(members)
+            duplicate_losers.update(losers)
+
+    for source_dir in merge_sources:
+        if any(path_under(managed, source_dir) for managed in managed_paths):
+            conflicts.append(f"qB-managed:{source_dir}")
+            continue
+        source_files = iter_library_files(source_dir)
+        matching_videos = [
+            path for path in source_files
+            if path.suffix.lower() in VIDEO_EXTENSIONS and merge_member_matches_rule(path, rule)
+        ]
+        matching_video_stems = {
+            (path.parent.resolve(), path.stem.casefold()) for path in matching_videos
+        }
+        for source_file in source_files:
+            if source_file.suffix.lower() in VIDEO_EXTENSIONS:
+                if not merge_member_matches_rule(source_file, rule):
+                    continue
+                if source_file in duplicate_losers:
+                    continue
+            elif source_file.suffix.lower() in SUBTITLE_EXTENSIONS:
+                stem = source_file.stem.casefold()
+                paired = any(
+                    parent == source_file.parent.resolve()
+                    and (stem == video_stem or stem.startswith(video_stem + ".") or stem.startswith(video_stem + " "))
+                    for parent, video_stem in matching_video_stems
+                )
+                if not paired:
+                    continue
+            destination = target / source_file.name
+            if destination.exists():
+                try:
+                    same = (
+                        destination.stat().st_size == source_file.stat().st_size
+                        and source_file.read_bytes() == destination.read_bytes()
+                    )
+                except OSError:
+                    same = False
+                if same:
+                    items.append(f"delete=>{source_file}=>{destination}")
+                    total_bytes += source_file.stat().st_size
+                else:
+                    conflicts.append(f"collision:{source_file}=>{destination}")
+                continue
+            items.append(f"move=>{source_file}=>{destination}")
+            total_bytes += source_file.stat().st_size
+    return items, conflicts, len(items), total_bytes, sorted(duplicate_losers, key=lambda path: str(path).casefold())
+
+
+def apply_merge_items(serialized: str, merge_sources: str) -> None:
+    for item in filter(None, serialized.split("|")):
+        mode, source_text, destination_text = item.split("=>", 2)
+        source = Path(source_text)
+        destination = Path(destination_text)
+        if mode == "move":
+            if not source.exists() and destination.exists():
+                continue
+            if not source.exists():
+                raise OSError(f"planned merge source missing: {source}")
+            if destination.exists():
+                raise OSError(f"planned merge destination occupied: {destination}")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            source.rename(destination)
+        elif mode == "delete":
+            if not source.exists():
+                continue
+            if not destination.exists() or not same_file(source, destination):
+                raise OSError(f"planned duplicate changed: {source}")
+            source.unlink()
+        else:
+            raise ValueError(f"unknown merge operation: {mode}")
+
+    for source_text in filter(None, merge_sources.split(";")):
+        source_dir = Path(source_text)
+        if not source_dir.exists():
+            continue
+        directories = sorted(
+            (path for path in source_dir.rglob("*") if path.is_dir()),
+            key=lambda path: len(path.parts),
+            reverse=True,
+        )
+        for directory in [*directories, source_dir]:
+            try:
+                directory.rmdir()
+            except OSError:
+                pass
+
+
+def apply_qbt_collision_merge(client: QbtClient, row: dict[str, str]) -> None:
+    torrent_hash = row["hash"]
+    info = qbt_info_by_hash(client, torrent_hash)
+    if info is None or not complete(info):
+        raise QbtError("collision torrent is no longer present and complete")
+    entries = client.files(torrent_hash)
+    destination_dir = Path(row["destination_dir"])
+    stage = destination_dir.parent / f".qbt-collision-{torrent_hash[:12]}"
+    if stage.exists():
+        raise OSError(f"collision staging path already exists: {stage}")
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    client.set_location(torrent_hash, stage)
+    deadline = time.monotonic() + 180
+    staged_info: dict[str, Any] | None = None
+    staged_members: list[tuple[dict[str, Any], Path]] = []
+    while time.monotonic() < deadline:
+        staged_info = qbt_info_by_hash(client, torrent_hash)
+        if staged_info is not None:
+            staged_members = torrent_member_paths(client, staged_info)
+            if len(staged_members) >= len(entries) and all(under_root(path, stage) for _, path in staged_members):
+                break
+        time.sleep(1)
+    if staged_info is None or len(staged_members) < len(entries):
+        raise QbtError("qB collision staging did not expose every torrent member")
+
+    by_name = {path.name: path for _, path in staged_members}
+    for entry in entries:
+        member_name = Path(str(entry.get("name") or "")).name
+        source = by_name.get(member_name)
+        if source is None:
+            raise OSError(f"staged qB member missing: {member_name}")
+        target = destination_dir / member_name
+        if target.exists() and not same_file(source, target):
+            raise OSError(f"collision content differs: {target}")
+
+    client.delete(torrent_hash, False)
+    time.sleep(1)
+    if qbt_has_hash(client, torrent_hash):
+        raise QbtError("qB collision record remained after deleteFiles=false")
+
+    for entry in entries:
+        member_name = Path(str(entry.get("name") or "")).name
+        source = by_name[member_name]
+        target = destination_dir / member_name
+        if target.exists():
+            source.unlink()
+        else:
+            source.rename(target)
+    for directory in sorted((path for path in stage.rglob("*") if path.is_dir()), key=lambda path: len(path.parts), reverse=True):
+        try:
+            directory.rmdir()
+        except OSError:
+            pass
+    stage.rmdir()
+    for entry in entries:
+        target = destination_dir / Path(str(entry.get("name") or "")).name
+        if not target.is_file() or target.stat().st_size != int(entry.get("size") or -1):
+            raise OSError(f"collision merge verification failed: {target}")
+    print(f"MERGED_QBT_COLLISION\t{torrent_hash}\t{destination_dir}")
+
+
+def remove_empty_qbt_source_dirs(info: dict[str, Any], client: QbtClient) -> None:
+    candidates = {
+        Path(str(info.get("content_path") or "")),
+        Path(str(info.get("save_path") or "")),
+    }
+    managed_paths = current_qbt_paths(client)
+    for directory in sorted(candidates, key=lambda path: len(path.parts), reverse=True):
+        if not directory.is_absolute() or not directory.is_dir() or directory.is_symlink():
+            continue
+        if any(path_under(path, directory) for path in managed_paths):
+            continue
+        try:
+            directory.rmdir()
+            print(f"REMOVED_EMPTY_QBT_SOURCE_DIR\t{directory}", flush=True)
+        except OSError:
+            pass
+
+
+def apply_qbt_batch_move(
+    client: QbtClient, row: dict[str, str], info: dict[str, Any],
+    *, verify_names: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    torrent_hash = row["hash"]
+    destination_dir = Path(row["destination_dir"])
+    planned = json.loads(row.get("batch_members") or "[]")
+    if not planned:
+        raise ValueError("qB batch member manifest is empty")
+    current = qbt_batch_manifest(client, info, destination_dir)
+    expected = [
+        {key: member[key] for key in ("name", "source", "destination", "size")}
+        for member in planned
+    ]
+    actual = [
+        {key: member[key] for key in ("name", "source", "destination", "size")}
+        for member in current
+    ]
+    if actual != expected:
+        raise ValueError("qB batch member layout changed since the plan")
+    if len({member["name"] for member in planned}) != len(planned):
+        raise ValueError("qB batch member names are not unique")
+    for member in planned:
+        source = Path(str(member["source"]))
+        destination = Path(str(member["destination"]))
+        if not source.is_file() or source.stat().st_size != int(member["size"]):
+            raise ValueError(f"qB batch source changed before decode: {source}")
+        if destination.exists() and destination != source:
+            raise ValueError(f"qB batch destination is occupied: {destination}")
+
+    source_hashes: dict[str, str] = {}
+    for index, member in enumerate(planned, 1):
+        source = Path(str(member["source"]))
+        if verify_names is not None and str(member["name"]) not in verify_names:
+            continue
+        print(f"FULL BATCH DECODE [{index}/{len(planned)}] {source}", flush=True)
+        try:
+            source_hashes[str(member["name"])] = verify_media_integrity(source)
+        except Exception as exc:
+            raise ValueError(f"qB batch source playability check failed; torrent and files retained: {exc}") from exc
+
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    print(
+        f"[{row.get('qbt_name', torrent_hash)}] qB batch move "
+        f"{info.get('content_path') or info.get('save_path')} -> {destination_dir}",
+        flush=True,
+    )
+    client.set_location(torrent_hash, destination_dir)
+    deadline = time.monotonic() + 180
+    moved_members: list[dict[str, Any]] | None = None
+    while time.monotonic() < deadline:
+        latest = qbt_info_by_hash(client, torrent_hash)
+        if latest is None:
+            break
+        try:
+            observed = qbt_batch_manifest(client, latest, destination_dir)
+        except (OSError, QbtError, ValueError):
+            observed = []
+        if len(observed) == len(planned) and all(
+            Path(str(item["source"])) == Path(str(item["destination"]))
+            and int(item["size"]) == int(planned[index]["size"])
+            and item["name"] == planned[index]["name"]
+            for index, item in enumerate(observed)
+        ):
+            moved_members = observed
+            break
+        time.sleep(1)
+    if moved_members is None:
+        raise QbtError("qB batch move did not expose every exact member at its planned destination")
+
+    receipts: list[dict[str, Any]] = []
+    for member in planned:
+        destination = Path(str(member["destination"]))
+        if not destination.is_file() or destination.stat().st_size != int(member["size"]):
+            raise OSError(f"qB batch destination size verification failed: {destination}")
+        installed_hash = ""
+        if str(member["name"]) in source_hashes:
+            try:
+                installed_hash = verify_media_integrity(destination)
+            except Exception as exc:
+                raise ValueError(f"qB batch destination playability check failed; record retained: {exc}") from exc
+            if installed_hash != source_hashes[str(member["name"])]:
+                raise OSError(f"qB batch content hash changed during move: {destination}")
+        receipts.append({
+            "name": member["name"],
+            "source": member["source"],
+            "destination": str(destination),
+            "size": int(member["size"]),
+            "sha256": installed_hash,
+        })
+
+    client.delete(torrent_hash, False)
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and qbt_has_hash(client, torrent_hash):
+        time.sleep(1)
+    if qbt_has_hash(client, torrent_hash):
+        raise QbtError("qB batch content moved and verified, but the torrent record remains")
+    remove_empty_qbt_source_dirs(info, client)
+    return receipts
+
+
+def flatten_mixed_qbt_keepers(
+    client: QbtClient, destination_dir: Path, receipts: list[dict[str, Any]], torrent_hash: str,
+) -> int:
+    """Flatten retained qB episode files after qB has relinquished the batch."""
+    if qbt_has_hash(client, torrent_hash):
+        raise ValueError(f"qB still manages mixed batch; flatten refused: {torrent_hash}")
+    managed_paths = current_qbt_paths(client)
+    flattened = 0
+    for receipt in receipts:
+        if receipt.get("origin") != "qbt":
+            continue
+        current = Path(str(receipt.get("path") or ""))
+        relative = current.relative_to(destination_dir)
+        if len(relative.parts) == 1:
+            continue
+        if len(relative.parts) != 2:
+            raise ValueError(f"mixed qB keeper has an unexpected nested path: {current}")
+        wrapper = current.parent
+        target = destination_dir / current.name
+        if wrapper.is_symlink() or not wrapper.is_dir():
+            if not current.exists() and target.is_file():
+                if (
+                    target.stat().st_size != int(receipt["size"])
+                    or verify_media_integrity(target) != receipt.get("sha256")
+                ):
+                    raise ValueError(f"mixed qB flat keeper failed recovery verification: {target}")
+                receipt["path"] = str(target)
+                flattened += 1
+                continue
+            raise ValueError(f"mixed qB wrapper directory is missing or unsafe: {wrapper}")
+        if any(path_under(managed, wrapper) or path_under(wrapper, managed) for managed in managed_paths):
+            raise ValueError(f"mixed qB wrapper is still owned by another torrent: {wrapper}")
+        if current.exists():
+            if current.is_symlink() or not current.is_file() or current.stat().st_size != int(receipt["size"]):
+                raise ValueError(f"mixed qB keeper changed before flattening: {current}")
+            if verify_media_integrity(current) != receipt.get("sha256"):
+                raise ValueError(f"mixed qB keeper failed pre-flatten verification: {current}")
+            if target.exists():
+                raise FileExistsError(f"mixed qB flat destination is occupied: {target}")
+            children = list(wrapper.iterdir())
+            if any(child.is_symlink() for child in children) or {child.resolve() for child in children} != {current.resolve()}:
+                raise ValueError(f"mixed qB wrapper contains unplanned files: {wrapper}")
+            current.rename(target)
+        elif not target.is_file():
+            raise FileNotFoundError(f"mixed qB keeper missing at wrapper and flat paths: {current}")
+
+        if (
+            target.stat().st_size != int(receipt["size"])
+            or verify_media_integrity(target) != receipt.get("sha256")
+        ):
+            raise OSError(f"mixed qB keeper verification failed after flattening: {target}")
+        if wrapper.exists():
+            wrapper.rmdir()
+        receipt["path"] = str(target)
+        flattened += 1
+        print(f"FLATTENED_MIXED_QBT_KEEPER\t{torrent_hash}\t{target}", flush=True)
+    return flattened
+
+
+def apply_qbt_batch_mixed(
+    client: QbtClient, row: dict[str, str], info: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Move a batch with qB, then consolidate its per-episode keeper selection."""
+    planned = json.loads(row.get("batch_members") or "[]")
+    keepers = json.loads(row.get("batch_keeper_plan") or "[]")
+    if not planned or not keepers:
+        raise ValueError("mixed qB batch keeper plan is incomplete")
+
+    rule = rule_for(client, info, Path(str(row.get("source") or "")))
+    if rule is None or rule.kind not in {"anime_batch", "anime_episode", "live_action_episode"}:
+        raise ValueError("mixed qB batch no longer maps to its planned title and season")
+    rule = expand_manual_rule_aliases(rule)
+    current = qbt_batch_manifest(client, info, Path(row["destination_dir"]))
+    keys = ("name", "source", "destination", "size")
+    if [{key: item[key] for key in keys} for item in current] != [
+        {key: item[key] for key in keys} for item in planned
+    ]:
+        raise ValueError("qB batch member layout changed since mixed keeper planning")
+
+    episode_by_name = {
+        str(item["name"]): episode_key_for_rule(Path(str(item["name"])), rule)
+        for item in planned
+    }
+    keeper_by_episode = {int(item["episode"]): item for item in keepers}
+    if (
+        None in episode_by_name.values()
+        or set(episode_by_name.values()) != set(keeper_by_episode)
+        or len(keeper_by_episode) != len(keepers)
+        or {str(item.get("origin")) for item in keepers} != {"qbt", "existing"}
+    ):
+        raise ValueError("mixed keeper selection does not cover the exact qB episode manifest")
+
+    destination_dir = Path(row["destination_dir"])
+    qbt_destinations = {Path(str(item["destination"])) for item in planned}
+    existing_destinations: set[Path] = set()
+    other_managed = current_qbt_paths(client, exclude_hash=row["hash"])
+    for keeper in keepers:
+        episode = int(keeper["episode"])
+        member = next(
+            item for item in planned if episode_by_name[str(item["name"])] == episode
+        )
+        if keeper.get("origin") == "qbt":
+            if Path(str(keeper.get("path") or "")) != Path(str(member["destination"])):
+                raise ValueError(f"qB keeper path changed for episode {episode}")
+            continue
+
+        source = Path(str(keeper.get("path") or ""))
+        destination = Path(str(keeper.get("destination") or ""))
+        size = int(keeper.get("size") or 0)
+        digest = str(keeper.get("sha256") or "")
+        if (
+            not source.is_file()
+            or source.stat().st_size != size
+            or sha256_file(source) != digest
+            or not digest
+            or destination.parent != destination_dir
+            or destination in qbt_destinations
+            or (destination.exists() and destination != source)
+            or any(path_under(managed, source) or path_under(source, managed) for managed in other_managed)
+        ):
+            raise ValueError(f"existing mixed keeper is missing, changed, managed, or collides: {source}")
+        if verify_media_integrity(source) != digest:
+            raise ValueError(f"existing mixed keeper failed playback validation: {source}")
+        existing_destinations.add(destination)
+
+    cleanup = row.get("cleanup_extras", "[]")
+    verify_cleanup_entries(cleanup, current_qbt_paths(client))
+    merge_roots = [Path(item) for item in filter(None, row.get("merge_sources", "").split(";"))]
+    cleanup_dirs = json.loads(row.get("batch_cleanup_dirs") or "[]")
+    removable_existing = {
+        Path(str(entry["path"])).resolve() for entry in cleanup_entries(cleanup)
+    }
+    removable_existing.update(
+        Path(str(item["path"])).resolve() for item in keepers if item.get("origin") == "existing"
+    )
+    for directory_text in cleanup_dirs:
+        directory = Path(directory_text)
+        if (
+            not directory.is_absolute()
+            or directory.is_symlink()
+            or not directory.is_dir()
+            or not any(path_under(directory, root) for root in merge_roots)
+        ):
+            raise ValueError(f"mixed batch cleanup directory is missing or outside planned aliases: {directory}")
+        descendants = list(directory.rglob("*"))
+        if any(path.is_symlink() for path in descendants):
+            raise ValueError(f"mixed batch cleanup directory contains a symlink: {directory}")
+        files = {path.resolve() for path in descendants if path.is_file()}
+        if not files.issubset(removable_existing):
+            raise ValueError(f"mixed batch cleanup directory contains an unplanned file: {directory}")
+
+    qbt_keeper_names = {
+        str(item["name"])
+        for item in planned
+        if keeper_by_episode[episode_by_name[str(item["name"])]].get("origin") == "qbt"
+    }
+    qbt_receipts = apply_qbt_batch_move(
+        client, row, info, verify_names=qbt_keeper_names,
+    )
+    qbt_receipt_by_name = {str(item["name"]): item for item in qbt_receipts}
+    final_receipts: list[dict[str, Any]] = []
+    for keeper in sorted(keepers, key=lambda item: int(item["episode"])):
+        episode = int(keeper["episode"])
+        if keeper.get("origin") == "qbt":
+            member = next(
+                item for item in planned if episode_by_name[str(item["name"])] == episode
+            )
+            receipt = qbt_receipt_by_name.get(str(member["name"]))
+            if receipt is None:
+                raise ValueError(f"verified qB winner receipt is missing for episode {episode}")
+            final_receipts.append({
+                "episode": episode,
+                "origin": "qbt",
+                "path": receipt["destination"],
+                "size": int(receipt["size"]),
+                "sha256": receipt["sha256"],
+            })
+            continue
+
+        source = Path(str(keeper["path"]))
+        destination = Path(str(keeper["destination"]))
+        if not source.is_file() or (destination.exists() and destination != source):
+            raise OSError(f"mixed keeper move source/destination changed: {source} -> {destination}")
+        if source != destination:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            source.rename(destination)
+        if (
+            not destination.is_file()
+            or destination.stat().st_size != int(keeper["size"])
+            or verify_media_integrity(destination) != keeper["sha256"]
+        ):
+            raise OSError(f"moved existing keeper verification failed: {destination}")
+        final_receipts.append({
+            "episode": episode,
+            "origin": "existing",
+            "path": str(destination),
+            "size": int(keeper["size"]),
+            "sha256": str(keeper["sha256"]),
+        })
+
+    qbt_loser_paths: list[Path] = []
+    for name, episode in episode_by_name.items():
+        if keeper_by_episode[int(episode)].get("origin") != "existing":
+            continue
+        receipt = qbt_receipt_by_name.get(name)
+        if receipt is None:
+            raise ValueError(f"qB losing episode receipt is missing: {name}")
+        path = Path(str(receipt["destination"]))
+        if (
+            not path.is_file()
+            or path.stat().st_size != int(receipt["size"])
+        ):
+            raise OSError(f"qB losing episode changed after native move: {path}")
+        qbt_loser_paths.append(path)
+
+    removed_qbt = delete_cleanup_entries(cleanup_snapshot(qbt_loser_paths), client)
+    flattened = flatten_mixed_qbt_keepers(client, destination_dir, final_receipts, row["hash"])
+    for receipt in final_receipts:
+        path = Path(str(receipt["path"]))
+        if verify_media_integrity(path) != receipt["sha256"]:
+            raise OSError(f"final mixed keeper playback/hash verification failed: {path}")
+    removed_existing = delete_cleanup_entries(cleanup, client)
+    if row.get("merge_sources"):
+        apply_merge_items("", row["merge_sources"])
+    if any(Path(path).exists() for path in cleanup_dirs):
+        raise OSError("planned mixed batch alias directories remain after consolidation")
+    print(
+        f"MIXED_QBT_BATCH\t{row['hash']}\tkeepers={len(final_receipts)}"
+        f"\tqbt_duplicates_removed={len(removed_qbt)}\texisting_duplicates_removed={len(removed_existing)}"
+        f"\tqbt_wrappers_flattened={flattened}",
+        flush=True,
+    )
+    return final_receipts
+
+
+def apply_qbt_batch_duplicate(
+    client: QbtClient, row: dict[str, str], info: dict[str, Any]
+) -> list[dict[str, Any]]:
+    torrent_hash = row["hash"]
+    destination_dir = Path(row["destination_dir"])
+    planned = json.loads(row.get("batch_members") or "[]")
+    keepers = json.loads(row.get("batch_keeper_plan") or "[]")
+    if not planned or not keepers or len(planned) != len(keepers):
+        raise ValueError("qB batch duplicate keeper plan is incomplete")
+
+    current = qbt_batch_manifest(client, info, destination_dir)
+    keys = ("name", "source", "destination", "size")
+    if [{key: item[key] for key in keys} for item in current] != [
+        {key: item[key] for key in keys} for item in planned
+    ]:
+        raise ValueError("qB batch member layout changed since the duplicate plan")
+
+    source = Path(str(planned[0]["source"]))
+    rule = rule_for(client, info, source)
+    if rule is None or rule.kind not in {"anime_batch", "anime_episode", "live_action_episode"}:
+        raise ValueError("qB batch duplicate no longer maps to its planned title and season")
+    rule = expand_manual_rule_aliases(rule)
+    planned_episodes = {
+        episode_key_for_rule(Path(str(item["name"])), rule) for item in planned
+    }
+    keeper_by_episode = {int(item["episode"]): item for item in keepers}
+    if None in planned_episodes or planned_episodes != set(keeper_by_episode):
+        raise ValueError("qB batch keeper episodes do not match its exact member manifest")
+    if len(keeper_by_episode) != len(keepers):
+        raise ValueError("qB batch keeper plan repeats an episode")
+
+    other_managed = current_qbt_paths(client, exclude_hash=torrent_hash)
+    keeper_receipts: list[dict[str, Any]] = []
+    for index, keeper in enumerate(sorted(keepers, key=lambda item: int(item["episode"])), 1):
+        path = Path(str(keeper["path"]))
+        size = int(keeper["size"])
+        if not path.is_file() or path.stat().st_size != size:
+            raise ValueError(f"verified batch keeper is missing or changed: {path}")
+        if any(path_under(managed, path) or path_under(path, managed) for managed in other_managed):
+            raise ValueError(f"verified batch keeper is still managed by another qB torrent: {path}")
+        print(f"FULL BATCH KEEPER CHECK [{index}/{len(keepers)}] {path}", flush=True)
+        digest = verify_media_integrity(path)
+        keeper_receipts.append({
+            "episode": int(keeper["episode"]),
+            "path": str(path),
+            "size": size,
+            "sha256": digest,
+        })
+
+    cleanup = row.get("cleanup_extras", "[]")
+    extras = verify_cleanup_entries(cleanup, current_qbt_paths(client))
+    extra_paths = {Path(str(entry["path"])).resolve() for entry in extras}
+    cleanup_dirs = json.loads(row.get("batch_cleanup_dirs") or "[]")
+    if not isinstance(cleanup_dirs, list) or any(not isinstance(item, str) for item in cleanup_dirs):
+        raise ValueError("qB batch cleanup-directory plan is invalid")
+    merge_roots = [Path(item) for item in filter(None, row.get("merge_sources", "").split(";"))]
+    for directory_text in cleanup_dirs:
+        directory = Path(directory_text)
+        if (
+            not directory.is_absolute()
+            or directory.is_symlink()
+            or not directory.is_dir()
+            or not any(path_under(directory, root) for root in merge_roots)
+        ):
+            raise ValueError(f"batch cleanup directory is missing or outside planned aliases: {directory}")
+        descendants = list(directory.rglob("*"))
+        if any(path.is_symlink() for path in descendants):
+            raise ValueError(f"batch cleanup directory contains a symlink: {directory}")
+        directory_files = {path.resolve() for path in descendants if path.is_file()}
+        if not directory_files.issubset(extra_paths):
+            raise ValueError(f"batch cleanup directory contains unplanned files: {directory}")
+
+    rename_from = Path(row["rename_from"]) if row.get("rename_from") else None
+    if rename_from is not None:
+        if (
+            not rename_from.is_absolute()
+            or rename_from.is_symlink()
+            or not rename_from.is_dir()
+            or destination_dir.exists()
+            or any(not path_under(Path(receipt["path"]), rename_from) for receipt in keeper_receipts)
+            or any(path_under(managed, rename_from) for managed in other_managed)
+        ):
+            raise ValueError(f"planned keeper directory cannot be safely renamed: {rename_from}")
+
+    client.delete(torrent_hash, True)
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if not qbt_has_hash(client, torrent_hash) and all(
+            not Path(str(member["source"])).exists() for member in planned
+        ):
+            break
+        time.sleep(1)
+    if qbt_has_hash(client, torrent_hash) or any(
+        Path(str(member["source"])).exists() for member in planned
+    ):
+        raise QbtError("qB batch duplicate deletion did not remove the exact torrent members")
+
+    remove_empty_qbt_source_dirs(info, client)
+    delete_cleanup_entries(cleanup, client)
+    for directory_text in cleanup_dirs:
+        directory = Path(directory_text)
+        if directory.exists():
+            directory.rmdir()
+
+    if rename_from is not None:
+        rename_from.rename(destination_dir)
+        for receipt in keeper_receipts:
+            old_path = Path(receipt["path"])
+            receipt["path"] = str(destination_dir / old_path.relative_to(rename_from))
+
+    for receipt in keeper_receipts:
+        path = Path(str(receipt["path"]))
+        if not path.is_file() or path.stat().st_size != int(receipt["size"]):
+            raise OSError(f"batch keeper changed after duplicate removal: {path}")
+        if verify_media_integrity(path) != receipt["sha256"]:
+            raise OSError(f"batch keeper hash changed after duplicate removal: {path}")
+    return keeper_receipts
+
+
+def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, str]]:
+    results: list[dict[str, str]] = []
+    eligible = [row for row in rows if row.get("status") == "apply"]
+    for index, row in enumerate(eligible, 1):
+        result = dict(row)
+        result["result"] = "error"
+        result["detail"] = ""
+        torrent_hash = row["hash"]
+        source = Path(row["source"]) if row.get("source") else None
+        try:
+            info = qbt_info_by_hash(client, torrent_hash)
+            if info is None:
+                result["result"] = "already_absent"
+                result["detail"] = "qB hash was already absent; no filesystem mutation performed"
+                results.append(result)
+                continue
+            if not complete(info):
+                result["detail"] = "torrent is no longer complete"
+                results.append(result)
+                continue
+            current_source = source_for(client, info)
+            if current_source is None and source is not None:
+                recorded_content = Path(str(info.get("content_path") or ""))
+                if recorded_content.is_absolute() and recorded_content == source:
+                    current_source = recorded_content
+            if source is None or current_source is None:
+                result["detail"] = "source content is unresolved at apply time"
+                results.append(result)
+                continue
+            if current_source != source:
+                result["detail"] = f"source changed since plan: {current_source}"
+                results.append(result)
+                continue
+            planned_size = int(row.get("source_size") or 0)
+            if not current_source.exists():
+                destination = Path(row.get("destination") or "")
+                destination_dir = Path(row.get("destination_dir") or "")
+                rename_from = Path(row.get("rename_from") or "")
+                if (
+                    row.get("action") == "move_remove_qbt"
+                    and rename_from.is_absolute()
+                    and not rename_from.exists()
+                    and destination.parent == destination_dir
+                    and destination.is_file()
+                    and destination.stat().st_size == planned_size
+                    and qbt_single_video_matches(client, torrent_hash, destination, planned_size)
+                ):
+                    integrity_hash = verify_media_integrity(destination)
+                    client.delete(torrent_hash, False)
+                    removed = False
+                    for _ in range(30):
+                        if not qbt_has_hash(client, torrent_hash):
+                            removed = True
+                            break
+                        time.sleep(1)
+                    if (
+                        removed
+                        and destination.is_file()
+                        and destination.stat().st_size == planned_size
+                        and verify_media_integrity(destination) == integrity_hash
+                    ):
+                        result["result"] = "moved_and_qbt_removed"
+                        result["detail"] = (
+                            "recognized the exact planned file after its parent directory rename; "
+                            "removed stale qB record with deleteFiles=false and verified the retained file"
+                        )
+                    else:
+                        result["detail"] = (
+                            "qB record cleanup after directory rename did not verify; "
+                            "the retained destination file was not deleted"
+                        )
+                    results.append(result)
+                    continue
+                result["detail"] = "source content is missing or unresolved at apply time"
+                results.append(result)
+                continue
+            if current_source.stat().st_size != planned_size:
+                result["detail"] = "source size changed since plan"
+                results.append(result)
+                continue
+
+            if (
+                row["action"] == "delete_qbt_duplicate"
+                and row.get("batch_keeper_plan") not in (None, "", "[]")
+            ):
+                receipts = apply_qbt_batch_duplicate(client, row, info)
+                result["member_receipts"] = json.dumps(receipts, separators=(",", ":"))
+                result["result"] = "deleted_qbt_batch_duplicate"
+                result["detail"] = (
+                    f"removed the qB batch with deleteFiles=true after verifying {len(receipts)} "
+                    "preferred keepers; deleted only frozen duplicate files and removed empty alias folders"
+                )
+                results.append(result)
+                continue
+
+            if row["action"] == "delete_qbt_duplicate":
+                keeper = Path(row.get("cleanup_path") or "")
+                if not keeper.is_file() or keeper.stat().st_size != int(row.get("cleanup_size") or -1):
+                    result["detail"] = "verified keeper is missing or changed; duplicate retained"
+                    results.append(result)
+                    continue
+                try:
+                    verify_media_integrity(keeper)
+                    verify_cleanup_entries(row.get("cleanup_extras", "[]"), current_qbt_paths(client))
+                except Exception as exc:
+                    result["detail"] = f"keeper playability check failed; duplicate retained: {exc}"
+                    results.append(result)
+                    continue
+                client.delete(torrent_hash, True)
+                time.sleep(1)
+                if current_source.exists() or qbt_has_hash(client, torrent_hash):
+                    result["detail"] = "delete verification failed"
+                    results.append(result)
+                    continue
+                deleted_extras = delete_cleanup_entries(row.get("cleanup_extras", "[]"), client)
+                result["result"] = "deleted_qbt_and_file"
+                result["detail"] = (
+                    f"exact planned duplicate removed with qB deleteFiles=true; "
+                    f"{len(deleted_extras)} larger library duplicate(s) removed"
+                )
+                results.append(result)
+                continue
+
+            if row["action"] == "merge_qbt_collision":
+                apply_qbt_collision_merge(client, row)
+                result["result"] = "merged_qbt_collision"
+                result["detail"] = "qB-native staging verified, record removed without deleting files, then collision members merged"
+                results.append(result)
+                continue
+
+            if row["action"] == "merge_qbt_batch":
+                member_receipts = apply_qbt_batch_mixed(client, row, info)
+                result["member_receipts"] = json.dumps(member_receipts, separators=(",", ":"))
+                result["result"] = "merged_qbt_batch_and_qbt_removed"
+                result["detail"] = (
+                    f"qB native move verified; retained {len(member_receipts)} per-episode keepers, "
+                    "removed exact verified duplicates, and removed empty alias directories"
+                )
+                results.append(result)
+                continue
+
+            if row.get("batch_members") and row["batch_members"] != "[]":
+                member_receipts = apply_qbt_batch_move(client, row, info)
+                result["member_receipts"] = json.dumps(member_receipts, separators=(",", ":"))
+                deleted_extras = delete_cleanup_entries(
+                    row.get("cleanup_extras", "[]"), current_qbt_paths(client),
+                )
+                if row.get("merge_sources"):
+                    apply_merge_items("", row["merge_sources"])
+                if any(Path(path).exists() for path in json.loads(row.get("batch_cleanup_dirs") or "[]")):
+                    raise OSError("planned batch alias directories were not emptied after duplicate removal")
+                result["result"] = "moved_and_qbt_removed"
+                result["detail"] = (
+                    f"qB native batch move verified for {len(member_receipts)} videos; "
+                    "every video fully decoded and hash-matched before record-only removal; "
+                    f"removed {len(deleted_extras)} hash-frozen duplicate(s) and empty alias directories"
+                )
+                results.append(result)
+                continue
+
+            try:
+                integrity_hash = verify_media_integrity(current_source)
+            except Exception as exc:
+                result["detail"] = f"source playability check failed; torrent and files left in place: {exc}"
+                results.append(result)
+                continue
+
+            destination_dir = Path(row["destination_dir"])
+            destination = Path(row["destination"])
+            rename_from = Path(row["rename_from"]) if row.get("rename_from") else None
+            all_paths = current_qbt_paths(client, exclude_hash=torrent_hash)
+            qbt_source_in_primary = bool(rename_from and path_under(current_source, rename_from))
+            if rename_from and rename_from.exists():
+                if any(path_under(path, rename_from) for path in all_paths):
+                    result["detail"] = "existing destination directory is still qB-managed"
+                    results.append(result)
+                    continue
+                if not qbt_source_in_primary:
+                    destination_dir.parent.mkdir(parents=True, exist_ok=True)
+                    rename_from.rename(destination_dir)
+            destination_dir.mkdir(parents=True, exist_ok=True)
+            if destination.exists() and destination != current_source:
+                result["detail"] = "destination filename exists at apply time"
+                results.append(result)
+                continue
+
+            print(f"[{index}/{len(eligible)}] qB move {current_source} -> {destination_dir}", flush=True)
+            client.set_location(torrent_hash, destination_dir)
+            moved = False
+            for _ in range(30):
+                time.sleep(1)
+                if destination.exists() and destination.stat().st_size == planned_size:
+                    moved = True
+                    break
+                if not qbt_has_hash(client, torrent_hash):
+                    break
+            if not moved:
+                result["detail"] = "qB move did not verify; torrent record retained"
+                results.append(result)
+                continue
+            try:
+                moved_hash = verify_media_integrity(destination)
+            except Exception as exc:
+                result["detail"] = f"destination playability check failed; torrent record retained at destination: {exc}"
+                results.append(result)
+                continue
+            if moved_hash != integrity_hash:
+                result["detail"] = "destination content hash changed; torrent record retained"
+                results.append(result)
+                continue
+            if row.get("cleanup_extras") and rename_from and not qbt_source_in_primary:
+                result["cleanup_extras"] = rebase_cleanup_snapshot(
+                    row["cleanup_extras"], rename_from, destination_dir
+                )
+                verify_cleanup_entries(result["cleanup_extras"], current_qbt_paths(client))
+            elif row.get("cleanup_extras") and qbt_source_in_primary:
+                verify_cleanup_entries(row["cleanup_extras"], current_qbt_paths(client))
+            elif row.get("cleanup_extras"):
+                old_save_path = Path(str(info.get("save_path") or ""))
+                result["cleanup_extras"] = rebase_cleanup_snapshot(
+                    row["cleanup_extras"], old_save_path, destination_dir
+                )
+            client.delete(torrent_hash, False)
+            time.sleep(1)
+            if row.get("merge_plan"):
+                apply_merge_items(row["merge_plan"], row.get("merge_sources", ""))
+            cleanup = Path(row["cleanup_path"]) if row.get("cleanup_path") else None
+            if cleanup and cleanup.exists():
+                if cleanup.stat().st_size != int(row.get("cleanup_size") or -1):
+                    result["detail"] = "preferred duplicate size changed; left it in place"
+                    results.append(result)
+                    continue
+                if any(path_under(path, cleanup) for path in current_qbt_paths(client)):
+                    result["detail"] = "preferred duplicate is qB-managed; left it in place"
+                    results.append(result)
+                    continue
+                cleanup.unlink()
+            deleted_extras = delete_cleanup_entries(
+                result.get("cleanup_extras", row.get("cleanup_extras", "[]")), client
+            )
+            if row.get("merge_sources"):
+                apply_merge_items("", row["merge_sources"])
+            if not destination.exists() or destination.stat().st_size != planned_size or qbt_has_hash(client, torrent_hash):
+                result["detail"] = "post-move or qB removal verification failed"
+                results.append(result)
+                continue
+            result["result"] = "moved_and_qbt_removed"
+            result["detail"] = (
+                "qB setLocation verified, then torrent removed with deleteFiles=false; "
+                f"{len(deleted_extras)} planned duplicate/unneeded file(s) removed"
+            )
+        except (OSError, QbtError, ValueError) as exc:
+            result["detail"] = str(exc)
+        results.append(result)
+        time.sleep(1)
+    return results
+
+
+def select_rows_for_hashes(
+    rows: list[dict[str, str]], required: bool = False
+) -> list[dict[str, str]]:
+    raw = os.environ.get("QBT_SORT_HASHES", "").strip()
+    if not raw and SELECTION.is_file():
+        raw = SELECTION.read_text(encoding="utf-8").strip()
+        if raw.casefold().startswith("hash\n"):
+            raw = raw.splitlines()[1].strip() if len(raw.splitlines()) > 1 else ""
+    if not raw:
+        if required:
+            raise ValueError("QBT_SORT_HASHES is required for selected apply/verify")
+        return rows
+    requested = {item.strip().lower() for item in raw.split(",") if item.strip()}
+    eligible = {
+        row.get("hash", "").lower()
+        for row in rows
+        if row.get("status") == "apply" and row.get("hash")
+    }
+    unknown = requested - eligible
+    if unknown:
+        raise ValueError(
+            "selected hashes are absent or not apply-eligible in the current plan: "
+            + ",".join(sorted(unknown))
+        )
+    return [row for row in rows if row.get("hash", "").lower() in requested]
+
+
+def recover_cleanup_rows(client: QbtClient, rows: list[dict[str, str]]) -> int:
+    """Finish exact duplicate cleanup after a verified move removed its qB record."""
+    if not RESULTS.is_file():
+        raise ValueError(f"missing apply receipt: {RESULTS}")
+    result_rows = read_rows(RESULTS)
+    results_by_hash = {item.get("hash", "").lower(): item for item in result_rows}
+    deleted_count = 0
+    for row in rows:
+        prior = results_by_hash.get(row.get("hash", "").lower())
+        if not prior or prior.get("result") != "error" or not prior.get("detail", "").startswith(
+            "cleanup target missing or size changed:"
+        ):
+            raise ValueError(f"no matching interrupted cleanup receipt for {row.get('qbt_name')}")
+        torrent_hash = row["hash"]
+        source = Path(row["source"])
+        destination = Path(row["destination"])
+        old_root = Path(row["rename_from"])
+        if qbt_has_hash(client, torrent_hash):
+            raise ValueError(f"qB record still exists; detached cleanup recovery refused: {torrent_hash}")
+        if source.exists() or not destination.is_file() or destination.stat().st_size != int(row["source_size"]):
+            raise ValueError(f"moved keeper is missing or changed: {destination}")
+        verify_media_integrity(destination)
+        rebased = rebase_cleanup_snapshot(
+            row.get("cleanup_extras", "[]"), old_root, destination.parent, require_under_old=True
+        )
+        entries = verify_cleanup_entries(rebased, current_qbt_paths(client))
+        removed = delete_cleanup_entries(rebased, client)
+        if any(Path(str(entry["path"])).exists() for entry in entries):
+            raise ValueError("one or more duplicate files remain after cleanup")
+        prior["cleanup_extras"] = rebased
+        prior["result"] = "moved_and_qbt_removed"
+        prior["detail"] = (
+            "resumed verified post-move cleanup; qB record absent; "
+            f"{len(removed)} exact duplicate file(s) removed"
+        )
+        deleted_count += len(removed)
+    write_results(RESULTS, result_rows)
+    print(f"recovered_rows={len(rows)} deleted_duplicate_files={deleted_count}")
+    return 0
+
+
+def flatten_mixed_selected_rows(client: QbtClient, rows: list[dict[str, str]]) -> int:
+    if not RESULTS.is_file():
+        raise ValueError(f"missing apply receipt: {RESULTS}")
+    result_rows = read_rows(RESULTS)
+    results_by_hash = {item.get("hash", "").lower(): item for item in result_rows}
+    flattened_count = 0
+    for row in rows:
+        prior = results_by_hash.get(row.get("hash", "").lower())
+        if row.get("action") != "merge_qbt_batch" or not prior or prior.get("result") != "merged_qbt_batch_and_qbt_removed":
+            raise ValueError(f"no successful mixed-batch receipt for {row.get('qbt_name')}")
+        receipts = json.loads(prior.get("member_receipts") or "[]")
+        flattened_count += flatten_mixed_qbt_keepers(
+            client, Path(row["destination_dir"]), receipts, row["hash"],
+        )
+        prior["member_receipts"] = json.dumps(receipts, separators=(",", ":"))
+        prior["detail"] = clean_text(prior.get("detail")) + f"; flattened {flattened_count} retained qB wrapper(s)"
+    write_results(RESULTS, result_rows)
+    print(f"flattened_mixed_qbt_rows={len(rows)} keeper_wrappers={flattened_count}")
+    return 0
+
+
+def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dict[str, str]] | None) -> int:
+    failures = 0
+    result_by_hash = {row.get("hash"): row for row in (results or [])}
+    moved_paths = {
+        str(row["source"]): str(row["destination"])
+        for row in (results or [])
+        if row.get("result") == "moved_and_qbt_removed" and row.get("source") and row.get("destination")
+    }
+    for row in rows:
+        if row.get("status") != "apply":
+            continue
+        result = result_by_hash.get(row.get("hash"), {})
+        action = row.get("action")
+        source = Path(row["source"]) if row.get("source") else None
+        destination = Path(row["destination"]) if row.get("destination") else None
+        if action == "delete_qbt_duplicate" and row.get("batch_keeper_plan") not in (None, "", "[]"):
+            try:
+                planned = json.loads(row.get("batch_members") or "[]")
+                keepers = json.loads(row.get("batch_keeper_plan") or "[]")
+                receipts = json.loads(result.get("member_receipts") or "[]")
+                ok = (
+                    bool(planned)
+                    and len(keepers) == len(receipts)
+                    and not qbt_has_hash(client, row["hash"])
+                    and all(not Path(str(item["source"])).exists() for item in planned)
+                )
+                destination_dir = Path(row["destination_dir"])
+                ok = ok and destination_dir.is_dir() and all(
+                    path_under(Path(str(receipt["path"])), destination_dir) for receipt in receipts
+                )
+                receipt_by_episode = {int(item["episode"]): item for item in receipts}
+                if set(receipt_by_episode) != {int(item["episode"]) for item in keepers}:
+                    ok = False
+                for receipt in receipts:
+                    path = Path(str(receipt["path"]))
+                    try:
+                        if (
+                            not path.is_file()
+                            or path.stat().st_size != int(receipt["size"])
+                            or verify_media_integrity(path) != receipt.get("sha256")
+                        ):
+                            ok = False
+                    except Exception:
+                        ok = False
+                ok = ok and all(
+                    not Path(str(entry["path"])).exists()
+                    for entry in cleanup_entries(result.get("cleanup_extras", row.get("cleanup_extras", "[]")))
+                )
+                ok = ok and all(
+                    not Path(path).exists()
+                    for path in json.loads(row.get("batch_cleanup_dirs") or "[]")
+                )
+                rename_from = Path(row["rename_from"]) if row.get("rename_from") else None
+                if rename_from is not None:
+                    ok = ok and not rename_from.exists() and Path(row["destination_dir"]).is_dir()
+                if result.get("result") != "deleted_qbt_batch_duplicate":
+                    ok = False
+            except Exception:
+                ok = False
+        elif action == "merge_qbt_batch":
+            try:
+                planned = json.loads(row.get("batch_members") or "[]")
+                keepers = json.loads(row.get("batch_keeper_plan") or "[]")
+                receipts = json.loads(result.get("member_receipts") or "[]")
+                receipt_by_episode = {int(item["episode"]): item for item in receipts}
+                keeper_by_episode = {int(item["episode"]): item for item in keepers}
+                planned_by_name = {str(item["name"]): item for item in planned}
+                qbt_loser_destinations = {
+                    str(planned_by_name[str(keeper["name"])]["destination"])
+                    for keeper in keepers
+                    if keeper.get("origin") == "existing"
+                }
+                ok = (
+                    bool(planned)
+                    and len(receipts) == len(keepers)
+                    and set(receipt_by_episode) == set(keeper_by_episode)
+                    and set(planned_by_name) == {str(item.get("name") or "") for item in keepers}
+                    and not qbt_has_hash(client, row["hash"])
+                    and all(not Path(str(member["source"])).exists() for member in planned)
+                    and all(not Path(path).exists() for path in qbt_loser_destinations)
+                )
+                for episode, keeper in keeper_by_episode.items():
+                    receipt = receipt_by_episode.get(episode, {})
+                    expected = (
+                        Path(str(planned_by_name[str(keeper["name"])]["destination"]))
+                        if keeper.get("origin") == "qbt"
+                        else Path(str(keeper.get("destination") or ""))
+                    )
+                    path = Path(str(receipt.get("path") or ""))
+                    flat_expected = Path(row["destination_dir"]) / expected.name
+                    valid_path = path == expected or (
+                        keeper.get("origin") == "qbt" and path == flat_expected
+                    )
+                    if (
+                        not valid_path
+                        or not path.is_file()
+                        or path.stat().st_size != int(keeper.get("size") or -1)
+                        or verify_media_integrity(path) != receipt.get("sha256")
+                    ):
+                        ok = False
+                    if (
+                        keeper.get("origin") == "qbt"
+                        and expected.parent != Path(row["destination_dir"])
+                        and path == flat_expected
+                        and expected.parent.exists()
+                    ):
+                        ok = False
+                ok = ok and all(
+                    not Path(str(entry["path"])).exists()
+                    for entry in cleanup_entries(row.get("cleanup_extras", "[]"))
+                )
+                ok = ok and all(
+                    not Path(path).exists()
+                    for path in json.loads(row.get("batch_cleanup_dirs") or "[]")
+                )
+                if result.get("result") != "merged_qbt_batch_and_qbt_removed":
+                    ok = False
+            except Exception:
+                ok = False
+        elif action == "delete_qbt_duplicate":
+            keeper = Path(row.get("cleanup_path") or "")
+            if not keeper.is_file() and str(keeper) in moved_paths:
+                keeper = Path(moved_paths[str(keeper)])
+            try:
+                keeper_ok = keeper.is_file() and verify_media_integrity(keeper) is not None
+            except Exception:
+                keeper_ok = False
+            ok = bool(source) and not source.exists() and not qbt_has_hash(client, row["hash"]) and keeper_ok
+            try:
+                ok = ok and all(
+                    not Path(str(entry["path"])).exists()
+                    for entry in cleanup_entries(result.get("cleanup_extras", row.get("cleanup_extras", "[]")))
+                )
+                ok = ok and all(
+                    not Path(path).exists()
+                    for path in json.loads(row.get("batch_cleanup_dirs") or "[]")
+                )
+            except Exception:
+                ok = False
+        elif row.get("batch_members") and row["batch_members"] != "[]":
+            try:
+                planned_members = json.loads(row["batch_members"])
+                receipts = json.loads(result.get("member_receipts") or "[]")
+                ok = (
+                    bool(planned_members)
+                    and len(receipts) == len(planned_members)
+                    and not qbt_has_hash(client, row["hash"])
+                )
+                for receipt in receipts:
+                    source_path = Path(str(receipt["source"]))
+                    target_path = Path(str(receipt["destination"]))
+                    if (
+                        not target_path.is_file()
+                        or target_path.stat().st_size != int(receipt["size"])
+                        or (source_path != target_path and source_path.exists())
+                    ):
+                        ok = False
+                        continue
+                    if verify_media_integrity(target_path) != receipt.get("sha256"):
+                        ok = False
+                if result.get("result") != "moved_and_qbt_removed":
+                    ok = False
+            except Exception:
+                ok = False
+            try:
+                ok = ok and all(
+                    not Path(str(entry["path"])).exists()
+                    for entry in cleanup_entries(result.get("cleanup_extras", row.get("cleanup_extras", "[]")))
+                )
+            except Exception:
+                ok = False
+        else:
+            ok = (
+                bool(destination)
+                and destination.exists()
+                and destination.stat().st_size == int(row.get("source_size") or 0)
+                and not qbt_has_hash(client, row["hash"])
+            )
+            if ok:
+                try:
+                    verify_media_integrity(destination)
+                except Exception:
+                    ok = False
+            cleanup = Path(row["cleanup_path"]) if row.get("cleanup_path") else None
+            if cleanup:
+                ok = ok and not cleanup.exists()
+            try:
+                ok = ok and all(
+                    not Path(str(entry["path"])).exists()
+                    for entry in cleanup_entries(result.get("cleanup_extras", row.get("cleanup_extras", "[]")))
+                )
+            except Exception:
+                ok = False
+            for item in filter(None, row.get("merge_plan", "").split("|")):
+                _, source_text, destination_text = item.split("=>", 2)
+                source_path = Path(source_text)
+                destination_path = Path(destination_text)
+                ok = ok and not source_path.exists() and destination_path.exists()
+        if result.get("result") == "already_absent":
+            ok = False
+        print(f"verify {'PASS' if ok else 'FAIL'} {row.get('qbt_name')}")
+        failures += 0 if ok else 1
+    return failures
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) == 3 and argv[1] == "inspect-hash":
+        try:
+            client = QbtClient()
+            torrent_hash = argv[2].strip().lower()
+            matches = client.info(torrent_hash)
+            if not matches:
+                print(f"qB torrent not found: {torrent_hash}", file=sys.stderr)
+                return 1
+            row = matches[0]
+            print(json.dumps({
+                "hash": row.get("hash"),
+                "name": row.get("name"),
+                "state": row.get("state"),
+                "progress": row.get("progress"),
+                "save_path": row.get("save_path"),
+                "content_path": row.get("content_path"),
+                "size": row.get("size"),
+                "files": [
+                    {
+                        "name": item.get("name"),
+                        "size": item.get("size"),
+                        "priority": item.get("priority"),
+                    }
+                    for item in client.files(torrent_hash)
+                ],
+            }, ensure_ascii=False, indent=2))
+            return 0
+        except QbtError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+    if len(argv) == 3 and argv[1] == "inspect-path":
+        try:
+            client = QbtClient()
+            target = Path(argv[2])
+            if not target.is_absolute():
+                print(f"target path must be absolute: {target}", file=sys.stderr)
+                return 2
+            matches = [info for info in client.info() if qbt_owns_path(info, target)]
+            print(json.dumps([
+                {
+                    "hash": info.get("hash"),
+                    "name": info.get("name"),
+                    "state": info.get("state"),
+                    "progress": info.get("progress"),
+                    "save_path": info.get("save_path"),
+                    "content_path": info.get("content_path"),
+                    "size": info.get("size"),
+                }
+                for info in matches
+            ], ensure_ascii=False, indent=2))
+            return 0
+        except QbtError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+    if len(argv) == 3 and argv[1] == "inspect-title":
+        try:
+            client = QbtClient()
+            matches = qbt_title_matches(client.info(), argv[2])
+            print(json.dumps([
+                {
+                    "hash": info.get("hash"),
+                    "name": info.get("name"),
+                    "state": info.get("state"),
+                    "progress": info.get("progress"),
+                    "save_path": info.get("save_path"),
+                    "content_path": info.get("content_path"),
+                    "size": info.get("size"),
+                }
+                for info in matches
+            ], ensure_ascii=False, indent=2))
+            return 0
+        except QbtError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+    if len(argv) != 2 or argv[1] not in {
+        "plan", "apply", "apply-selected", "verify", "verify-selected", "recover-cleanup-selected",
+        "flatten-mixed-selected",
+    }:
+        print(
+            "usage: sort_finished_qbt_current.py plan|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|inspect-hash HASH|inspect-path ABSOLUTE_PATH|inspect-title TITLE",
+            file=sys.stderr,
+        )
+        return 2
+    mode = argv[1]
+    try:
+        client = QbtClient()
+        if mode == "plan":
+            rows = build_plan(client)
+            write_rows(PLAN, rows)
+            apply_rows_count = sum(row.get("status") == "apply" for row in rows)
+            review_count = len(rows) - apply_rows_count
+            print(f"plan={PLAN}")
+            print(f"completed_qbt_rows={len(rows)} apply_rows={apply_rows_count} review_rows={review_count}")
+            for row in rows:
+                print(
+                    f"{row['status']}\t{row['action']}\t{row['qbt_name']}\t{row['source']}\t"
+                    f"{row['destination'] or '-'}\t{row['reason']}"
+                )
+                if row.get("merge_count") != "0":
+                    print(
+                        f"  merge_count={row['merge_count']} merge_bytes={row['merge_bytes']} "
+                        f"merge_sources={row['merge_sources']}"
+                    )
+                    for item in filter(None, row.get("merge_plan", "").split("|")):
+                        print(f"  {item}")
+            return 0
+        if not PLAN.exists():
+            print(f"missing plan: {PLAN}", file=sys.stderr)
+            return 2
+        rows = read_rows(PLAN)
+        if mode.endswith("-selected"):
+            rows = select_rows_for_hashes(rows, required=True)
+        if mode == "recover-cleanup-selected":
+            return recover_cleanup_rows(client, rows)
+        if mode == "flatten-mixed-selected":
+            return flatten_mixed_selected_rows(client, rows)
+        if mode in {"apply", "apply-selected"}:
+            results = apply_rows(client, rows)
+            write_results(RESULTS, results)
+            counts: dict[str, int] = {}
+            for result in results:
+                counts[result.get("result", "error")] = counts.get(result.get("result", "error"), 0) + 1
+            print(f"results={RESULTS}")
+            print(" ".join(f"{key}={value}" for key, value in sorted(counts.items())))
+            return 0 if not counts.get("error") else 1
+        results = read_rows(RESULTS) if RESULTS.exists() else None
+        failures = verify_rows(client, rows, results)
+        print(f"verification_failures={failures}")
+        return 0 if failures == 0 else 1
+    except QbtError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

@@ -15,6 +15,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+LEGACY_SORT_FILES = (
+    (".tools/sort_finished_qbt_current.py", "scripts/media-sort/sort_finished_qbt_current.py"),
+    (".tools/media_integrity_gate.py", "scripts/media-sort/media_integrity_gate.py"),
+    (".tools/media_library_roots.py", "scripts/media-sort/media_library_roots.py"),
+    (".tools/test_sort_finished_qbt_current.py", "scripts/media-sort/test_sort_finished_qbt_current.py"),
+    ("scripts/canonicalize_sort_finished_qbt_plan.py", "scripts/media-sort/canonicalize_sort_finished_qbt_plan.py"),
+    (".tsv/asnew_title_alias_manual.tsv", "data/media-sort/asnew_title_alias_manual.tsv"),
+)
+
 
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
@@ -61,8 +70,24 @@ def read_json(path: Path) -> dict[str, Any]:
     return value
 
 
+def legacy_manifest(legacy_root: Path) -> dict[str, Any]:
+    root = legacy_root.resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError(f"legacy root is not a directory: {root}")
+    return {
+        "version": 1,
+        "items": [
+            {"source": str(root / source), "destination": destination}
+            for source, destination in LEGACY_SORT_FILES
+        ],
+    }
+
+
 def create_plan(repo: Path, manifest_path: Path, plan_path: Path) -> dict[str, Any]:
-    manifest = read_json(manifest_path)
+    return create_plan_from_manifest(repo, read_json(manifest_path), plan_path)
+
+
+def create_plan_from_manifest(repo: Path, manifest: dict[str, Any], plan_path: Path) -> dict[str, Any]:
     if manifest.get("version") != 1 or not isinstance(manifest.get("items"), list):
         raise ValueError("manifest must contain version=1 and an items array")
 
@@ -163,6 +188,83 @@ def apply_plan(repo: Path, plan: dict[str, Any]) -> None:
         print(f"moved {source} -> {destination} ({expected_size} bytes, sha256 {expected_hash})")
 
 
+def copy_plan(repo: Path, plan: dict[str, Any]) -> None:
+    """Copy planned files without retiring their rollback sources."""
+    for item in plan["items"]:
+        source = Path(item["source"])
+        destination = checked_destination(repo, item["destination"])
+        expected_hash = item["sha256"]
+        expected_size = item["size"]
+        if not source.is_file() or source.is_symlink() or source.stat().st_size != expected_size or sha256_file(source) != expected_hash:
+            raise ValueError(f"source changed since plan: {source}")
+        if destination.exists() or destination.is_symlink():
+            if not destination.is_file() or destination.is_symlink() or destination.stat().st_size != expected_size or sha256_file(destination) != expected_hash:
+                raise FileExistsError(f"destination collision or hash mismatch: {destination}")
+            print(f"verified-copy-existing {source} -> {destination} ({expected_size} bytes)")
+            continue
+
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(prefix=f".{destination.name}.", dir=destination.parent)
+        try:
+            with source.open("rb") as input_file, os.fdopen(fd, "wb") as output_file:
+                shutil.copyfileobj(input_file, output_file, length=1024 * 1024)
+                output_file.flush()
+                os.fsync(output_file.fileno())
+            os.chmod(temporary, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+            staged = Path(temporary)
+            if staged.stat().st_size != expected_size or sha256_file(staged) != expected_hash:
+                raise IOError(f"staged copy did not verify: {destination}")
+            os.link(staged, destination)
+            staged.unlink()
+            if destination.stat().st_size != expected_size or sha256_file(destination) != expected_hash:
+                raise IOError(f"published destination did not verify: {destination}")
+            if source.stat().st_size != expected_size or sha256_file(source) != expected_hash:
+                raise ValueError(f"source changed during copy; source retained: {source}")
+        except BaseException:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+            raise
+        print(f"copied {source} -> {destination} ({expected_size} bytes, sha256 {expected_hash})")
+
+
+def verify_copy_plan(repo: Path, plan: dict[str, Any]) -> None:
+    failures = []
+    for item in plan["items"]:
+        source = Path(item["source"])
+        destination = checked_destination(repo, item["destination"])
+        expected_hash = item["sha256"]
+        expected_size = item["size"]
+        for label, path in (("source", source), ("destination", destination)):
+            if not path.is_file() or path.is_symlink():
+                failures.append(f"{label} missing or not regular: {path}")
+                continue
+            if path.stat().st_size != expected_size or sha256_file(path) != expected_hash:
+                failures.append(f"{label} hash or size mismatch: {path}")
+    if failures:
+        raise ValueError("copy verification failed:\n" + "\n".join(failures))
+    print(f"verified {len(plan['items'])} copied files; source and destination hashes match")
+
+
+def retire_sources(repo: Path, plan: dict[str, Any]) -> None:
+    """Remove only source files whose destination bytes still match the frozen plan."""
+    for item in plan["items"]:
+        source = Path(item["source"])
+        destination = checked_destination(repo, item["destination"])
+        expected_hash = item["sha256"]
+        expected_size = item["size"]
+        if not destination.is_file() or destination.is_symlink() or destination.stat().st_size != expected_size or sha256_file(destination) != expected_hash:
+            raise ValueError(f"destination hash or size mismatch; source retained: {destination}")
+        if not source.exists() and not source.is_symlink():
+            print(f"already-retired {source}")
+            continue
+        if not source.is_file() or source.is_symlink() or source.stat().st_size != expected_size or sha256_file(source) != expected_hash:
+            raise ValueError(f"source changed since plan; source retained: {source}")
+        source.unlink()
+        print(f"retired {source} after verifying {destination} ({expected_size} bytes, sha256 {expected_hash})")
+
+
 def verify_plan(repo: Path, plan: dict[str, Any]) -> None:
     failures = []
     for item in plan["items"]:
@@ -182,9 +284,10 @@ def verify_plan(repo: Path, plan: dict[str, Any]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("plan", "apply", "verify"))
+    parser.add_argument("action", choices=("plan", "copy", "verify-copy", "retire", "apply", "verify"))
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--legacy-root", type=Path)
     parser.add_argument("--plan", type=Path, required=True)
     args = parser.parse_args()
     repo = args.repo.resolve(strict=True)
@@ -192,14 +295,27 @@ def main() -> int:
 
     try:
         if args.action == "plan":
-            if args.manifest is None:
-                parser.error("plan requires --manifest")
-            manifest_path = args.manifest if args.manifest.is_absolute() else repo / args.manifest
-            plan = create_plan(repo, manifest_path, plan_path)
+            if (args.manifest is None) == (args.legacy_root is None):
+                parser.error("plan requires exactly one of --manifest or --legacy-root")
+            if args.manifest is not None:
+                manifest_path = args.manifest if args.manifest.is_absolute() else repo / args.manifest
+                manifest = read_json(manifest_path)
+            else:
+                legacy_root = args.legacy_root if args.legacy_root.is_absolute() else repo / args.legacy_root
+                manifest = legacy_manifest(legacy_root)
+            plan = create_plan_from_manifest(repo, manifest, plan_path)
             for item in plan["items"]:
                 destination = checked_destination(repo, item["destination"])
                 print(f"planned {item['source']} -> {destination} ({item['size']} bytes, sha256 {item['sha256']})")
             print(f"plan saved: {plan_path}")
+        elif args.action == "copy":
+            copy_plan(repo, load_plan(repo, plan_path))
+        elif args.action == "verify-copy":
+            verify_copy_plan(repo, load_plan(repo, plan_path))
+        elif args.action == "retire":
+            plan = load_plan(repo, plan_path)
+            retire_sources(repo, plan)
+            verify_plan(repo, plan)
         elif args.action == "apply":
             plan = load_plan(repo, plan_path)
             apply_plan(repo, plan)

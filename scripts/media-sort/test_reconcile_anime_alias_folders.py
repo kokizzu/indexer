@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Regression coverage for duplicate singleton anime season aliases."""
+
+import importlib.util
+from pathlib import Path
+import sys
+import tempfile
+
+
+SCRIPT = Path(__file__).with_name("reconcile_anime_alias_folders.py")
+SPEC = importlib.util.spec_from_file_location("reconcile_anime_alias_folders_tested", SCRIPT)
+assert SPEC and SPEC.loader
+MODULE = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = MODULE
+SPEC.loader.exec_module(MODULE)
+
+
+def write(path: Path, size: int) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * size)
+    return path
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        canonical_tensei = root / "Tensei Kizoku S03 [11of_w0]=check"
+        source_tensei = root / "Tensei Kizoku S01 [36-36of_w0]"
+        write(canonical_tensei / "[Judas] Tensei Kizoku - S03E12.mkv", 180)
+        write(source_tensei / "[ASW] Tensei Kizoku, Kantei Skill de Nariagaru - 36 [1080p].mkv", 500)
+        write(source_tensei / "[SubsPlease] Tensei Kizoku, Kantei Skill de Nariagaru - 36 (480p).mkv", 400)
+
+        canonical_chiramune = root / "Chitose-kun wa Ramune Bin no Naka, Chiramune S01 [22of_w0]=check"
+        source_chiramune = root / "Chiramune S01 [23-23of_w0]"
+        write(canonical_chiramune / "[ASW] Chitose-kun wa Ramune Bin no Naka - 23 [1080p].mkv", 300)
+        write(source_chiramune / "[Judas] Chiramune - S01E23.mkv", 350)
+
+        canonical_kikansha = root / "Kikansha no Mahou wa Tokubetsu desu S02 [10of_w0]=check"
+        source_kikansha = root / "Kikansha no Mahou wa Tokubetsu desu S01 [23-23of_w0]"
+        write(canonical_kikansha / "[Judas] Kikansha no Mahou - S02E11.mkv", 600)
+        write(source_kikansha / "[ASW] Kikansha no Mahou wa Tokubetsu desu - 23 [1080p].mkv", 300)
+        write(source_kikansha / "[SubsPlease] Kikansha no Mahou wa Tokubetsu desu - 23 (480p).mkv", 400)
+
+        specs = (
+            {"key": "tensei", "season": 3, "total": 12, "display": "Tensei Kizoku, Kantei Skill de Nariagaru, As a Reincarnated Aristocrat Ill Use My Appraisal Skill to Rise in the World", "source": str(source_tensei), "canonical": str(canonical_tensei)},
+            {"key": "chiramune", "season": 1, "total": 24, "display": "Chiramune", "source": str(source_chiramune), "canonical": str(canonical_chiramune)},
+            {"key": "kikansha", "season": 2, "total": 12, "display": "Kikansha no Mahou", "source": str(source_kikansha), "canonical": str(canonical_kikansha)},
+        )
+        plan = MODULE.build_plan(specs, qbt_infos=[])
+        tensei, chiramune, kikansha = plan["records"]
+        assert tensei["episodes"] == [12]
+        assert Path(tensei["keepers"][0]["path"]).name.startswith("[SubsPlease]")
+        assert len(tensei["losers"]) == 2 and len(tensei["moves"]) == 1
+        assert "12-12of12Ew0" in Path(tensei["destination"]).name
+        assert chiramune["episodes"] == [23]
+        assert Path(chiramune["keepers"][0]["path"]).name.startswith("[ASW]")
+        assert len(chiramune["losers"]) == 1 and not chiramune["moves"]
+        assert "23-23of24Ew0" in Path(chiramune["destination"]).name
+        assert kikansha["episodes"] == [11]
+        assert Path(kikansha["keepers"][0]["path"]).name.startswith("[ASW]")
+        assert len(kikansha["losers"]) == 2 and len(kikansha["moves"]) == 1
+        assert "11-11of12Ew0" in Path(kikansha["destination"]).name
+
+        short_judas = root / "[Judas] Tensei Kizoku - S03E12.mkv"
+        eligible = root / "[Judas] Tensei Kizoku Kantei Skill de Nariagaru As a Reincarnated Aristocrat Ill Use My Appraisal Skill to Rise in the World S03E12.mkv"
+        small_preferred = root / "[SubsPlease] Tensei Kizoku - 36.mkv"
+        write(short_judas, 1)
+        write(eligible, 90)
+        write(small_preferred, 100)
+        assert MODULE.choose_keeper([short_judas, small_preferred], specs[0]["display"])[0] == small_preferred
+        assert MODULE.choose_keeper([eligible, small_preferred], specs[0]["display"])[0] == eligible
+
+        marker_folder = root / "Sample S01 2026 [3of_w0]=check"
+        for episode in range(1, 4):
+            write(marker_folder / f"[ASW] Sample - {episode:02d} [1080p].mkv", 100 + episode)
+        marker_plan = MODULE.build_marker_plan(
+            marker_folder, season=1, total=3, focus_episode=3, qbt_infos=[],
+        )
+        assert marker_plan["destination"].endswith("Sample S01 2026 [3Ew0]=check")
+        assert marker_plan["focus"]["episode"] == 3
+
+
+if __name__ == "__main__":
+    main()

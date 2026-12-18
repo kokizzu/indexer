@@ -16,8 +16,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"indexer/conf"
+	"indexer/mediaops"
 	"indexer/model"
 )
 
@@ -170,12 +171,17 @@ type Domain struct {
 	backupMu      sync.Mutex
 	backupRunning bool
 
-	manageMu      sync.RWMutex
-	manageCond    *sync.Cond
-	manageQueue   []*ManageTask
-	manageRunning map[string]*ManageTask
-	manageMounts  map[string]int
-	openLauncher  func(string) error
+	manageMu        sync.RWMutex
+	manageCond      *sync.Cond
+	manageQueue     []*ManageTask
+	manageRunning   map[string]*ManageTask
+	manageMounts    map[string]int
+	openLauncher    func(string) error
+	mediaOpsMu      sync.Mutex
+	mediaOpsSyncMu  sync.Mutex
+	mediaOps        *mediaops.Store
+	mediaOpsRunMu   sync.Mutex
+	mediaOpsRunning bool
 }
 
 type ReindexCheckpoint struct {

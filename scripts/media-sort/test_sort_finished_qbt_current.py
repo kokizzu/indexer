@@ -1,0 +1,1415 @@
+#!/usr/bin/env python3
+"""Regression checks for contextual season routing and scoped qB applies."""
+
+import importlib.util
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+
+SCRIPT = Path(__file__).with_name("sort_finished_qbt_current.py")
+SPEC = importlib.util.spec_from_file_location("sort_finished_qbt_current_tested", SCRIPT)
+assert SPEC and SPEC.loader
+MODULE = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = MODULE
+SPEC.loader.exec_module(MODULE)
+
+
+def main() -> None:
+    class ManagedPathQbt:
+        @staticmethod
+        def info() -> list[dict[str, object]]:
+            return [
+                {"hash": "selected", "content_path": "/library/Season/E04.mkv"},
+                {"hash": "other", "content_path": "/library/Season/E05.mkv"},
+            ]
+
+    remaining_paths = MODULE.current_qbt_paths(ManagedPathQbt(), exclude_hash="SELECTED")
+    assert remaining_paths == [Path("/library/Season/E05.mkv")]
+    assert MODULE.path_under(remaining_paths[0], Path("/library/Season"))
+    assert MODULE.qbt_paths_from_infos(
+        ManagedPathQbt.info(), exclude_hash="SELECTED"
+    ) == [Path("/library/Season/E05.mkv")]
+    assert MODULE.qbt_title_matches(
+        [{"name": "You.Are.Desire.S01.1080p"}, {"name": "Different Drama"}],
+        "You Are Desire",
+    ) == [{"name": "You.Are.Desire.S01.1080p"}]
+
+    class SingleVideoManifestQbt:
+        def __init__(self, files: list[dict[str, object]]) -> None:
+            self.manifest = files
+
+        def files(self, _torrent_hash: str) -> list[dict[str, object]]:
+            return self.manifest
+
+    expected_destination = Path("/library/Season/E04.mkv")
+    assert MODULE.qbt_single_video_matches(
+        SingleVideoManifestQbt([{"name": "E04.mkv", "size": 915}]),
+        "selected", expected_destination, 915,
+    )
+    assert not MODULE.qbt_single_video_matches(
+        SingleVideoManifestQbt([
+            {"name": "E04.mkv", "size": 915}, {"name": "sample.mkv", "size": 5},
+        ]),
+        "selected", expected_destination, 915,
+    )
+
+    source = Path(
+        "/media/kyz/sshflashtor/_as-new/"
+        "[SubsPlease] Tougen Anki - Nikko Kegon no Taki-hen - 06 (480p) [423A2C7C].mkv"
+    )
+    rule = MODULE.rule_for(None, {"name": source.name}, source)
+    assert rule is not None
+    assert (rule.season, rule.episode, rule.kind) == (2, 6, "anime_episode")
+    assert rule.root == Path("/media/kyz/sshflashtor/_as-new")
+    assert "Tougen Anki Nikko Kegon Falls Arc" in rule.aliases
+    assert rule.year == 2026
+    with tempfile.TemporaryDirectory() as temp:
+        anime_staging = Path(temp) / "_as-new"
+        season_dir = anime_staging / "Unmapped Show S02 [2-2of_w0]"
+        season_dir.mkdir(parents=True)
+        source = season_dir / "03.mkv"
+        source.write_bytes(b"numbered episode")
+        original_staging = MODULE.ANIME_STAGING
+        MODULE.ANIME_STAGING = anime_staging
+        try:
+            contextual = MODULE.rule_for(None, {"name": "Unmapped Show S02"}, source)
+            assert contextual is not None
+            assert (contextual.kind, contextual.season, contextual.episode) == ("anime_episode", 2, 3)
+            assert contextual.root == anime_staging
+            assert contextual.display == "Unmapped Show"
+        finally:
+            MODULE.ANIME_STAGING = original_staging
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        roots = {
+            "ANIME_FINAL": root / "_as",
+            "ANIME_STAGING": root / "_as-new",
+            "EASTERN_FINAL": root / "_es",
+            "EASTERN_STAGING": root / "_es2sort",
+            "WESTERN_FINAL": root / "_ws",
+        }
+        for value in roots.values():
+            value.mkdir()
+        destination = roots["ANIME_FINAL"] / "Example Show, Reborn Example S01 2024 [12Ew0]"
+        destination.mkdir()
+        original_roots = {name: getattr(MODULE, name) for name in roots}
+        for name, value in roots.items():
+            setattr(MODULE, name, value)
+        try:
+            source = root / "Downloads" / "Example.Show.S01E04.1080p.mkv"
+            routed = MODULE.rule_for(None, {"name": source.name}, source)
+            assert routed is not None
+            assert (routed.root, routed.season, routed.episode, routed.kind) == (
+                roots["ANIME_FINAL"], 1, 4, "anime_episode",
+            )
+            assert routed.display == "Example Show, Reborn Example"
+            wrong_season = MODULE.rule_for(
+                None, {"name": "Example Show S02E04 1080p"}, source,
+            )
+            assert wrong_season is None
+        finally:
+            for name, value in original_roots.items():
+                setattr(MODULE, name, value)
+
+    tensei_source = Path(
+        "/media/kyz/sshflashtor/_as-new/"
+        "[ASW] Tensei Kizoku, Kantei Skill de Nariagaru - 36 [1080p HEVC].mkv"
+    )
+    empty_qbt = SingleVideoManifestQbt([])
+    tensei_rule = MODULE.rule_for(empty_qbt, {"name": tensei_source.name}, tensei_source)
+    assert tensei_rule is not None
+    assert (tensei_rule.season, tensei_rule.episode, tensei_rule.total) == (3, 12, 12)
+
+    returners_source = Path(
+        "/media/kyz/sshflashtor/_as-new/"
+        "[ASW] Kikansha no Mahou wa Tokubetsu desu - 23 [1080p HEVC].mkv"
+    )
+    returners_rule = MODULE.rule_for(empty_qbt, {"name": returners_source.name}, returners_source)
+    assert returners_rule is not None
+    assert (returners_rule.season, returners_rule.episode, returners_rule.total) == (2, 11, 12)
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        anime_final = root / "_as"
+        anime_staging = root / "_as-new"
+        eastern_final = root / "_es"
+        eastern_staging = root / "_es2sort"
+        western_final = root / "_ws"
+        for directory in (anime_final, anime_staging, eastern_final, eastern_staging, western_final):
+            directory.mkdir()
+        canonical = anime_staging / (
+            "Chitose-kun wa Ramune Bin no Naka, Chitose Is in the Ramune Bottle, "
+            "Chiramune S01 2025 [22of_w0]=check"
+        )
+        canonical.mkdir()
+        for episode in range(1, 23):
+            (canonical / f"[ASW] Chitose-kun wa Ramune Bin no Naka - {episode:02d}.mkv").write_bytes(b"episode")
+        alternate = anime_staging / "Chiramune S01 [23-23of_w0]"
+        alternate.mkdir()
+        source = alternate / "[Judas] Chiramune - S01E23.mkv"
+        source.write_bytes(b"episode 23")
+
+        original_roots = {
+            name: getattr(MODULE, name)
+            for name in ("ANIME_FINAL", "ANIME_STAGING", "EASTERN_FINAL", "EASTERN_STAGING", "WESTERN_FINAL")
+        }
+        MODULE.ANIME_FINAL = anime_final
+        MODULE.ANIME_STAGING = anime_staging
+        MODULE.EASTERN_FINAL = eastern_final
+        MODULE.EASTERN_STAGING = eastern_staging
+        MODULE.WESTERN_FINAL = western_final
+        MODULE.existing_season_folders.cache_clear()
+        try:
+            chiramune_rule = MODULE.rule_for(None, {"name": source.name}, source)
+            assert chiramune_rule is not None
+            assert (chiramune_rule.season, chiramune_rule.episode, chiramune_rule.total) == (1, 23, 24)
+            destination, _, rename_from, episodes, merge_sources = MODULE.destination_for(chiramune_rule, source)
+            assert rename_from == canonical
+            assert set(episodes) == set(range(1, 24))
+            assert merge_sources == [alternate]
+            assert "Chiramune" in destination.name
+            assert "23of24Ew0" in destination.name
+        finally:
+            MODULE.existing_season_folders.cache_clear()
+            for name, value in original_roots.items():
+                setattr(MODULE, name, value)
+    basquash_source = Path("/media/kyz/sea8TB/Downloads/[umai]_Basquash!_-_26_[8171A38F].mkv")
+    basquash_rule = MODULE.rule_for(None, {"name": basquash_source.name}, basquash_source)
+    assert basquash_rule is not None
+    assert (basquash_rule.kind, basquash_rule.season, basquash_rule.episode, basquash_rule.total) == (
+        "anime_episode", 1, 26, 26,
+    )
+    assert MODULE.episode_key_for_rule(
+        Path("Basquash!, Basukasshu S01 2009 [26Ew0]/バスカッシュ！ 第26話 「フリー」.mkv"),
+        basquash_rule,
+    ) == 26
+    with tempfile.TemporaryDirectory() as temp:
+        season_dir = Path(temp)
+        compact_release = season_dir / "[SubsPlease] Tougen Anki - Nikko Kegon no Taki-hen - 06 (480p).mkv"
+        compact_release.write_bytes(bytes(376))
+        assert MODULE.episode_files(season_dir, 2, 6, rule.aliases) == [compact_release]
+        assert MODULE.choose_episode_keeper("ASW", 383, [compact_release]) == (
+            "existing",
+            compact_release,
+            [],
+        )
+
+    kusuriya_source = Path(
+        "/media/kyz/sshflashtor/_as-new/"
+        "[ASW] Kusuriya no Hitorigoto - 54 [1080p HEVC][849EB1B5].mkv"
+    )
+    kusuriya_rule = MODULE.rule_for(None, {"name": kusuriya_source.name}, kusuriya_source)
+    assert kusuriya_rule is not None
+    assert (kusuriya_rule.season, kusuriya_rule.episode, kusuriya_rule.kind) == (3, 6, "anime_episode")
+    assert "The Apothecary Diaries" in kusuriya_rule.aliases
+    assert kusuriya_rule.year == 2026
+    assert MODULE.parse_episode("[SubsPlease] Kusuriya no Hitorigoto - 54 (480p).mkv", 3) == 6
+    assert MODULE.parse_episode("[SubsPlease] Kusuriya no Hitorigoto - 54 (480p).mkv", 1) is None
+
+    merry_berry = Path(
+        "/media/kyz/sea8TB/Downloads/"
+        "Merry Berry Love S01E10 1080p WEB h264-EDITH.mkv"
+    )
+    merry_rule = MODULE.rule_for(
+        None,
+        {"name": "Merry Berry Love S01E10 1080p WEB h264-EDITH"},
+        merry_berry,
+    )
+    assert merry_rule is not None
+    assert (merry_rule.kind, merry_rule.season, merry_rule.episode) == ("live_action_episode", 1, 10)
+    assert merry_rule.root == Path("/media/kyz/sshglashtor/_es2sort")
+    assert (merry_rule.year, merry_rule.total) == (2026, 10)
+    assert MODULE.parse_episode("Merry.Berry.Love.EP04.1080p.DSNP.WEB-DL.mkv", 1) == 4
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        final_root = base / "_es"
+        staging_root = base / "_es2sort"
+        old_final, old_staging = MODULE.EASTERN_FINAL, MODULE.EASTERN_STAGING
+        MODULE.EASTERN_FINAL, MODULE.EASTERN_STAGING = final_root, staging_root
+        try:
+            staging_root.mkdir()
+            final_root.mkdir()
+            existing = staging_root / "Merry Berry Love S01 2026 [2-2,6-7,9of10Ew0]=check"
+            existing.mkdir()
+            magicstar_episode_4 = existing / "Merry.Berry.Love.EP04.1080p.DSNP.WEB-DL.AAC2.0.H.264-MagicStar.mkv"
+            for episode in (1, 2, 3, 4, 5, 6, 7, 9):
+                if episode in (1, 3, 4, 5):
+                    path = existing / f"Merry.Berry.Love.EP{episode:02d}.1080p.DSNP.WEB-DL.AAC2.0.H.264-MagicStar.mkv"
+                else:
+                    path = existing / f"Merry.Berry.Love.S01E{episode:02d}.mkv"
+                path.write_bytes(bytes(10))
+            matches = MODULE.episode_files(existing, 1, 4, ("Merry Berry Love",))
+            assert matches == [magicstar_episode_4]
+            assert MODULE.choose_episode_keeper("Other", 20, matches) == (
+                "existing", magicstar_episode_4, []
+            )
+            for episode in (8, 10):
+                rule = MODULE.Rule(
+                    "merry_berry_love", "live_action_episode", staging_root,
+                    "Merry Berry Love", ("Merry Berry Love",), 1, episode,
+                    year=2026, total=10,
+                )
+                destination, _, rename_from, _, _ = MODULE.destination_for(rule)
+                if rename_from is not None:
+                    rename_from.rename(destination)
+                else:
+                    destination.mkdir(parents=True, exist_ok=True)
+                (destination / f"Merry.Berry.Love.S01E{episode:02d}.mkv").write_bytes(b"new")
+            final_folders = [path for path in final_root.iterdir() if path.is_dir()]
+            assert len(final_folders) == 1
+            assert final_folders[0].name == "Merry Berry Love S01 2026 [10Ew0]=check"
+            assert not list(staging_root.iterdir())
+        finally:
+            MODULE.EASTERN_FINAL, MODULE.EASTERN_STAGING = old_final, old_staging
+
+    final_table = Path(
+        "/media/kyz/sshglashtor/_es2sort/Final Table S01 2026 KOREAN [1-4,6-12of12Ew0]/"
+        "Final Table S01E05 1080p DUAL AMZN WEB-DL x264 EAC3-MiRA.mkv"
+    )
+    final_table_rule = MODULE.rule_for(
+        None,
+        {"name": "Final Table S01E05 1080p DUAL AMZN WEB-DL x264 EAC3-MiRA"},
+        final_table,
+    )
+    assert final_table_rule is not None
+    assert (final_table_rule.kind, final_table_rule.season, final_table_rule.episode) == (
+        "live_action_episode", 1, 5
+    )
+    assert final_table_rule.root == Path("/media/kyz/sshglashtor/_es2sort")
+
+    sheriff = Path(
+        "/media/kyz/sshhlashtor/_ws2sort/Sheriff.Country.S01.ITA.ENG/"
+        "Sheriff.Country.1x01.Pilota.ITA.ENG.1080p.DLMux.AAC.x265-Pir8.mkv"
+    )
+    sheriff_rule = MODULE.rule_for(
+        None,
+        {"name": "Sheriff Country - S01 (2025-2026) 1080p DLMux x265 ita eng AAC Sub ita eng[Pir8]"},
+        sheriff,
+    )
+    assert sheriff_rule is not None
+    assert (sheriff_rule.kind, sheriff_rule.season, sheriff_rule.episode) == ("live_action_episode", 1, 1)
+    assert sheriff_rule.root == Path("/media/kyz/sshhlashtor/_ws2sort")
+
+    lets_make_a_deal = Path(
+        "/media/kyz/Sea8TBG/Downloads/_ws2sort/"
+        "Lets.Make.A.Deal.2026.12.15.720p.HEVC.x265-MeGusta[EZTVx.to].mkv"
+    )
+    deal_rule = MODULE.rule_for(
+        None,
+        {"name": "Lets Make A Deal 2026 12 15 720p HEVC x265-MeGusta"},
+        lets_make_a_deal,
+    )
+    assert deal_rule is not None
+    assert (deal_rule.kind, deal_rule.season, deal_rule.episode) == ("live_action_episode", 18, 60)
+    assert deal_rule.root == lets_make_a_deal.parent
+    assert deal_rule.year == 2026
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        large = root / "Lets.Make.A.Deal.2026.12.15.1080p.HEVC.x265-MeGusta.mkv"
+        small = root / "Lets.Make.A.Deal.2026.12.15.720p.HEVC.x265-MeGusta.mkv"
+        large.write_bytes(bytes(100))
+        small.write_bytes(bytes(40))
+        duplicate_infos = [
+            ({"hash": "large", "name": "Lets Make A Deal 2026 12 15 1080p HEVC x265-MeGusta"}, large),
+            ({"hash": "small", "name": "Lets Make A Deal 2026 12 15 720p HEVC x265-MeGusta"}, small),
+        ]
+        assert MODULE.qbt_episode_duplicate_losers(duplicate_infos) == {"large": small}
+
+    occultic = Path(
+        "/media/kyz/sea8TB/Downloads/Occultic;Nine/"
+        "[HorribleSubs] Occultic;Nine - 11 [720p].mkv"
+    )
+    occultic_rule = MODULE.rule_for(
+        None, {"name": "[HorribleSubs] Occultic;Nine Batch torrent [720p]"}, occultic
+    )
+    assert occultic_rule is not None
+    assert (occultic_rule.kind, occultic_rule.season, occultic_rule.episode) == ("anime_episode", 1, 11)
+    assert occultic_rule.total == 12
+
+    class OcculticBatchQbt:
+        @staticmethod
+        def files(_torrent_hash: str) -> list[dict[str, object]]:
+            return [
+                {
+                    "name": f"Occultic;Nine/[HorribleSubs] Occultic;Nine - {episode:02d} [720p].mkv",
+                    "size": 100,
+                    "priority": 1,
+                }
+                for episode in range(1, 13)
+            ]
+
+    occultic_batch_rule = MODULE.rule_for(
+        OcculticBatchQbt(),
+        {"hash": "occultic-batch", "name": "[HorribleSubs] Occultic;Nine Batch torrent [720p]"},
+        occultic,
+    )
+    assert occultic_batch_rule is not None
+    assert (occultic_batch_rule.kind, occultic_batch_rule.season, occultic_batch_rule.episode) == (
+        "anime_batch", 1, 12
+    )
+    assert occultic_batch_rule.total == 12
+
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        save = base / "Occultic;Nine S01 [11-11of12Ew0]"
+        content = save / "Occultic;Nine"
+        content.mkdir(parents=True)
+        entries = []
+        for episode in range(1, 13):
+            name = f"Occultic;Nine/[HorribleSubs] Occultic;Nine - {episode:02d} [720p].mkv"
+            path = save / name
+            path.write_bytes(bytes([episode]))
+            entries.append({"name": name, "size": 1, "priority": 1})
+        entries.append({"name": "Occultic;Nine/sample.mkv", "size": 0, "priority": 0})
+
+        class OcculticManifestQbt:
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return entries
+
+        target = base / "Occultic;Nine S01 [12Ew0]"
+        manifest = MODULE.qbt_batch_manifest(
+            OcculticManifestQbt(),
+            {"hash": "occultic-batch", "save_path": str(save), "content_path": str(content)},
+            target,
+        )
+        assert len(manifest) == 12
+        assert manifest[0]["source"] == str(content / "[HorribleSubs] Occultic;Nine - 01 [720p].mkv")
+        assert manifest[0]["destination"] == str(
+            target / "Occultic;Nine/[HorribleSubs] Occultic;Nine - 01 [720p].mkv"
+        )
+
+        old_verify = MODULE.verify_media_integrity
+        MODULE.verify_media_integrity = lambda path: hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+        class MovingOcculticQbt:
+            def __init__(self) -> None:
+                self.info_row: dict[str, object] | None = {
+                    "hash": "occultic-batch",
+                    "name": "[HorribleSubs] Occultic;Nine Batch torrent [720p]",
+                    "progress": 1,
+                    "amount_left": 0,
+                    "save_path": str(save),
+                    "content_path": str(content),
+                }
+
+            def info(self) -> list[dict[str, object]]:
+                return [self.info_row] if self.info_row else []
+
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return entries
+
+            def set_location(self, _torrent_hash: str, location: Path) -> None:
+                current_content = Path(str(self.info_row["content_path"]))
+                moved_content = location / current_content.name
+                current_content.rename(moved_content)
+                self.info_row["save_path"] = str(location)
+                self.info_row["content_path"] = str(moved_content)
+
+            def delete(self, _torrent_hash: str, delete_files: bool) -> None:
+                assert delete_files is False
+                self.info_row = None
+
+        try:
+            moving_qbt = MovingOcculticQbt()
+            batch_row = {
+                "hash": "occultic-batch",
+                "qbt_name": "Occultic;Nine batch",
+                "destination_dir": str(target),
+                "batch_members": json.dumps(manifest),
+            }
+            receipts = MODULE.apply_qbt_batch_move(
+                moving_qbt, batch_row, dict(moving_qbt.info_row)
+            )
+            assert len(receipts) == 12
+            assert not moving_qbt.info()
+            assert not save.exists()
+            assert all(Path(str(member["destination"])).is_file() for member in manifest)
+            verify_row = {
+                **batch_row,
+                "status": "apply",
+                "action": "move_remove_qbt",
+                "source": manifest[0]["source"],
+                "destination": manifest[0]["destination"],
+            }
+            result_row = {
+                "hash": "occultic-batch",
+                "result": "moved_and_qbt_removed",
+                "member_receipts": json.dumps(receipts),
+            }
+            assert MODULE.verify_rows(moving_qbt, [verify_row], [result_row]) == 0
+        finally:
+            MODULE.verify_media_integrity = old_verify
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        actual = root / "Reincarnation no Kaben, Petals of Reincarnation S01 [13Ew0]"
+        unrelated = root / "Rakudai Kenja no Gakuin Musou (From Overshadowed to Overpowered) S01 [12Ew0]"
+        actual.mkdir()
+        unrelated.mkdir()
+        matched = MODULE.matching_dirs(
+            root,
+            ("Reincarnation no Kaben", "Petals of Reincarnation", "Reincarnation"),
+            1,
+        )
+        assert matched == [actual]
+
+    i_want_rule = MODULE.Rule(
+        "i_want_to_end_this_love_game",
+        "anime_episode",
+        MODULE.ANIME_STAGING,
+        "I Want to End This Love Game",
+        ("I Want to End This Love Game",),
+        1,
+        1,
+    )
+    i_want_rule = MODULE.expand_manual_rule_aliases(i_want_rule)
+    judas_i_want = Path("[Judas] Aishiteru Game - S01E01v2.mkv")
+    assert MODULE.merge_member_matches_rule(judas_i_want, i_want_rule)
+
+    bel_ami_source = Path(
+        "/media/kyz/sshglashtor/_w2012/Bel Ami 2012 [w0]/"
+        "Bel Ami - Storia di un seduttore (2012).720p.h264.ita.eng.sub.NUita.eng-MIRCrew/"
+        "Bel Ami - Storia di un seduttore (2012).720p.h264.ita.eng.sub.ita.eng-MIRCrew.mkv"
+    )
+    bel_ami_rule = MODULE.rule_for(
+        None,
+        {"name": "Bel Ami - Storia di un seduttore (2012).720p.H264.ita.eng.Ac3-5."},
+        bel_ami_source,
+    )
+    assert bel_ami_rule is not None
+    assert bel_ami_rule.kind == "western_movie_existing"
+    assert bel_ami_rule.root == Path("/media/kyz/sshglashtor/_w2012/Bel Ami 2012 [w0]")
+
+    contextual_rule = MODULE.Rule(
+        "contextual_anime_s01",
+        "anime_episode",
+        MODULE.ANIME_STAGING,
+        "My Girlfriends Friend",
+        ("My Girlfriends Friend", "Kanotomo"),
+        1,
+        4,
+    )
+    contextual_folder = Path("My Girlfriends Friend S01 2026 [3of_w0]")
+    short_subber_name = contextual_folder / "[Judas] S01E04.mkv"
+    assert MODULE.merge_member_matches_rule(short_subber_name, contextual_rule)
+    wrong_season_short_name = Path("My Girlfriends Friend S02 [2of_w0]") / "[Judas] S02E04.mkv"
+    assert not MODULE.merge_member_matches_rule(wrong_season_short_name, contextual_rule)
+
+    wicked_source = Path("/media/kyz/sshglashtor/_w2003/Wicked Minds 2003 [w0]/Wicked Minds (2003)/Wicked.Minds.2003.mp4")
+    wicked_rule = MODULE.rule_for(None, {"name": "Wicked Minds (2003)"}, wicked_source)
+    assert wicked_rule is not None
+    assert wicked_rule.kind == "western_movie_existing"
+    assert wicked_rule.root == Path("/media/kyz/sshglashtor/_w2003/Wicked Minds 2003 [w0]")
+
+    class FakeQbt:
+        @staticmethod
+        def files(_torrent_hash: str) -> list[dict[str, object]]:
+            return [{
+                "name": "Wicked Minds (2003) [720p] [WEBRip] [YTS.MX]/Wicked.Minds.2003.720p.WEBRip.x264.AAC-[YTS.MX].mp4",
+                "size": 1,
+            }]
+
+    with tempfile.TemporaryDirectory() as temp:
+        wicked_source = Path(temp) / "Wicked.Minds.2003.720p.WEBRip.x264.AAC-[YTS.MX].mp4"
+        wicked_source.write_bytes(b"x")
+        wicked_info = {"hash": "wicked-hash"}
+        wicked_destination = MODULE.planned_destination(
+            FakeQbt(),
+            wicked_info,
+            wicked_rule,
+            wicked_rule.root,
+            wicked_rule.root,
+            wicked_source,
+        )
+    assert wicked_destination == Path(
+        "/media/kyz/sshglashtor/_w2003/Wicked Minds 2003 [w0]/"
+        "Wicked Minds (2003) [720p] [WEBRip] [YTS.MX]/"
+        "Wicked.Minds.2003.720p.WEBRip.x264.AAC-[YTS.MX].mp4"
+    )
+
+    with tempfile.TemporaryDirectory() as temp:
+        old_save_path = Path(temp) / "old-save"
+        release = old_save_path / "Wicked Minds (2003) [720p] [WEBRip] [YTS.MX]"
+        subs = release / "Subs"
+        subs.mkdir(parents=True)
+        keep_srt = release / "Wicked.Minds.2003.srt"
+        duplicate_srt = subs / "English [SDH].eng.srt"
+        french_srt = subs / "French [Full].fre.srt"
+        tracker_txt = release / "YIFYStatus.com.txt"
+        promo_jpg = release / "www.YTS.MX.jpg"
+        for path, data in (
+            (keep_srt, b"english"),
+            (duplicate_srt, b"english"),
+            (french_srt, b"french"),
+            (tracker_txt, b"x"),
+            (promo_jpg, b"image"),
+        ):
+            path.write_bytes(data)
+
+        class AuxiliaryQbt:
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return [
+                    {"name": str(path.relative_to(old_save_path)), "size": path.stat().st_size}
+                    for path in (keep_srt, duplicate_srt, french_srt, tracker_txt, promo_jpg)
+                ]
+
+        auxiliary_info = {"hash": "wicked-hash", "save_path": str(old_save_path)}
+        cleanup = MODULE.qbt_auxiliary_cleanup(auxiliary_info, AuxiliaryQbt())
+        assert set(cleanup) == {duplicate_srt, french_srt, tracker_txt, promo_jpg}
+        snapshot = MODULE.cleanup_snapshot(cleanup)
+        destination_root = Path(temp) / "new-save"
+        old_save_path.rename(destination_root)
+        rebased = MODULE.rebase_cleanup_snapshot(snapshot, old_save_path, destination_root)
+        assert {Path(entry["path"]) for entry in MODULE.cleanup_entries(rebased)} == {
+            destination_root / path.relative_to(old_save_path) for path in cleanup
+        }
+
+    judas_kusuriya = Path("/media/kyz/sshflashtor/_as-new/[Judas] Kusuriya - S03E06.mkv")
+    judas_rule = MODULE.rule_for(None, {"name": judas_kusuriya.name}, judas_kusuriya)
+    assert judas_rule is not None
+    assert (judas_rule.season, judas_rule.episode) == (3, 6)
+    assert "The Apothecary Diaries" in judas_rule.aliases
+    with tempfile.TemporaryDirectory() as temp:
+        kusuriya_season3 = Path(temp)
+        old_absolute_release = kusuriya_season3 / "[SubsPlease] Kusuriya no Hitorigoto - 54 (480p).mkv"
+        old_absolute_release.write_bytes(bytes(100))
+        keepers = MODULE.preferred_files(kusuriya_season3, 3, 6)
+        assert keepers == [old_absolute_release]
+
+    younger_brothers = Path(
+        "/media/kyz/sshflashtor/_as-new/"
+        "[SubsPlease] Uchi no Otouto-domo ga Sumimasen - 18 (480p) [683112CF].mkv"
+    )
+    younger_rule = MODULE.rule_for(None, {"name": younger_brothers.name}, younger_brothers)
+    assert younger_rule is not None
+    assert (younger_rule.season, younger_rule.episode, younger_rule.kind) == (1, 18, "anime_episode")
+    assert "Please Excuse My Younger Brothers" in younger_rule.aliases
+    assert younger_rule.year == 2026
+
+    hotaru_source = Path(
+        "/media/kyz/sshflashtor/_as-new/"
+        "[ASW] Hotaru no Yomeiri - 05 [1080p HEVC][8369A8BA].mkv"
+    )
+    hotaru_rule = MODULE.rule_for(None, {"name": hotaru_source.name}, hotaru_source)
+    assert hotaru_rule is not None
+    assert (hotaru_rule.season, hotaru_rule.episode, hotaru_rule.kind) == (1, 5, "anime_episode")
+    assert "Hotaru no Yomeiri" in hotaru_rule.aliases
+    assert "Firefly Wedding" in hotaru_rule.aliases
+    toaru_source = Path("/media/kyz/sshflashtor/_as-new/[Judas] Toaru Anbu - S01E05.mkv")
+    toaru_rule = MODULE.rule_for(None, {"name": toaru_source.name}, toaru_source)
+    assert toaru_rule is not None
+    assert (toaru_rule.season, toaru_rule.episode, toaru_rule.kind) == (1, 5, "anime_episode")
+    assert "A Certain Dark Side's ITEM" in toaru_rule.aliases
+    assert MODULE.parse_episode("[ASW] Toaru Anbu no Item - 05.mkv", 1) == 5
+    with tempfile.TemporaryDirectory() as temp:
+        japanese_release = Path(temp) / "[SubsPlease] Hotaru no Yomeiri - 05 (480p).mkv"
+        japanese_release.write_bytes(bytes(100))
+        assert MODULE.preferred_files(Path(temp), 1, 5) == [japanese_release]
+
+    lol_source = Path(
+        "/media/kyz/Sea8TBG/Downloads/_ws2sort/"
+        "LOL.Last.One.Laughing.Philippines.S02E05.720p.HEVC.x265-MeGusta.mkv"
+    )
+    lol_rule = MODULE.rule_for(None, {"name": "LOL Last One Laughing Philippines S02E05 720p"}, lol_source)
+    assert lol_rule is not None
+    assert (lol_rule.kind, lol_rule.season, lol_rule.episode) == ("live_action_episode", 2, 5)
+    assert lol_rule.root == Path("/media/kyz/sshglashtor/_es2sort")
+    assert lol_rule.year == 2026
+
+    brothers_source = Path(
+        "/media/kyz/sea8TB/Downloads/"
+        "Brothers S01E04 4K ATVP WEB-DL DDP5 1 Atmos DV HDR H265-TT.mkv"
+    )
+    brothers_rule = MODULE.rule_for(
+        None,
+        {"name": "Brothers S01E04 4K ATVP WEB-DL DDP5 1 Atmos DV HDR H265-TT"},
+        brothers_source,
+    )
+    assert brothers_rule is not None
+    assert (brothers_rule.kind, brothers_rule.season, brothers_rule.episode) == ("live_action_episode", 1, 4)
+    assert brothers_rule.root == Path("/media/kyz/sea8TB/Downloads/_ws2sort")
+    assert (brothers_rule.year, brothers_rule.total) == (2026, 8)
+    with tempfile.TemporaryDirectory() as temp:
+        folder_root = Path(temp)
+        expected = folder_root / "Brothers S01 2026 [8Ew0]"
+        expected.mkdir()
+        (folder_root / "Brothers and Sisters S01 2026 [8Ew0]").mkdir()
+        (folder_root / "Go Ahead, Brother S01 [6Ew0]").mkdir()
+        (folder_root / "The Wolves of Real Estate The Alexander Brothers S01 2026 [3Ew0]").mkdir()
+        assert MODULE.matching_brothers_2026_dirs(folder_root) == [expected]
+
+    assert MODULE.format_episode_marker({5}) == "[5-5of_w0]"
+    assert MODULE.format_episode_marker({7, 13}) == "[7-7,13of_w0]"
+    assert MODULE.format_episode_marker({1, 2, 3, 4, 5, 6, 7, 13}) == "[-7,13of_w0]"
+    assert MODULE.format_episode_marker(set(range(1, 19)), total=24) == "[-18of24Ew0]"
+    assert MODULE.folder_marker_metadata("Uchi S01 [17of24Ew0]=check") == (24, "w0", "=check")
+    assert MODULE.folder_marker_metadata("Title S02 [7-7of_w9]=raw") == (None, "w9", "=raw")
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        mixed = root / "My Girlfriend's Friend S01 2026 [2of_w0]"
+        target = root / "My Girlfriends Friend S01 2026 [5of_w0]"
+        mixed.mkdir()
+        correct = mixed / "My.Girlfriends.Friend.S01E02.REPACK.mkv"
+        unrelated = mixed / "[Judas] Other Anime - S01E01.mkv"
+        subtitle = mixed / "My.Girlfriends.Friend.S01E02.REPACK.en.srt"
+        correct.write_bytes(b"episode")
+        unrelated.write_bytes(b"different series")
+        subtitle.write_text("subtitle", encoding="utf-8")
+        rule = MODULE.Rule(
+            "my_girlfriends_friend_s01", "anime_episode", root,
+            "My Girlfriends Friend", ("My Girlfriends Friend",), 1, 5,
+        )
+        rule = MODULE.expand_manual_rule_aliases(rule)
+        assert "Kanotomo" in rule.aliases
+        assert "Kanojo no Tomodachi" in rule.display
+        items, conflicts, count, _, losers = MODULE.build_merge_plan(
+            [mixed], target, [], rule, root / "primary",
+        )
+        assert count == 2
+        assert any(item.startswith(f"move=>{correct}=>") for item in items)
+        assert any(item.startswith(f"move=>{subtitle}=>") for item in items)
+        assert not conflicts
+        assert not any(str(unrelated) in item for item in items)
+        wrong_season = mixed / "My.Girlfriends.Friend.S02E03.mkv"
+        wrong_season.write_bytes(b"wrong season")
+        _, conflicts, _, _, _ = MODULE.build_merge_plan([mixed], target, [], rule, root / "primary")
+        assert not conflicts
+        assert wrong_season.is_file()
+        numeric_dir = root / "My Girlfriends Friend S01 [2of_w0]"
+        numeric_dir.mkdir()
+        numbered = numeric_dir / "03.mkv"
+        numbered.write_bytes(b"numbered episode")
+        assert MODULE.merge_member_matches_rule(numbered, rule)
+        assert MODULE.episode_key_for_rule(numbered, rule) == 3
+        wrong_numeric_dir = root / "My Girlfriends Friend S02 [2of_w0]"
+        wrong_numeric_dir.mkdir()
+        wrong_numbered = wrong_numeric_dir / "03.mkv"
+        wrong_numbered.write_bytes(b"wrong season")
+        assert not MODULE.merge_member_matches_rule(wrong_numbered, rule)
+        primary = root / "primary"
+        primary.mkdir()
+        duplicate = primary / "My.Girlfriends.Friend.S01E02.720p.mkv"
+        duplicate.write_bytes(b"a second encode")
+        items, conflicts, _, _, duplicate_losers = MODULE.build_merge_plan(
+            [mixed], target, [], rule, primary,
+        )
+        assert not any(conflict.startswith("duplicate-episode-needs-selection:E02:") for conflict in conflicts)
+        assert any(item.startswith(f"move=>{correct}=>") for item in items)
+        assert not any(item.startswith(f"move=>{duplicate}=>") for item in items)
+        assert duplicate_losers == [duplicate]
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        existing_dir = root / "Aishiteru Game wo Owarasetai S01 [12Ew0]"
+        existing_dir.mkdir()
+        rule = MODULE.Rule(
+            "i_want_to_end_this_love_game_s01", "anime_batch", root,
+            "Aishiteru Game wo Owarasetai, I Want to End This Love Game",
+            ("Aishiteru Game wo Owarasetai", "I Want to End This Love Game"),
+            1, 12, total=12,
+        )
+        manifest = []
+        existing_files = []
+        for episode in range(1, 13):
+            existing = existing_dir / f"[ASW] I Want to End This Love Game S01E{episode:02d}.mkv"
+            existing.write_bytes(bytes(160 + episode))
+            existing_files.append(existing)
+            manifest.append({
+                "name": f"[Trix] I Want to End this Love Game S01E{episode:02d}.mkv",
+                "size": 100 + episode,
+            })
+        assert MODULE.plan_qbt_batch_source_wins(
+            manifest, rule, [existing_dir], [],
+        ) == existing_files
+    with tempfile.TemporaryDirectory() as temp:
+        subsplease = Path(temp) / "[SubsPlease] episode.mkv"
+        subsplease.write_bytes(bytes(100))
+        assert MODULE.choose_preferred("Trix", 90, [subsplease]) == ("source", subsplease)
+        assert MODULE.choose_preferred("Judas", 89, [subsplease]) == ("source", subsplease)
+        assert MODULE.choose_preferred("Judas", 90, [subsplease]) == ("existing", subsplease)
+        trix = Path(temp) / "[Trix] Firefly Wedding S01E05.mkv"
+        trix.write_bytes(bytes(218))
+        old_subsplease = Path(temp) / "[SubsPlease] Hotaru no Yomeiri - 05 (480p).mkv"
+        old_subsplease.write_bytes(bytes(372))
+        winner, keeper, losers = MODULE.choose_episode_keeper("ASW", 250, [trix, old_subsplease])
+        assert (winner, keeper, losers) == ("existing", trix, [old_subsplease])
+
+        megusta_720 = Path(temp) / "LOL.S02E05.720p.x265-MeGusta.mkv"
+        megusta_720.write_bytes(bytes(436))
+        winner, keeper, losers = MODULE.choose_episode_keeper("MeGusta", 623, [megusta_720])
+        assert (winner, keeper, losers) == ("existing", megusta_720, [])
+        winner, keeper, losers = MODULE.choose_episode_keeper("MeGusta", 400, [megusta_720])
+        assert (winner, keeper, losers) == ("source", None, [megusta_720])
+        winner, keeper, _ = MODULE.choose_episode_keeper("Judas", 150, [trix])
+        assert (winner, keeper) == ("source", None)
+        winner, keeper, _ = MODULE.choose_episode_keeper("Judas", 200, [trix])
+        assert (winner, keeper) == ("existing", trix)
+
+        version_1 = Path(temp) / "[SubsPlease] Example - 01 (480p).mkv"
+        version_2 = Path(temp) / "[SubsPlease] Example - 01v2 (480p).mkv"
+        version_1.write_bytes(bytes(100))
+        version_2.write_bytes(bytes(110))
+        assert MODULE.release_version(version_1.name) == 1
+        assert MODULE.release_version(version_2.name) == 2
+        assert MODULE.choose_episode_keeper("Trix", 200, [version_1, version_2]) == (
+            "existing", version_2, [version_1],
+        )
+        assert MODULE.choose_episode_keeper(
+            "SubsPlease", 110, [version_1], version_2.name
+        ) == ("source", None, [version_1])
+        assert MODULE.choose_episode_keeper(
+            "SubsPlease", 111, [version_1], version_2.name
+        ) == ("existing", version_1, [])
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        existing = root / "Petals of Reincarnation S01 [2Ew0]"
+        duplicate = root / "Petals of Reincarnation S01 [2Ew0]=dup"
+        existing.mkdir()
+        duplicate.mkdir()
+        sp1 = existing / "[SubsPlease] Reincarnation no Kaben - 01 (480p).mkv"
+        sp2 = existing / "[SubsPlease] Reincarnation no Kaben - 02v2 (480p).mkv"
+        judas1 = duplicate / "[Judas] Reincarnation - S01E01.mkv"
+        for path, size in ((sp1, 100), (sp2, 110), (judas1, 400)):
+            path.write_bytes(bytes(size))
+        incoming = []
+        for episode in (1, 2):
+            source = root / f"[Trix] Petals of Reincarnation S01E{episode:02d}.mkv"
+            source.write_bytes(bytes(300))
+            incoming.append({"name": source.name, "source": str(source), "size": 300})
+        batch_rule = MODULE.Rule(
+            "petals_s01", "anime_batch", root, "Petals of Reincarnation",
+            ("Reincarnation no Kaben", "Petals of Reincarnation"), 1, total=13,
+        )
+        assert MODULE.merge_member_matches_rule(sp1, batch_rule)
+        assert MODULE.episode_key_for_rule(sp1, batch_rule) == 1
+        assert MODULE.merge_member_matches_rule(sp2, batch_rule)
+        assert MODULE.episode_key_for_rule(sp2, batch_rule) == 2
+        assert MODULE.choose_episode_keeper("Trix", 300, [sp1, judas1]) == (
+            "existing", sp1, [judas1],
+        )
+        decision = MODULE.plan_qbt_batch_duplicate_keepers(
+            incoming, batch_rule, [existing, duplicate], [],
+        )
+        assert decision is not None
+        keepers, losers = decision
+        assert keepers == [
+            {"episode": 1, "path": str(sp1), "size": 100, "group": "SubsPlease"},
+            {"episode": 2, "path": str(sp2), "size": 110, "group": "SubsPlease"},
+        ]
+        assert losers == [str(judas1)]
+        incoming[0]["size"] = 90
+        assert MODULE.plan_qbt_batch_duplicate_keepers(
+            incoming, batch_rule, [existing, duplicate], [],
+        ) is None
+
+        toaru_asw = root / "[ASW] Toaru Anbu no Item - 05.mkv"
+        toaru_asw.write_bytes(bytes(316))
+        toaru_subsplease = root / "[SubsPlease] Toaru Anbu no Item - 05.mkv"
+        toaru_subsplease.write_bytes(bytes(381))
+        winner, keeper, losers = MODULE.choose_episode_keeper("Judas", 151, [toaru_asw, toaru_subsplease])
+        assert (winner, keeper, losers) == ("source", None, [toaru_asw, toaru_subsplease])
+
+        snapshot = MODULE.cleanup_snapshot([sp1])
+        assert MODULE.cleanup_entries(snapshot)[0]["size"] == sp1.stat().st_size
+        old_root = root / "old-season"
+        new_root = root / "canonical-season"
+        old_root.mkdir()
+        old_duplicate = old_root / "duplicate.mkv"
+        old_duplicate.write_bytes(b"same frozen bytes")
+        frozen = MODULE.cleanup_snapshot([old_duplicate])
+        old_root.rename(new_root)
+        rebased = MODULE.rebase_cleanup_snapshot(frozen, old_root, new_root, require_under_old=True)
+        rebased_entry = MODULE.cleanup_entries(rebased)[0]
+        assert Path(rebased_entry["path"]) == new_root / "duplicate.mkv"
+        assert rebased_entry["sha256"] == MODULE.sha256_file(new_root / "duplicate.mkv")
+
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        final_root = base / "_as"
+        staging_root = base / "_as-new"
+        final_root.mkdir()
+        staging_root.mkdir()
+        existing_dir = final_root / "Aishiteru Game wo Owarasetai, I Want to End this Love Game S01 [12Ew0]"
+        existing_dir.mkdir()
+        existing_e01 = existing_dir / "[ASW] Aishiteru Game wo Owarasetai - 01 [1080p HEVC].mkv"
+        existing_e01.write_bytes(bytes(120))
+        existing_e03 = existing_dir / "[ASW] Aishiteru Game wo Owarasetai - 03 [1080p HEVC].mkv"
+        existing_e03.write_bytes(bytes(90))
+        staging_existing_dir = staging_root / "Aishiteru Game wo Owarasetai S01 [12Ew0]"
+        staging_existing_dir.mkdir()
+        existing_e02 = staging_existing_dir / "[ASW] Aishiteru Game wo Owarasetai - 02 [1080p HEVC].mkv"
+        existing_e02.write_bytes(bytes(100))
+        # qB's content_path is the whole staging root; it must not make
+        # detached episode folders inside that root appear qB-managed.
+        qbt_content = staging_root
+        qbt_files = []
+        for episode, size in ((1, 100), (2, 150)):
+            name = f"[Trix] I Want to End this Love Game S01E{episode:02d}.mkv"
+            (qbt_content / name).write_bytes(bytes([episode]) * size)
+            qbt_files.append({"name": name, "size": size, "priority": 1})
+        batch_rule = MODULE.Rule(
+            "i_want_to_end_this_love_game_s01", "anime_batch", final_root,
+            "Aishiteru Game wo Owarasetai, I Want to End This Love Game",
+            ("Aishiteru Game wo Owarasetai", "I Want to End This Love Game"),
+            1, 12, year=2026, total=12,
+        )
+        original_roots = (MODULE.ANIME_FINAL, MODULE.ANIME_STAGING)
+        original_rule_for = MODULE.rule_for
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = final_root, staging_root
+        MODULE.rule_for = lambda _client, _info, _source: batch_rule
+
+        class MixedKeeperQbt:
+            def __init__(self) -> None:
+                self.content = qbt_content
+                self.removed = False
+
+            @staticmethod
+            def _info_row(content: Path) -> dict[str, object]:
+                return {
+                    "hash": "mixed-batch",
+                    "name": "[Trix] I Want to End this Love Game S01 Batch",
+                    "progress": 1,
+                    "amount_left": 0,
+                    "save_path": str(content.parent),
+                    "content_path": str(content),
+                }
+
+            def info(self, torrent_hash: str | None = None) -> list[dict[str, object]]:
+                if self.removed:
+                    return []
+                row = self._info_row(self.content)
+                return [row] if torrent_hash in (None, "mixed-batch") else []
+
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return qbt_files
+
+            def set_location(self, _torrent_hash: str, location: Path) -> None:
+                location.mkdir(parents=True, exist_ok=True)
+                for entry in qbt_files:
+                    source = self.content / str(entry["name"])
+                    destination = location / str(entry["name"])
+                    source.rename(destination)
+                if not any(self.content.iterdir()):
+                    self.content.rmdir()
+                self.content = location
+
+            def delete(self, _torrent_hash: str, delete_files: bool) -> None:
+                assert not delete_files
+                self.removed = True
+
+        try:
+            qbt = MixedKeeperQbt()
+            planned = MODULE.build_plan(qbt)
+            assert len(planned) == 1
+            assert planned[0]["status"] == "apply", planned[0]["reason"]
+            assert planned[0]["action"] == "merge_qbt_batch"
+            keepers = json.loads(planned[0]["batch_keeper_plan"])
+            assert [(item["episode"], item["origin"]) for item in keepers] == [
+                (1, "qbt"), (2, "existing"),
+            ]
+            assert MODULE.cleanup_entries(planned[0]["cleanup_extras"])[0]["path"] == str(existing_e01)
+            assert json.loads(planned[0]["batch_cleanup_dirs"]) == [str(staging_existing_dir)]
+            original_integrity_check = MODULE.verify_media_integrity
+            MODULE.verify_media_integrity = MODULE.sha256_file
+            try:
+                applied = MODULE.apply_rows(qbt, planned)
+                assert applied[0]["result"] == "merged_qbt_batch_and_qbt_removed", applied[0]["detail"]
+                assert qbt.removed
+                assert len(json.loads(applied[0]["member_receipts"])) == 2
+                assert (planned[0]["destination_dir"] and Path(planned[0]["destination_dir"]).is_dir())
+                assert not existing_e01.exists()
+                assert not existing_e02.exists()
+                assert existing_e03.is_file()
+                assert not staging_existing_dir.exists()
+                assert MODULE.verify_rows(qbt, planned, applied) == 0
+            finally:
+                MODULE.verify_media_integrity = original_integrity_check
+        finally:
+            MODULE.rule_for = original_rule_for
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = original_roots
+
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        final_root = base / "_as"
+        staging_root = base / "_as-new"
+        final_root.mkdir()
+        staging_root.mkdir()
+        keeper_dir = final_root / "Reincarnation no Kaben, Petals of Reincarnation S01 [2Ew0]"
+        duplicate_dir = final_root / "Reincarnation no Kaben, Petals of Reincarnation S01 [2Ew0]=dup"
+        partial_dir = staging_root / "Reincarnation no Kaben, Petals of Reincarnation S01 [1-1of_w0]"
+        keeper_dir.mkdir()
+        duplicate_dir.mkdir()
+        partial_dir.mkdir()
+        keeper_files = []
+        for episode in (1, 2):
+            path = keeper_dir / f"[SubsPlease] Petals of Reincarnation - {episode:02d} (480p).mkv"
+            path.write_bytes(bytes([episode]) * 100)
+            keeper_files.append(path)
+        redundant = duplicate_dir / "[Judas] Petals of Reincarnation - S01E01.mkv"
+        redundant.write_bytes(bytes(300))
+        partial_duplicate = partial_dir / "[SubsPlease] Petals of Reincarnation - 01 (480p).mkv"
+        partial_duplicate.write_bytes(bytes(250))
+
+        qbt_content = staging_root / "[Trix] Petals of Reincarnation S01 Batch"
+        qbt_content.mkdir()
+        qbt_files = []
+        for episode in (1, 2):
+            name = f"[Trix] Petals of Reincarnation S01E{episode:02d}.mkv"
+            path = qbt_content / name
+            path.write_bytes(bytes([episode + 2]) * 400)
+            qbt_files.append({"name": name, "size": path.stat().st_size, "priority": 1})
+
+        original_roots = (MODULE.ANIME_FINAL, MODULE.ANIME_STAGING)
+        original_rule_for = MODULE.rule_for
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = final_root, staging_root
+        batch_rule = MODULE.Rule(
+            "petals_s01", "anime_batch", final_root,
+            "Petals of Reincarnation", ("Petals of Reincarnation", "Reincarnation no Kaben"),
+            1, 2, year=2026, total=2,
+        )
+        MODULE.rule_for = lambda _client, _info, _source: batch_rule
+
+        class PetalsBatchQbt:
+            def __init__(self) -> None:
+                self.info_row: dict[str, object] | None = {
+                    "hash": "petals-batch",
+                    "name": "[Trix] Petals of Reincarnation S01 Batch",
+                    "progress": 1,
+                    "amount_left": 0,
+                    "save_path": str(staging_root),
+                    "content_path": str(qbt_content),
+                }
+
+            def info(self) -> list[dict[str, object]]:
+                return [self.info_row] if self.info_row else []
+
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return qbt_files
+
+            def delete(self, _torrent_hash: str, delete_files: bool) -> None:
+                assert delete_files is True
+                for path in qbt_content.iterdir():
+                    path.unlink()
+                self.info_row = None
+
+        old_verify = MODULE.verify_media_integrity
+        MODULE.verify_media_integrity = lambda path: hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        try:
+            client = PetalsBatchQbt()
+            expanded_rule = MODULE.expand_manual_rule_aliases(batch_rule)
+            discovered = MODULE.destination_for(expanded_rule, qbt_content / qbt_files[0]["name"])
+            assert discovered[0] == keeper_dir and discovered[2] is None, discovered
+            direct_manifest = MODULE.qbt_batch_manifest(client, client.info()[0], discovered[0])
+            direct_decision = MODULE.plan_qbt_batch_duplicate_keepers(
+                direct_manifest,
+                expanded_rule,
+                [path for path in (discovered[0], discovered[2], *discovered[4]) if path],
+                MODULE.current_qbt_paths(client),
+            )
+            assert direct_decision is not None, (direct_manifest, expanded_rule, discovered)
+            planned_rows = MODULE.build_plan(client)
+            assert len(planned_rows) == 1
+            planned_row = planned_rows[0]
+            assert planned_row["status"] == "apply", planned_row["reason"]
+            assert planned_row["action"] == "delete_qbt_duplicate"
+            assert len(json.loads(planned_row["batch_keeper_plan"])) == 2
+            assert set(json.loads(planned_row["batch_cleanup_dirs"])) == {
+                str(duplicate_dir), str(partial_dir),
+            }
+
+            applied = MODULE.apply_rows(client, [planned_row])
+            assert applied[0]["result"] == "deleted_qbt_batch_duplicate", applied[0]
+            assert MODULE.verify_rows(client, [planned_row], applied) == 0
+            final_keeper_dir = Path(planned_row["destination_dir"])
+            assert final_keeper_dir.is_dir()
+            assert keeper_dir == final_keeper_dir and keeper_dir.is_dir()
+            assert not duplicate_dir.exists()
+            assert not partial_dir.exists()
+            assert not qbt_content.exists()
+            assert [path.stat().st_size for path in sorted(final_keeper_dir.iterdir())] == [100, 100]
+        finally:
+            MODULE.verify_media_integrity = old_verify
+            MODULE.rule_for = original_rule_for
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = original_roots
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        removed_source = root / "large-1080p.mkv"
+        old_keeper_path = root / "small-720p.mkv"
+        moved_keeper_path = root / "Let's Make a Deal S18 2026 [60-60of_w0]" / old_keeper_path.name
+        moved_keeper_path.parent.mkdir()
+        moved_keeper_path.write_bytes(b"verified smaller keeper")
+
+        class AbsentQbt:
+            @staticmethod
+            def info(_torrent_hash: str | None = None) -> list[dict[str, object]]:
+                return []
+
+        delete_row = {
+            "hash": "large-hash",
+            "status": "apply",
+            "action": "delete_qbt_duplicate",
+            "qbt_name": "Let's Make a Deal 1080p duplicate",
+            "source": str(removed_source),
+            "cleanup_path": str(old_keeper_path),
+            "cleanup_extras": "[]",
+        }
+        keeper_result = {
+            "hash": "small-hash",
+            "result": "moved_and_qbt_removed",
+            "source": str(old_keeper_path),
+            "destination": str(moved_keeper_path),
+        }
+        old_verify = MODULE.verify_media_integrity
+        MODULE.verify_media_integrity = lambda path: "playable" if Path(path).is_file() else None
+        try:
+            assert MODULE.verify_rows(AbsentQbt(), [delete_row], [keeper_result]) == 0, {
+                "source_exists": removed_source.exists(),
+                "keeper_exists": moved_keeper_path.is_file(),
+                "moved_paths_key": str(old_keeper_path),
+                "keeper_source": keeper_result["source"],
+                "keeper_result": keeper_result["result"],
+            }
+        finally:
+            MODULE.verify_media_integrity = old_verify
+
+    rows = [
+        {"hash": "a1", "status": "apply"},
+        {"hash": "b2", "status": "apply"},
+        {"hash": "c3", "status": "review"},
+    ]
+    old = os.environ.get("QBT_SORT_HASHES")
+    try:
+        os.environ["QBT_SORT_HASHES"] = "B2"
+        assert MODULE.select_rows_for_hashes(rows, required=True) == [rows[1]]
+        os.environ["QBT_SORT_HASHES"] = "c3"
+        try:
+            MODULE.select_rows_for_hashes(rows, required=True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("review-only hash was accepted for apply")
+        os.environ.pop("QBT_SORT_HASHES")
+        try:
+            MODULE.select_rows_for_hashes(rows, required=True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("selected mode accepted an empty selection")
+    finally:
+        if old is None:
+            os.environ.pop("QBT_SORT_HASHES", None)
+        else:
+            os.environ["QBT_SORT_HASHES"] = old
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        folder = root / "Season"
+        folder.mkdir()
+        video = folder / "episode.mkv"
+        video.write_bytes(b"episode")
+        assert MODULE.qbt_owns_path({"content_path": str(folder)}, video)
+        assert MODULE.qbt_owns_path({"content_path": str(video)}, folder)
+        assert not MODULE.qbt_owns_path({"content_path": str(video)}, root / "Other")
+        assert not MODULE.qbt_owns_path({"content_path": "relative/path"}, root)
+
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        eastern_staging = base / "_es2sort"
+        eastern_final = base / "_es"
+        eastern_staging.mkdir()
+        eastern_final.mkdir()
+        old_dir = eastern_staging / "Final Table S01 2026 KOREAN [-2,4,6-12of12Ew0]=check=raw"
+        alias_dir = eastern_staging / "Final Table S01 2026 KOREAN [-2,4,6-10of12Ew0]=check=raw"
+        old_dir.mkdir()
+        alias_dir.mkdir()
+        for episode in (1, 2, 4, 6, 7, 8, 9, 10, 11, 12):
+            (old_dir / f"Final.Table.S01E{episode:02d}.mkv").write_bytes(bytes([episode]) * 100)
+        (alias_dir / "Final.Table.S01E06.mkv").write_bytes(b"smaller ep6")
+        source = old_dir / "Final.Table.S01E05.1080p.mkv"
+        source.write_bytes(b"qbt episode five")
+        entry = {"name": source.name, "size": source.stat().st_size, "priority": 1}
+        original_roots = (MODULE.EASTERN_STAGING, MODULE.EASTERN_FINAL)
+        original_rule_for = MODULE.rule_for
+        original_integrity = MODULE.verify_media_integrity
+        MODULE.EASTERN_STAGING, MODULE.EASTERN_FINAL = eastern_staging, eastern_final
+        final_table_rule = MODULE.Rule(
+            "final_table", "live_action_episode", eastern_staging,
+            "Final Table", ("Final Table",), 1, 5, year=2026, total=12,
+        )
+        MODULE.rule_for = lambda _client, _info, _source: final_table_rule
+
+        class ExistingPrimaryQbt:
+            def __init__(self) -> None:
+                self.current_path = source
+                self.removed = False
+                self.move_calls: list[tuple[Path, Path]] = []
+
+            def info(self, torrent_hash: str | None = None) -> list[dict[str, object]]:
+                if self.removed or torrent_hash not in (None, "final-table"):
+                    return []
+                return [{
+                    "hash": "final-table",
+                    "name": "Final Table S01E05 1080p",
+                    "progress": 1,
+                    "amount_left": 0,
+                    "save_path": str(self.current_path.parent),
+                    "content_path": str(self.current_path),
+                }]
+
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return [entry]
+
+            def set_location(self, _torrent_hash: str, location: Path) -> None:
+                assert self.current_path.is_file(), "qB source was moved outside qB"
+                location.mkdir(parents=True, exist_ok=True)
+                target = location / self.current_path.name
+                self.move_calls.append((self.current_path, target))
+                self.current_path.rename(target)
+                self.current_path = target
+
+            def delete(self, _torrent_hash: str, delete_files: bool) -> None:
+                assert not delete_files
+                self.removed = True
+
+        qbt = ExistingPrimaryQbt()
+        try:
+            MODULE.verify_media_integrity = MODULE.sha256_file
+            planned = MODULE.build_plan(qbt)
+            assert len(planned) == 1
+            assert planned[0]["status"] == "apply", planned[0]["reason"]
+            assert planned[0]["action"] == "move_remove_qbt"
+            assert str(old_dir) in planned[0]["merge_sources"].split(";")
+            applied = MODULE.apply_rows(qbt, planned)
+            assert applied[0]["result"] == "moved_and_qbt_removed", applied[0]["detail"]
+            assert qbt.removed and len(qbt.move_calls) == 1
+            assert qbt.move_calls[0][0] == source
+            assert qbt.move_calls[0][1].is_file()
+            destination_dir = Path(planned[0]["destination_dir"])
+            assert (destination_dir / source.name).read_bytes() == b"qbt episode five"
+            assert len(list(destination_dir.glob("*.mkv"))) == 11
+            assert not old_dir.exists() and not alias_dir.exists()
+            assert MODULE.verify_rows(qbt, planned, applied) == 0
+        finally:
+            MODULE.verify_media_integrity = original_integrity
+            MODULE.rule_for = original_rule_for
+            MODULE.EASTERN_STAGING, MODULE.EASTERN_FINAL = original_roots
+
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        western_staging = base / "_ws2sort"
+        western_final = base / "_ws"
+        western_staging.mkdir()
+        western_final.mkdir()
+        existing_dir = western_staging / "Sample Series S01 2026 [1Ew0]"
+        existing_dir.mkdir()
+        existing_episode = existing_dir / "Sample.Series.S01E01.MeGusta.mkv"
+        existing_episode.write_bytes(bytes(300))
+        source_root = base / "download" / "Sample Series S01 batch"
+        source_root.mkdir(parents=True)
+        source_one = source_root / "Sample.Series.S01E01.mkv"
+        source_two = source_root / "Sample.Series.S01E02.mkv"
+        source_one.write_bytes(bytes(700))
+        source_two.write_bytes(bytes(800))
+        batch_entries = [
+            {"name": source_one.name, "size": source_one.stat().st_size, "priority": 1},
+            {"name": source_two.name, "size": source_two.stat().st_size, "priority": 1},
+        ]
+        original_western_final = MODULE.WESTERN_FINAL
+        original_rule_for = MODULE.rule_for
+        MODULE.WESTERN_FINAL = western_final
+        batch_rule = MODULE.Rule(
+            "sample_series", "live_action_episode", western_staging,
+            "Sample Series", ("Sample Series",), 1, 1, year=2026, total=12,
+        )
+        MODULE.rule_for = lambda _client, _info, _source: batch_rule
+
+        class MultiVideoEpisodeQbt:
+            def __init__(self) -> None:
+                self.content = source_root
+                self.removed = False
+
+            @staticmethod
+            def _row(content: Path) -> dict[str, object]:
+                return {
+                    "hash": "sample-batch",
+                    "name": "Sample Series S01 batch",
+                    "progress": 1,
+                    "amount_left": 0,
+                    "save_path": str(content.parent),
+                    "content_path": str(content),
+                }
+
+            def info(self, torrent_hash: str | None = None) -> list[dict[str, object]]:
+                if self.removed:
+                    return []
+                if torrent_hash not in (None, "sample-batch"):
+                    return []
+                return [self._row(self.content)]
+
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return batch_entries
+
+            def set_location(self, _torrent_hash: str, location: Path) -> None:
+                location.mkdir(parents=True, exist_ok=True)
+                for entry in batch_entries:
+                    old = self.content / str(entry["name"])
+                    old.rename(location / str(entry["name"]))
+                if self.content.is_dir() and not any(self.content.iterdir()):
+                    self.content.rmdir()
+                self.content = location
+
+            def delete(self, _torrent_hash: str, delete_files: bool) -> None:
+                assert delete_files is False
+                self.removed = True
+
+        try:
+            qbt = MultiVideoEpisodeQbt()
+            planned = MODULE.build_plan(qbt)
+            assert len(planned) == 1
+            assert planned[0]["status"] == "apply", planned[0]["reason"]
+            assert planned[0]["action"] == "merge_qbt_batch"
+            keepers = json.loads(planned[0]["batch_keeper_plan"])
+            assert [(item["episode"], item["origin"]) for item in keepers] == [
+                (1, "existing"), (2, "qbt"),
+            ]
+            assert MODULE.cleanup_entries(planned[0]["cleanup_extras"]) == []
+            original_integrity = MODULE.verify_media_integrity
+            MODULE.verify_media_integrity = MODULE.sha256_file
+            try:
+                applied = MODULE.apply_rows(qbt, planned)
+                assert applied[0]["result"] == "merged_qbt_batch_and_qbt_removed", applied[0]
+                assert qbt.removed
+                target = Path(planned[0]["destination_dir"])
+                assert (target / existing_episode.name).read_bytes() == bytes(300)
+                assert (target / source_two.name).read_bytes() == bytes(800)
+                assert not source_one.exists() and not source_two.exists()
+                assert not existing_dir.exists()
+                assert MODULE.verify_rows(qbt, planned, applied) == 0
+            finally:
+                MODULE.verify_media_integrity = original_integrity
+        finally:
+            MODULE.rule_for = original_rule_for
+            MODULE.WESTERN_FINAL = original_western_final
+
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        western_staging = base / "_ws2sort"
+        western_final = base / "_ws"
+        western_staging.mkdir()
+        western_final.mkdir()
+        existing_dir = western_staging / "Sheriff Country S01 [1-2of_w0]"
+        existing_dir.mkdir()
+        for episode in (1, 2):
+            (existing_dir / f"Sheriff.Country.S01E{episode:02d}.720p.x265-MeGusta.mkv").write_bytes(
+                bytes([episode]) * 300
+            )
+        source_root = western_staging / "Sheriff.Country.S01.ITA.ENG.1080p.DLMux.AAC.x265-Pir8"
+        source_root.mkdir()
+        source_paths = [
+            source_root / f"Sheriff.Country.1x{episode:02d}.ITA.ENG.1080p.DLMux.AAC.x265-Pir8.mkv"
+            for episode in range(1, 4)
+        ]
+        for episode, path in enumerate(source_paths, 1):
+            path.write_bytes(bytes([episode + 10]) * 700)
+        sheriff_entries = [
+            {"name": f"{source_root.name}/{path.name}", "size": path.stat().st_size, "priority": 1}
+            for path in source_paths
+        ]
+        original_western_final = MODULE.WESTERN_FINAL
+        original_rule_for = MODULE.rule_for
+        MODULE.WESTERN_FINAL = western_final
+        sheriff_rule = MODULE.Rule(
+            "sheriff_country", "live_action_episode", western_staging,
+            "Sheriff Country", ("Sheriff Country",), 1, 1, year=2025, total=3,
+        )
+        MODULE.rule_for = lambda _client, _info, _source: sheriff_rule
+
+        class SheriffCountryBatchQbt:
+            def __init__(self) -> None:
+                self.moved_to: Path | None = None
+                self.removed = False
+
+            def info(self, torrent_hash: str | None = None) -> list[dict[str, object]]:
+                if self.removed or torrent_hash not in (None, "sheriff-batch"):
+                    return []
+                content = self.moved_to or source_root
+                return [{
+                    "hash": "sheriff-batch",
+                    "name": "Sheriff Country - S01 (2025-2026) 1080p DLMux x265 ita eng AAC Sub ita eng[Pir8]",
+                    "progress": 1,
+                    "amount_left": 0,
+                    "save_path": str(content.parent),
+                    "content_path": str(content),
+                }]
+
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return sheriff_entries
+
+            def set_location(self, _torrent_hash: str, location: Path) -> None:
+                location.mkdir(parents=True, exist_ok=True)
+                target = location / source_root.name
+                source_root.rename(target)
+                self.moved_to = target
+
+            def delete(self, _torrent_hash: str, delete_files: bool) -> None:
+                assert delete_files is False
+                self.removed = True
+
+        try:
+            qbt = SheriffCountryBatchQbt()
+            planned = MODULE.build_plan(qbt)
+            assert len(planned) == 1
+            assert planned[0]["status"] == "apply", planned[0]["reason"]
+            assert planned[0]["action"] == "merge_qbt_batch"
+            assert planned[0]["rename_from"] == str(existing_dir)
+            assert str(source_root) not in planned[0]["merge_sources"].split(";")
+            keepers = json.loads(planned[0]["batch_keeper_plan"])
+            assert [(item["episode"], item["origin"]) for item in keepers] == [
+                (1, "existing"), (2, "existing"), (3, "qbt"),
+            ]
+            original_integrity = MODULE.verify_media_integrity
+            verified_names: list[str] = []
+
+            def tracked_verify(path: Path) -> str:
+                verified_names.append(Path(path).name)
+                return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+            MODULE.verify_media_integrity = tracked_verify
+            try:
+                applied = MODULE.apply_rows(qbt, planned)
+                assert applied[0]["result"] == "merged_qbt_batch_and_qbt_removed", applied[0]
+                assert qbt.removed
+                assert source_paths[0].name not in verified_names
+                assert source_paths[1].name not in verified_names
+                assert source_paths[2].name in verified_names
+                destination_dir = Path(planned[0]["destination_dir"])
+                assert len(list(destination_dir.glob("*.mkv"))) == 3
+                assert (destination_dir / source_paths[2].name).is_file()
+                assert not (destination_dir / source_root.name).exists()
+                assert not source_root.exists()
+                assert not existing_dir.exists()
+                assert MODULE.verify_rows(qbt, planned, applied) == 0
+            finally:
+                MODULE.verify_media_integrity = original_integrity
+        finally:
+            MODULE.rule_for = original_rule_for
+            MODULE.WESTERN_FINAL = original_western_final
+    print("PASS Kusuriya alias/numbering, title routing, coverage markers and explicit qB hash selection")
+
+
+if __name__ == "__main__":
+    main()

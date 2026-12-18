@@ -162,6 +162,15 @@ func (s *Store) ReplaceEntries(entries []FileEntry) error {
 }
 
 func (s *Store) RenameEntries(oldPath, newPath string) error {
+	return s.RenameEntriesMany([]PathMove{{SourcePath: oldPath, DestinationPath: newPath}})
+}
+
+type PathMove struct {
+	SourcePath      string
+	DestinationPath string
+}
+
+func (s *Store) RenameEntriesMany(moves []PathMove) error {
 	entries, err := s.LoadEntries()
 	if err != nil {
 		return err
@@ -169,31 +178,75 @@ func (s *Store) RenameEntries(oldPath, newPath string) error {
 	if len(entries) == 0 {
 		return nil
 	}
-	oldPath = filepath.Clean(oldPath)
-	newPath = filepath.Clean(newPath)
-	oldPrefix := oldPath + string(os.PathSeparator)
+	valid := make([]PathMove, 0, len(moves))
+	for _, move := range moves {
+		move.SourcePath = filepath.Clean(move.SourcePath)
+		move.DestinationPath = filepath.Clean(move.DestinationPath)
+		if move.SourcePath != "." && move.DestinationPath != "." && move.SourcePath != move.DestinationPath {
+			valid = append(valid, move)
+		}
+	}
+	sort.Slice(valid, func(i, j int) bool { return len(valid[i].SourcePath) > len(valid[j].SourcePath) })
 	changed := false
 	for i := range entries {
 		entry := &entries[i]
-		rewrite := ""
-		switch {
-		case entry.Path == oldPath:
-			rewrite = newPath
-		case strings.HasPrefix(entry.Path, oldPrefix):
-			rewrite = newPath + strings.TrimPrefix(entry.Path, oldPath)
-		default:
-			continue
+		for _, move := range valid {
+			oldPrefix := move.SourcePath + string(os.PathSeparator)
+			var rewrite string
+			switch {
+			case entry.Path == move.SourcePath:
+				rewrite = move.DestinationPath
+			case strings.HasPrefix(entry.Path, oldPrefix):
+				rewrite = move.DestinationPath + strings.TrimPrefix(entry.Path, move.SourcePath)
+			default:
+				continue
+			}
+			changed = true
+			entry.Path = rewrite
+			entry.Dir = filepath.Dir(rewrite)
+			entry.Base = filepath.Base(rewrite)
+			entry.Ext = filepath.Ext(rewrite)
+			break
 		}
-		changed = true
-		entry.Path = rewrite
-		entry.Dir = filepath.Dir(rewrite)
-		entry.Base = filepath.Base(rewrite)
-		entry.Ext = filepath.Ext(rewrite)
 	}
 	if !changed {
 		return nil
 	}
 	return s.ReplaceEntries(entries)
+}
+
+func (s *Store) RemoveEntries(paths []string) error {
+	roots := make([]string, 0, len(paths))
+	for _, path := range paths {
+		clean := filepath.Clean(path)
+		if clean != "." && clean != string(filepath.Separator) {
+			roots = append(roots, clean)
+		}
+	}
+	if len(roots) == 0 {
+		return nil
+	}
+	entries, err := s.LoadEntries()
+	if err != nil || len(entries) == 0 {
+		return err
+	}
+	kept := make([]FileEntry, 0, len(entries))
+	for _, entry := range entries {
+		remove := false
+		for _, root := range roots {
+			if entry.Path == root || strings.HasPrefix(entry.Path, root+string(filepath.Separator)) {
+				remove = true
+				break
+			}
+		}
+		if !remove {
+			kept = append(kept, entry)
+		}
+	}
+	if len(kept) == len(entries) {
+		return nil
+	}
+	return s.ReplaceEntries(kept)
 }
 
 func (s *Store) BackupEntries(path string) error {

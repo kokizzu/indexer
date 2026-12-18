@@ -3,6 +3,7 @@
   import BrowseTabPane from './BrowseTabPane.svelte';
   import DuplicatesTabPane from './DuplicatesTabPane.svelte';
   import IndexerTabPane from './IndexerTabPane.svelte';
+  import MediaOpsTabPane from './MediaOpsTabPane.svelte';
   import ManageTabPane from './ManageTabPane.svelte';
   import QueueTabPane from './QueueTabPane.svelte';
   import SearchTabPane from './SearchTabPane.svelte';
@@ -14,6 +15,8 @@
     <BrowseTabPane />
   {:else if tab.id === 'indexer'}
     <IndexerTabPane />
+  {:else if tab.id === 'mediaOps'}
+    <MediaOpsTabPane />
   {:else if tab.id === 'duplicates'}
     <DuplicatesTabPane />
   {:else if tab.id === 'manage'}

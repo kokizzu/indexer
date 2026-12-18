@@ -91,6 +91,36 @@ BACKUP_TARGET=/backup/indexer
 	}
 }
 
+func TestLoadConfigMediaOpsDBDefault(t *testing.T) {
+	dir := t.TempDir()
+	envPath := filepath.Join(dir, ".env")
+	if err := os.WriteFile(envPath, []byte("PASSWORD=secret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(envPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MediaOpsDB != filepath.Join("state", "media-sort", "progress.sqlite") {
+		t.Fatalf("MediaOpsDB=%q", cfg.MediaOpsDB)
+	}
+}
+
+func TestLoadConfigMediaOpsWorkflowDirDefault(t *testing.T) {
+	t.Setenv("MEDIA_OPS_WORKFLOW_DIR", "")
+	envPath := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(envPath, []byte("PASSWORD=test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(envPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MediaOpsWorkflowDir != "." {
+		t.Fatalf("MediaOpsWorkflowDir=%q", cfg.MediaOpsWorkflowDir)
+	}
+}
+
 func TestParseSpaceList(t *testing.T) {
 	got := ParseSpaceList(".mkv avi MP4")
 	if len(got) != 3 || got[0] != "mkv" || got[1] != "avi" || got[2] != "mp4" {
