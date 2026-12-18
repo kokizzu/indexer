@@ -5,7 +5,7 @@ MEDIA_SORT_STATE_DIR ?= state/media-sort/sorter
 MEDIA_INTEGRITY_ROOT ?= state/media-sort/full_decode
 MEDIA_OPS_URL ?= http://127.0.0.1:18080
 
-.PHONY: media-sort-migration-plan media-sort-migration-copy media-sort-migration-verify-copy media-sort-migration-retire media-sort-migration-apply media-sort-migration-verify media-sort-migration-test media-sort-integrity-cache-plan media-sort-integrity-cache-copy media-sort-integrity-cache-verify media-sort-integrity-cache-retire media-sort-integrity-cache-test media-sort-integrity-gate-test media-sort-sorter-test media-sort-sorter-plan media-sort-sorter-apply-selected media-sort-sorter-verify-selected media-sort-sorter-inspect-hash media-sort-sorter-inspect-path media-sort-sorter-inspect-title media-sort-sorter-canonicalize media-sort-anime-alias-test media-sort-anime-alias-plan media-sort-anime-alias-verify media-sort-anime-alias-apply media-sort-anime-marker-test media-sort-anime-marker-plan media-sort-anime-marker-verify media-sort-anime-marker-apply plan-sort-finished-qbt-current apply-sort-finished-qbt-current-selected verify-sort-finished-qbt-current-selected media-ops-test media-ops-tidy media-ops-progress-test media-ops-polling-test media-ops-sort-start media-ops-sort-status
+.PHONY: media-sort-migration-plan media-sort-migration-copy media-sort-migration-verify-copy media-sort-migration-retire media-sort-migration-apply media-sort-migration-verify media-sort-migration-test media-sort-integrity-cache-plan media-sort-integrity-cache-copy media-sort-integrity-cache-verify media-sort-integrity-cache-retire media-sort-integrity-cache-test media-sort-integrity-gate-test media-sort-integrity-inspect media-sort-sorter-test media-sort-sorter-plan media-sort-sorter-apply-selected media-sort-sorter-verify-selected media-sort-sorter-inspect-hash media-sort-sorter-inspect-path media-sort-sorter-inspect-title media-sort-sorter-canonicalize media-sort-anime-alias-test media-sort-anime-alias-plan media-sort-anime-alias-verify media-sort-anime-alias-apply media-sort-anime-marker-test media-sort-anime-marker-plan media-sort-anime-marker-verify media-sort-anime-marker-apply plan-sort-finished-qbt-current apply-sort-finished-qbt-current-selected verify-sort-finished-qbt-current-selected media-ops-test media-ops-tidy media-ops-progress-test media-ops-polling-test media-ops-sort-start media-ops-sort-status
 .PHONY: media-sort-qbt-search media-sort-qbt-search-queue media-sort-qbt-search-test
 
 media-sort-migration-plan:
@@ -46,6 +46,11 @@ media-sort-integrity-cache-test:
 
 media-sort-integrity-gate-test:
 	python3 -B scripts/media-sort/test_media_integrity_gate.py
+
+MEDIA_AUDIT_FILE ?=
+media-sort-integrity-inspect:
+	@test -n "$(MEDIA_AUDIT_FILE)" || { printf '%s\n' 'Set MEDIA_AUDIT_FILE to an absolute media path'; exit 2; }
+	MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -u scripts/media-sort/media_integrity_gate.py inspect "$(MEDIA_AUDIT_FILE)"
 
 media-sort-sorter-test: media-sort-integrity-gate-test
 	python3 -B scripts/media-sort/test_sort_finished_qbt_current.py

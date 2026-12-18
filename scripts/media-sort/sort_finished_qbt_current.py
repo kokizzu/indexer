@@ -2184,7 +2184,7 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
                 row["cleanup_extras"] = "[]"
                 row["reason"] = (
                     "same title, season, and episode as another same-group completed qB torrent; "
-                    "remove the larger file after validating the smaller keeper"
+                    "remove the non-keeper only after validating the playable keeper"
                 )
                 rows.append(row)
                 continue

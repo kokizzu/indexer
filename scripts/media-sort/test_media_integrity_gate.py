@@ -21,6 +21,27 @@ def main() -> None:
         {"out_time_us": "5000000", "speed": "1.5x", "progress": "continue"}, 10
     ) == "50% time=5s speed=1.5x"
     assert MODULE.format_progress({"out_time": "00:00:10.000", "progress": "end"}, 10) == "100% time=10s"
+    subtitle_summary = MODULE.subtitle_stream_summary({
+        "streams": [
+            {"index": 0, "codec_type": "video", "codec_name": "h264"},
+            {"index": 1, "codec_type": "audio", "codec_name": "aac", "tags": {"language": "kor"}},
+            {
+                "index": 2,
+                "codec_type": "subtitle",
+                "codec_name": "ass",
+                "tags": {"language": "eng", "title": "English"},
+                "disposition": {"default": 1, "forced": 0},
+            },
+            {"index": 3, "codec_type": "subtitle", "codec_name": "ass", "tags": {"language": "jpn"}},
+        ]
+    })
+    assert len(subtitle_summary["subtitle_streams"]) == 2
+    assert [stream["index"] for stream in subtitle_summary["english_subtitle_streams"]] == [2]
+
+    english_title_only = MODULE.subtitle_stream_summary({
+        "streams": [{"index": 0, "codec_type": "subtitle", "tags": {"title": "English Forced"}}]
+    })
+    assert [stream["index"] for stream in english_title_only["english_subtitle_streams"]] == [0]
 
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)

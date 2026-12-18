@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 import sqlite3
 import subprocess
+import sys
 import time
 
 ROOT=Path(os.environ.get('MEDIA_INTEGRITY_ROOT','state/media-sort/full_decode'))
@@ -29,6 +30,64 @@ def valid_cached_receipt(raw,digest,size):
                 and log.is_file() and not log.is_symlink() and not log.read_bytes().strip())
     except (ValueError,KeyError,TypeError,OSError):
         return False
+
+def subtitle_stream_summary(metadata):
+    subtitles=[]
+    english=[]
+    for stream in metadata.get('streams',[]):
+        if stream.get('codec_type')!='subtitle':
+            continue
+        tags=stream.get('tags',{})
+        language=str(tags.get('language') or tags.get('LANGUAGE') or '').strip()
+        title=str(tags.get('title') or tags.get('TITLE') or '').strip()
+        is_english=bool(re.match(r'^(?:eng|en)(?:$|[-_])',language,re.IGNORECASE)
+                        or re.search(r'(?<![a-z])english(?![a-z])',title,re.IGNORECASE))
+        disposition=stream.get('disposition',{})
+        item={
+            'index':stream.get('index'),
+            'codec':stream.get('codec_name'),
+            'language':language,
+            'title':title,
+            'default':bool(disposition.get('default')),
+            'forced':bool(disposition.get('forced')),
+            'english':is_english,
+        }
+        subtitles.append(item)
+        if is_english:
+            english.append(item)
+    return {'subtitle_streams':subtitles,'english_subtitle_streams':english}
+
+def inspect_cached_receipt(path):
+    media=Path(path)
+    if media.is_symlink() or not media.is_file():
+        raise ValueError('media path must be a regular file: '+str(media))
+    before=media.stat()
+    database=ROOT/'receipts.sqlite'
+    if not database.is_file():
+        raise ValueError('full-decode receipt database is missing: '+str(database))
+    with sqlite3.connect(database,timeout=30) as connection:
+        rows=connection.execute('SELECT size,result FROM receipts WHERE size=?',(before.st_size,)).fetchall()
+    for size,raw in rows:
+        try:
+            receipt=json.loads(raw)
+        except (ValueError,TypeError):
+            continue
+        digest=receipt.get('sha256')
+        if (size!=before.st_size or receipt.get('path')!=str(media)
+                or receipt.get('mtime_ns')!=before.st_mtime_ns
+                or not valid_cached_receipt(raw,digest,before.st_size)):
+            continue
+        after=media.stat()
+        if (before.st_size,before.st_mtime_ns)!=(after.st_size,after.st_mtime_ns):
+            raise ValueError('media changed during receipt inspection: '+str(media))
+        return {
+            'path':str(media),
+            'size':before.st_size,
+            'sha256':digest,
+            'full_decode':'pass',
+            **subtitle_stream_summary(receipt['probe']),
+        }
+    raise ValueError('no successful full-decode receipt matches this file: '+str(media))
 def tiny_audio_clock_only(lines, metadata):
     if not lines:return False
     streams=metadata.get('streams',[])
@@ -303,3 +362,18 @@ def _verify_locked(p,before,digest):
                  decode_exit=result.returncode,decode_log=str(log))
     c.execute('INSERT OR REPLACE INTO receipts VALUES (?,?,?)',(digest,before.st_size,json.dumps(receipt)));c.commit();c.close()
     print('FULL DECODE PASS',p,flush=True);return digest
+
+def main(argv):
+    if len(argv)==3 and argv[1]=='inspect':
+        try:
+            result=inspect_cached_receipt(argv[2])
+        except (OSError,ValueError,sqlite3.Error) as exc:
+            print(str(exc),file=sys.stderr)
+            return 1
+        print(json.dumps(result,ensure_ascii=False,indent=2))
+        return 0
+    print('usage: media_integrity_gate.py inspect ABSOLUTE_MEDIA_PATH',file=sys.stderr)
+    return 2
+
+if __name__=='__main__':
+    raise SystemExit(main(sys.argv))
