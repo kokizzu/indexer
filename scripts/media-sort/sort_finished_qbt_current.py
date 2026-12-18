@@ -1772,7 +1772,7 @@ def plan_qbt_batch_keepers(
 def qbt_episode_duplicate_losers(
     candidates: list[tuple[dict[str, Any], Path]], client: QbtClient | None = None
 ) -> dict[str, Path]:
-    """Select smaller same-group qB duplicates for a single identified episode."""
+    """Select the smallest playable same-group qB copy for a single episode."""
     grouped: dict[tuple[str, int, int], list[tuple[dict[str, Any], Path, str]]] = {}
     for info, source in candidates:
         if not source.is_file():
@@ -1799,7 +1799,18 @@ def qbt_episode_duplicate_losers(
     for members in grouped.values():
         if len(members) < 2 or len({group for _, _, group in members}) != 1:
             continue
-        keeper = min(members, key=lambda item: (item[1].stat().st_size, str(item[1]).casefold()))
+        keeper = None
+        for candidate in sorted(
+            members, key=lambda item: (item[1].stat().st_size, str(item[1]).casefold())
+        ):
+            try:
+                verify_media_integrity(candidate[1])
+            except Exception:
+                continue
+            keeper = candidate
+            break
+        if keeper is None:
+            continue
         keeper_path = keeper[1]
         for info, source, _ in members:
             if source != keeper_path:

@@ -394,7 +394,20 @@ def main() -> None:
             ({"hash": "large", "name": "Lets Make A Deal 2026 12 15 1080p HEVC x265-MeGusta"}, large),
             ({"hash": "small", "name": "Lets Make A Deal 2026 12 15 720p HEVC x265-MeGusta"}, small),
         ]
-        assert MODULE.qbt_episode_duplicate_losers(duplicate_infos) == {"large": small}
+        original_integrity_check = MODULE.verify_media_integrity
+        try:
+            MODULE.verify_media_integrity = lambda _path: "playable"
+            assert MODULE.qbt_episode_duplicate_losers(duplicate_infos) == {"large": small}
+
+            def reject_smallest(path: Path) -> str:
+                if path == small:
+                    raise ValueError("known decode error")
+                return "playable"
+
+            MODULE.verify_media_integrity = reject_smallest
+            assert MODULE.qbt_episode_duplicate_losers(duplicate_infos) == {"small": large}
+        finally:
+            MODULE.verify_media_integrity = original_integrity_check
 
     occultic = Path(
         "/media/kyz/sea8TB/Downloads/Occultic;Nine/"
