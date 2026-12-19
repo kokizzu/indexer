@@ -23,15 +23,36 @@ def write(path: Path, size: int) -> Path:
 
 
 def main() -> None:
-    previous_keys = os.environ.get("MEDIA_SORT_ALIAS_KEYS")
-    os.environ["MEDIA_SORT_ALIAS_KEYS"] = "black-clover-s02"
+    previous_env = {
+        key: os.environ.get(key)
+        for key in (
+            "MEDIA_SORT_ALIAS_KEYS",
+            "MEDIA_SORT_ALIAS_SOURCE",
+            "MEDIA_SORT_ALIAS_CANONICAL",
+        )
+    }
     try:
+        os.environ["MEDIA_SORT_ALIAS_KEYS"] = "black-clover-s02"
         assert [spec["key"] for spec in MODULE.specs_for_run()] == ["black-clover-s02"]
-    finally:
-        if previous_keys is None:
-            os.environ.pop("MEDIA_SORT_ALIAS_KEYS", None)
+        os.environ["MEDIA_SORT_ALIAS_SOURCE"] = "/tmp/black-clover-source"
+        os.environ["MEDIA_SORT_ALIAS_CANONICAL"] = "/tmp/black-clover-canonical"
+        overridden = MODULE.specs_for_run()
+        assert len(overridden) == 1
+        assert overridden[0]["source"] == "/tmp/black-clover-source"
+        assert overridden[0]["canonical"] == "/tmp/black-clover-canonical"
+        os.environ["MEDIA_SORT_ALIAS_KEYS"] = "black-clover-s02,tensei-kizoku-s03"
+        try:
+            MODULE.specs_for_run()
+        except ValueError as exc:
+            assert "exactly one selected alias key" in str(exc)
         else:
-            os.environ["MEDIA_SORT_ALIAS_KEYS"] = previous_keys
+            raise AssertionError("multiple-key source override should be rejected")
+    finally:
+        for key, value in previous_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)

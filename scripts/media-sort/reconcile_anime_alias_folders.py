@@ -147,6 +147,18 @@ def specs_for_run() -> tuple[dict[str, Any], ...]:
     missing = requested - by_key.keys()
     if missing:
         raise ValueError(f"unknown alias reconciliation key(s): {', '.join(sorted(missing))}")
+    source_override = os.environ.get("MEDIA_SORT_ALIAS_SOURCE", "").strip()
+    canonical_override = os.environ.get("MEDIA_SORT_ALIAS_CANONICAL", "").strip()
+    if source_override or canonical_override:
+        if len(requested) != 1:
+            raise ValueError("source/canonical overrides require exactly one selected alias key")
+        key = next(iter(requested))
+        selected = dict(by_key[key])
+        if source_override:
+            selected["source"] = source_override
+        if canonical_override:
+            selected["canonical"] = canonical_override
+        return (selected,)
     return tuple(spec for spec in SPECS if spec["key"] in requested)
 
 
