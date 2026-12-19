@@ -400,6 +400,15 @@ def ws_root_for(source: Path) -> Path:
     return Path("/media/kyz/Sea8TBG/Downloads/_ws2sort")
 
 
+def western_movie_year_bucket_matches(name: str, year: int) -> bool:
+    year_text = str(year)
+    return name in {
+        f"_w{year_text}",
+        f"_w{year_text[:3]}x",
+        f"_w{year_text[:2]}xx",
+    }
+
+
 def under_root(path: Path, root: Path) -> bool:
     try:
         path.resolve().relative_to(root.resolve())
@@ -1206,7 +1215,23 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
     movie_year = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", name)
     if movie_year and parsed is None and parse_season_episode(source.name) is None:
         year = int(movie_year.group(1))
-        bucket = next((parent for parent in source.parents if parent.name == f"_w{year}"), None)
+        if "ebenezer" in norm(name) and year == 2026:
+            return Rule(
+                "ebenezer_2026",
+                "western_movie_existing",
+                Path("/media/kyz/sshglashtor/_w2026/Ebenezer 2026 [w0]"),
+                "Ebenezer 2026",
+                ("Ebenezer",),
+                year=year,
+            )
+        bucket = next(
+            (
+                parent
+                for parent in source.parents
+                if western_movie_year_bucket_matches(parent.name, year)
+            ),
+            None,
+        )
         title = display_title(name)
         if bucket is not None and title:
             title_dir = next((parent for parent in source.parents if parent.parent == bucket), None)

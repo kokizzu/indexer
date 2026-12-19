@@ -592,6 +592,32 @@ def main() -> None:
         "/media/kyz/sshglashtor/_w2018/Through the Fire, Sauver ou Peril 2018 FRENCH [w0]=raw"
     )
 
+    fortress_source = Path(
+        "/media/kyz/sshglashtor/_w199x/Fortress 1992 [w0]/"
+        "Fortress.1992.UNRATED.720p.BluRay.999MB.HQ.x265.10bit-GalaxyRG[TGx]/"
+        "Fortress.1992.UNRATED.720p.BluRay.999MB.HQ.x265.10bit-GalaxyRG.mkv"
+    )
+    fortress_rule = MODULE.rule_for(
+        None,
+        {"name": "Fortress.1992.UNRATED.720p.BluRay.999MB.x265.10bit-GalaxyRG"},
+        fortress_source,
+    )
+    assert fortress_rule is not None
+    assert fortress_rule.kind == "western_movie_existing"
+    assert fortress_rule.root == Path("/media/kyz/sshglashtor/_w199x/Fortress 1992 [w0]")
+
+    ebenezer_source = Path("/media/kyz/Sea8TBG/Downloads/Ebenezer.2026.webrip.360p.mp4")
+    ebenezer_rule = MODULE.rule_for(
+        None,
+        {"name": "Ebenezer.2026.HC.WEBRip.EN-CinemaCity"},
+        ebenezer_source,
+    )
+    assert ebenezer_rule is not None
+    assert ebenezer_rule.kind == "western_movie_existing"
+    assert ebenezer_rule.root == Path(
+        "/media/kyz/sshglashtor/_w2026/Ebenezer 2026 [w0]"
+    )
+
     contextual_rule = MODULE.Rule(
         "contextual_anime_s01",
         "anime_episode",
