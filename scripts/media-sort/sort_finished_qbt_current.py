@@ -1519,7 +1519,11 @@ def release_version(name: str) -> int:
     match = re.search(r"(?i)\d{1,4}v([2-9]\d*)(?=$|[^0-9])", stem)
     if match is None:
         match = re.search(r"(?i)(?:^|[^a-z0-9])v([2-9]\d*)(?=$|[^0-9])", stem)
-    return int(match.group(1)) if match else 1
+    if match:
+        return int(match.group(1))
+    if re.search(r"(?i)(?:^|[^a-z0-9])repack(?:$|[^a-z0-9])", stem):
+        return 2
+    return 1
 
 
 def version_candidate(

@@ -899,6 +899,17 @@ def main() -> None:
             "SubsPlease", 111, [version_1], version_2.name
         ) == ("existing", version_1, [])
 
+        repack = Path(temp) / "My.Girlfriends.Friend.S01E01.REPACK.UNCENSORED.mkv"
+        assert MODULE.release_version(repack.name) > MODULE.release_version(version_1.name)
+        assert MODULE.version_candidate([
+            (version_1.name, 280_000_000, version_1, False),
+            (repack.name, 281_500_000, repack, False),
+        ])[2] == repack
+        assert MODULE.version_candidate([
+            (version_1.name, 280_000_000, version_1, False),
+            (repack.name, 311_000_000, repack, False),
+        ])[2] == version_1
+
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         existing = root / "Petals of Reincarnation S01 [2Ew0]"
