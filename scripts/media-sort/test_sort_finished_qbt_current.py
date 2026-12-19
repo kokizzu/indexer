@@ -273,6 +273,12 @@ def main() -> None:
             compact_release,
             [],
         )
+        short_alias_release = season_dir / "[SubsPlease] Huo Wang - 03 (480p) [11451F52].mkv"
+        short_alias_release.write_bytes(bytes(288))
+        assert MODULE.episode_files(
+            season_dir, 1, 3,
+            ("Dao of the Bizarre Immortal", "Huo Wang", "Dao Gui Yi Xian"),
+        ) == [short_alias_release]
 
     kusuriya_source = Path(
         "/media/kyz/sshflashtor/_as-new/"

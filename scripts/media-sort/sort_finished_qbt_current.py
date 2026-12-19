@@ -192,7 +192,7 @@ def parse_season_episode(name: str) -> tuple[int, int] | None:
 
 def parse_compact_episode(name: str, aliases: Iterable[str]) -> int | None:
     normalized = norm(name)
-    if not any((alias_norm := norm(alias)) and len(alias_norm) >= 10 and alias_norm in normalized for alias in aliases):
+    if not any((alias_norm := norm(alias)) and len(alias_norm) >= 7 and alias_norm in normalized for alias in aliases):
         return None
     match = re.search(r"\s-\s0*(\d{1,3})(?:v\d+)?(?=\s*(?:\(|\[|$))", name, flags=re.IGNORECASE)
     return int(match.group(1)) if match else None
