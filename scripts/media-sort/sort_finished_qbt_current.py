@@ -1834,19 +1834,19 @@ def qbt_episode_duplicate_losers(
     for members in grouped.values():
         if len(members) < 2 or len({group for _, _, group in members}) != 1:
             continue
-        keeper = None
-        for candidate in sorted(
-            members, key=lambda item: (item[1].stat().st_size, str(item[1]).casefold())
-        ):
+        playable: list[tuple[str, int, Path | None, bool]] = []
+        for _, source, _ in members:
             try:
-                verify_media_integrity(candidate[1])
+                verify_media_integrity(source)
             except Exception:
                 continue
-            keeper = candidate
-            break
-        if keeper is None:
+            playable.append((source.name, source.stat().st_size, source, False))
+        if not playable:
             continue
-        keeper_path = keeper[1]
+        selected = version_candidate(playable)
+        keeper_path = selected[2]
+        if keeper_path is None:
+            continue
         for info, source, _ in members:
             if source != keeper_path:
                 torrent_hash = str(info.get("hash") or "").lower()

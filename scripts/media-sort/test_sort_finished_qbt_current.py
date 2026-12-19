@@ -406,6 +406,19 @@ def main() -> None:
 
             MODULE.verify_media_integrity = reject_smallest
             assert MODULE.qbt_episode_duplicate_losers(duplicate_infos) == {"small": large}
+
+            standard = root / "My.Girlfriends.Friend.S01E01.1080p.UNCENSORED.ToonsHub.mkv"
+            repack = root / "My.Girlfriends.Friend.S01E01.REPACK.1080p.UNCENSORED.ToonsHub.mkv"
+            standard.write_bytes(bytes(100))
+            repack.write_bytes(bytes(101))
+            revision_infos = [
+                ({"hash": "standard", "name": standard.name}, standard),
+                ({"hash": "repack", "name": repack.name}, repack),
+            ]
+            MODULE.verify_media_integrity = lambda _path: "playable"
+            assert MODULE.qbt_episode_duplicate_losers(revision_infos) == {"standard": repack}
+            repack.write_bytes(bytes(111))
+            assert MODULE.qbt_episode_duplicate_losers(revision_infos) == {"repack": standard}
         finally:
             MODULE.verify_media_integrity = original_integrity_check
 
