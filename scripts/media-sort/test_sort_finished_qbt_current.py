@@ -115,6 +115,101 @@ def main() -> None:
             for name, value in original_roots.items():
                 setattr(MODULE, name, value)
 
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        roots = {
+            "ANIME_FINAL": base / "_as",
+            "ANIME_STAGING": base / "_as-new",
+            "EASTERN_FINAL": base / "_es",
+            "EASTERN_STAGING": base / "_es2sort",
+            "WESTERN_FINAL": base / "_ws",
+        }
+        for root in roots.values():
+            root.mkdir()
+        conan = roots["ANIME_STAGING"] / (
+            "Meitantei Conan, Detective Conan, Case Closed S01 "
+            "[1060-1061,1067,1158-1223of_w0]=check"
+        )
+        conan.mkdir()
+        (roots["ANIME_FINAL"] / "Detective Conan S01 1996 [42Ew3]").mkdir()
+        (roots["ANIME_FINAL"] / "Detective Conan S24 [927-1157of_w0]").mkdir()
+        (roots["ANIME_STAGING"] / "Detective Conan vs The Black Organization S01 [9of_w0]").mkdir()
+        huo = roots["ANIME_STAGING"] / (
+            "Dao of the Bizarre Immortal, Huo Wang, Dao Gui Yi Xian S01 2026 [3of_w0]"
+        )
+        huo.mkdir()
+        for episode in range(1, 4):
+            (huo / f"[SubsPlease] Huo Wang - {episode:02d} (480p).mkv").write_bytes(b"episode")
+        tensei = roots["ANIME_STAGING"] / (
+            "Tensei shita Daiseijo wa, Seijo de Aru Koto wo Hitakakusu, "
+            "A Tale of the Secret Saint S01 2026 [12of13Ew0]=check"
+        )
+        tensei.mkdir()
+        original_roots = {name: getattr(MODULE, name) for name in roots}
+        for name, root in roots.items():
+            setattr(MODULE, name, root)
+        MODULE.existing_season_folders.cache_clear()
+        try:
+            conan_source = roots["ANIME_STAGING"] / (
+                "[ASW] Detective Conan - 1224 [1080p HEVC].mkv"
+            )
+            conan_rule = MODULE.rule_for(None, {"name": conan_source.name}, conan_source)
+            assert conan_rule is not None
+            assert (conan_rule.season, conan_rule.episode, conan_rule.kind) == (
+                1, 1224, "anime_episode",
+            )
+            conan_target, _, conan_rename, _, conan_merge = MODULE.destination_for(
+                conan_rule, conan_source,
+            )
+            assert conan_target.parent == roots["ANIME_STAGING"]
+            assert conan_target.name.endswith("[1060-1061,1067,1158-1224of_w0]=check")
+            assert conan_rename == conan
+            assert conan_merge == []
+
+            huo_source = roots["ANIME_STAGING"] / (
+                "Dao.of.the.Bizarre.Immortal.S01E04.Ghost.Opera.1080p.mkv"
+            )
+            huo_rule = MODULE.rule_for(None, {"name": huo_source.name}, huo_source)
+            assert huo_rule is not None
+            huo_rule = MODULE.expand_manual_rule_aliases(huo_rule)
+            abbreviated_huo = huo / "[SubsPlease] Huo Wang - 03 (480p).mkv"
+            assert MODULE.episode_key_for_rule(abbreviated_huo, huo_rule) == 3
+            assert MODULE.merge_member_matches_rule(abbreviated_huo, huo_rule)
+            huo_target, _, _, _, huo_merge = MODULE.destination_for(huo_rule, huo_source)
+            assert huo_target.parent == roots["ANIME_STAGING"]
+            assert huo_target.name.endswith("[4of_w0]")
+            assert huo_merge == []
+
+            romelia_source = roots["ANIME_STAGING"] / "[SubsPlease] Romelia Senki - 12 (480p).mkv"
+            romelia_rule = MODULE.rule_for(
+                None, {"name": romelia_source.name}, romelia_source,
+            )
+            assert romelia_rule is not None
+            assert (romelia_rule.season, romelia_rule.episode, romelia_rule.total) == (1, 12, 24)
+
+            saint_source = roots["ANIME_STAGING"] / (
+                "[SubsPlease] Tensei shita Daiseijo wa, Seijo de Aru Koto wo "
+                "Hitakakusu S01E13.mkv"
+            )
+            saint_rule = MODULE.rule_for(None, {"name": saint_source.name}, saint_source)
+            assert saint_rule is not None
+            saint_rule = MODULE.expand_manual_rule_aliases(saint_rule)
+            saint_target, *_ = MODULE.destination_for(saint_rule, saint_source)
+            assert saint_rule.total == 13
+            assert saint_target.parent == roots["ANIME_FINAL"]
+            assert saint_target.name.endswith("[13Ew0]=check")
+        finally:
+            MODULE.existing_season_folders.cache_clear()
+            for name, root in original_roots.items():
+                setattr(MODULE, name, root)
+
+    romelia_source = Path(
+        "/media/kyz/sshflashtor/_as-new/[SubsPlease] Romelia Senki - 12 (480p).mkv"
+    )
+    romelia_rule = MODULE.rule_for(None, {"name": romelia_source.name}, romelia_source)
+    assert romelia_rule is not None
+    assert (romelia_rule.season, romelia_rule.episode, romelia_rule.total) == (1, 12, 24)
+
     tensei_source = Path(
         "/media/kyz/sshflashtor/_as-new/"
         "[ASW] Tensei Kizoku, Kantei Skill de Nariagaru - 36 [1080p HEVC].mkv"
@@ -203,7 +298,8 @@ def main() -> None:
                     season, expected_episode, total,
                 ), mapped_rule
                 destination, _, _, _, _ = MODULE.destination_for(mapped_rule, source)
-                assert destination == canonical, (source, destination, canonical)
+                expected_final = anime_final / canonical.name
+                assert destination == expected_final, (source, destination, expected_final)
         finally:
             MODULE.existing_season_folders.cache_clear()
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_roots

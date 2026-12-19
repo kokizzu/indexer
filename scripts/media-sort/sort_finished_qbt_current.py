@@ -226,10 +226,12 @@ def parse_marker(name: str) -> set[int]:
     return values
 
 
-def episode_set(folder: Path, season: int) -> set[int]:
+def episode_set(folder: Path, season: int, aliases: Iterable[str] = ()) -> set[int]:
     values: set[int] = set()
     for path in iter_videos(folder):
         episode = parse_episode(path.name, season)
+        if episode is None:
+            episode = parse_compact_episode(path.name, aliases)
         if episode is not None:
             values.add(episode)
     if not values:
@@ -418,7 +420,7 @@ def under_root(path: Path, root: Path) -> bool:
 
 
 def loose_episode(name: str) -> tuple[int, int] | None:
-    match = re.search(r"\s[-–—]\s*0*(\d{1,3})(?:v\d+)?(?:\s|$)", name, flags=re.IGNORECASE)
+    match = re.search(r"\s[-–—]\s*0*(\d{1,4})(?:v\d+)?(?:\s|$)", name, flags=re.IGNORECASE)
     if match:
         return 1, int(match.group(1))
     return None
@@ -495,6 +497,26 @@ def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
         (
             "chiramune",
             "Chiramune, Chitose-kun wa Ramune Bin no Naka, Chitose Is in the Ramune Bottle",
+        ),
+        (
+            "dao of the bizarre immortal",
+            "Dao of the Bizarre Immortal, Huo Wang, Dao Gui Yi Xian",
+        ),
+        (
+            "huo wang",
+            "Dao of the Bizarre Immortal, Huo Wang, Dao Gui Yi Xian",
+        ),
+        (
+            "detective conan",
+            "Detective Conan, Meitantei Conan, Case Closed",
+        ),
+        (
+            "romelia senki",
+            "Romelia War Chronicle, Romelia Senki",
+        ),
+        (
+            "romelia war chronicle",
+            "Romelia War Chronicle, Romelia Senki",
         ),
         (
             "tsuihou sareta tensei juukishi",
@@ -871,6 +893,7 @@ def existing_library_episode_rule(
     matched = [record for record in records if query_keys & title_keys(record[3])]
     if not matched:
         return None
+    used_episode_continuation = False
     if parsed is not None:
         season = parsed[0]
         matched = [record for record in matched if record[2] == season]
@@ -879,8 +902,18 @@ def existing_library_episode_rule(
     else:
         seasons = {record[2] for record in matched}
         if len(seasons) != 1:
-            return None
-        season = next(iter(seasons))
+            continuations = [
+                record for record in matched
+                if episode - 1 in parse_marker(Path(record[4]).name)
+            ]
+            continuation_seasons = {record[2] for record in continuations}
+            if len(continuation_seasons) != 1:
+                return None
+            season = next(iter(continuation_seasons))
+            matched = [record for record in continuations if record[2] == season]
+            used_episode_continuation = True
+        else:
+            season = next(iter(seasons))
 
     families = {record[0] for record in matched}
     if len(families) != 1:
@@ -909,12 +942,15 @@ def existing_library_episode_rule(
         destination_root = source_root
         selected = [record for record in matched if Path(record[1]) == destination_root]
 
-    canonical = max((record[3] for record in selected), key=len)
-    aliases = tuple(dict.fromkeys([
-        canonical,
-        query_title,
-        *(record[3] for record in selected),
-    ]))
+    canonical, known_aliases = known_anime_aliases(query_title)
+    if norm(canonical) == norm(query_title):
+        canonical = max((record[3] for record in selected), key=len)
+    aliases = tuple(dict.fromkeys(
+        part.strip()
+        for value in (canonical, *known_aliases, query_title, *(record[3] for record in selected))
+        for part in value.split(",")
+        if len(norm(part.strip())) >= 5
+    ))
     kind = "anime_episode" if family == "anime" else "live_action_episode"
     year_match = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", name)
     year = int(year_match.group(0)) if year_match else None
@@ -923,7 +959,7 @@ def existing_library_episode_rule(
     if total is None:
         total = global_anime_season_total(query_title, season)
     return Rule(
-        "existing_library_title_season",
+        "existing_library_episode_continuation" if used_episode_continuation else "existing_library_title_season",
         kind,
         destination_root,
         canonical,
@@ -1016,6 +1052,22 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
             year=2026,
             total=10,
         )
+
+    if "romelia senki" in lower or "romelia war chronicle" in lower:
+        loose = parsed or loose_episode(name) or loose_episode(source.name)
+        if loose:
+            title = "Romelia War Chronicle, Romelia Senki"
+            return Rule(
+                "romelia_senki_s01",
+                "anime_episode",
+                ANIME_STAGING,
+                title,
+                tuple(part.strip() for part in title.split(",")),
+                1,
+                loose[1],
+                year=2026,
+                total=24,
+            )
 
     if "occultic;nine" in lower or "occultic nine" in lower:
         if client is not None:
@@ -1979,7 +2031,10 @@ def destination_for(
         old = None
         merge_sources: list[Path] = []
         if matches:
-            scored = [(episode_set(path, rule.season or 1), len(iter_videos(path)), path) for path in matches]
+            scored = [
+                (episode_set(path, rule.season or 1, rule.aliases), len(iter_videos(path)), path)
+                for path in matches
+            ]
             scored.sort(key=lambda item: (len(item[0]), item[1], item[2].name), reverse=True)
             old = scored[0][2]
             merge_sources = [path for path in matches if path != old]
@@ -2000,20 +2055,33 @@ def destination_for(
             matches.extend(matching_brothers_2026_dirs(search_root))
         else:
             matches.extend(matching_dirs(search_root, rule.aliases, rule.season))
+    if rule.key == "existing_library_episode_continuation":
+        previous_episode = rule.episode - 1
+        matches = [
+            path for path in matches
+            if previous_episode in episode_set(path, rule.season, rule.aliases)
+        ]
+        if not matches:
+            raise ValueError("the season folder containing the preceding episode is no longer present")
     if exclude_source_folder and source is not None:
         matches = [path for path in matches if not path_under(source, path)]
     old = None
     merge_sources: list[Path] = []
     all_existing_eps: set[int] = set()
     if matches:
-        scored = [(episode_set(path, rule.season), len(iter_videos(path)), path) for path in matches]
+        scored = [
+            (episode_set(path, rule.season, rule.aliases), len(iter_videos(path)), path)
+            for path in matches
+        ]
         union = set().union(*(item[0] for item in scored))
         scored.sort(key=lambda item: (len(item[0]), item[1], item[2].name), reverse=True)
         _, _, best_path = scored[0]
         old = best_path
         all_existing_eps = union
         merge_sources = [path for path in matches if path != old]
-    existing_eps = all_existing_eps or (episode_set(old, rule.season) if old else set())
+    existing_eps = all_existing_eps or (
+        episode_set(old, rule.season, rule.aliases) if old else set()
+    )
     all_eps = existing_eps | {rule.episode} | (additional_episodes or set())
     target_root = old.parent if old else rule.root
     year = rule.year
@@ -2025,12 +2093,20 @@ def destination_for(
     total, watch_state, suffix = folder_marker_metadata(old.name) if old else (None, "w0", "")
     if rule.total is not None:
         total = rule.total
-    if (
+    anime_complete = (
+        rule.kind == "anime_episode"
+        and total is not None
+        and all_eps == set(range(1, total + 1))
+    )
+    eastern_complete = (
         rule.kind == "live_action_episode"
         and rule.root == EASTERN_STAGING
         and total is not None
         and all_eps == set(range(1, total + 1))
-    ):
+    )
+    if anime_complete:
+        target_root = ANIME_FINAL
+    elif eastern_complete:
         target_root = EASTERN_FINAL
     display = rule.display
     if old:
@@ -2593,7 +2669,12 @@ def current_qbt_paths(client: QbtClient, exclude_hash: str | None = None) -> lis
 
 def merge_member_matches_rule(path: Path, rule: Rule) -> bool:
     """Match by filename, or by explicit title/season folder for abbreviated releases."""
-    alias_norms = [norm(alias) for alias in rule.aliases if len(norm(alias)) >= 5]
+    alias_norms = [
+        norm(part.strip())
+        for alias in rule.aliases
+        for part in alias.split(",")
+        if len(norm(part.strip())) >= 5
+    ]
     filename_matches = any(alias in norm(path.stem) for alias in alias_norms)
     parsed = parse_season_episode(path.name)
     if parsed is not None and rule.season is not None and parsed[0] != rule.season:
