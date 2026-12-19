@@ -166,6 +166,17 @@ def main() -> None:
             assert conan_rename == conan
             assert conan_merge == []
 
+            conan_e1224_keeper = conan / "[ASW] Detective Conan - 1224 [1080p HEVC].mkv"
+            conan_e1224_keeper.write_bytes(b"verified keeper")
+            assert MODULE.episode_files(conan, 1, 1224, conan_rule.aliases) == [conan_e1224_keeper]
+            conan_winner, conan_winner_path, conan_losers = MODULE.choose_episode_keeper(
+                "SubsPlease", 221_785_482, [conan_e1224_keeper],
+                "[SubsPlease] Detective Conan - 1224 (480p).mkv",
+            )
+            assert (conan_winner, conan_winner_path, conan_losers) == (
+                "existing", conan_e1224_keeper, [],
+            )
+
             huo_source = roots["ANIME_STAGING"] / (
                 "Dao.of.the.Bizarre.Immortal.S01E04.Ghost.Opera.1080p.mkv"
             )
