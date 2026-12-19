@@ -1,6 +1,6 @@
 MEDIA_SORT_MIGRATION_MANIFEST ?= state/media-sort/legacy-migration-manifest.json
 MEDIA_SORT_MIGRATION_PLAN ?= state/media-sort/legacy-migration-plan.json
-MEDIA_SORT_LEGACY_ROOT ?= ../movie-ops
+MEDIA_SORT_LEGACY_ROOT ?= state/media-sort/legacy-movie-ops
 MEDIA_SORT_STATE_DIR ?= state/media-sort/sorter
 MEDIA_INTEGRITY_ROOT ?= state/media-sort/full_decode
 MEDIA_OPS_URL ?= http://127.0.0.1:18080
@@ -8,6 +8,7 @@ MEDIA_OPS_URL ?= http://127.0.0.1:18080
 .PHONY: media-sort-migration-plan media-sort-migration-copy media-sort-migration-verify-copy media-sort-migration-retire media-sort-migration-apply media-sort-migration-verify media-sort-migration-test media-sort-integrity-cache-plan media-sort-integrity-cache-copy media-sort-integrity-cache-verify media-sort-integrity-cache-retire media-sort-integrity-cache-test media-sort-integrity-gate-test media-sort-integrity-inspect media-sort-sorter-test media-sort-sorter-plan media-sort-sorter-apply-selected media-sort-sorter-verify-selected media-sort-sorter-inspect-hash media-sort-sorter-inspect-path media-sort-sorter-inspect-title media-sort-sorter-canonicalize media-sort-anime-alias-test media-sort-anime-alias-plan media-sort-anime-alias-verify media-sort-anime-alias-apply media-sort-anime-marker-test media-sort-anime-marker-plan media-sort-anime-marker-verify media-sort-anime-marker-apply plan-sort-finished-qbt-current apply-sort-finished-qbt-current-selected verify-sort-finished-qbt-current-selected media-ops-test media-ops-tidy media-ops-progress-test media-ops-polling-test media-ops-sort-start media-ops-sort-status
 .PHONY: media-sort-qbt-search media-sort-qbt-search-queue media-sort-qbt-search-test
 .PHONY: media-sort-movie-raw-plan media-sort-movie-raw-apply media-sort-movie-raw-verify media-sort-movie-raw-test
+.PHONY: media-sort-movie-ops-relocation-plan media-sort-movie-ops-relocation-copy media-sort-movie-ops-relocation-verify-copy media-sort-movie-ops-relocation-retire media-sort-movie-ops-relocation-verify media-sort-movie-ops-relocation-test media-sort-movie-ops-service-test media-sort-movie-ops-service-install
 
 media-sort-migration-plan:
 	python3 scripts/media_sort_migrate.py plan --repo . --legacy-root "$(MEDIA_SORT_LEGACY_ROOT)" --plan "$(MEDIA_SORT_MIGRATION_PLAN)"
@@ -153,6 +154,31 @@ media-sort-movie-raw-verify:
 
 media-sort-movie-raw-test:
 	python3 -B scripts/media-sort/test_rename_verified_movie_folder.py
+
+media-sort-movie-ops-relocation-plan:
+	python3 -u scripts/media-sort/relocate_legacy_movie_ops.py plan
+
+media-sort-movie-ops-relocation-copy:
+	python3 -u scripts/media-sort/relocate_legacy_movie_ops.py copy
+
+media-sort-movie-ops-relocation-verify-copy:
+	python3 -u scripts/media-sort/relocate_legacy_movie_ops.py verify-copy
+
+media-sort-movie-ops-relocation-retire:
+	python3 -u scripts/media-sort/relocate_legacy_movie_ops.py retire
+
+media-sort-movie-ops-relocation-verify:
+	python3 -u scripts/media-sort/relocate_legacy_movie_ops.py verify
+
+media-sort-movie-ops-relocation-test:
+	python3 -B scripts/media-sort/test_relocate_legacy_movie_ops.py
+
+media-sort-movie-ops-service-test:
+	systemd-analyze verify deploy/movie-ops-wd12-hourly.service
+
+media-sort-movie-ops-service-install:
+	install -D -m 0644 deploy/movie-ops-wd12-hourly.service "$(HOME)/.config/systemd/user/movie-ops-wd12-hourly.service"
+	systemctl --user daemon-reload
 
 media-sort-sorter-canonicalize:
 	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" PLAN_MODE="$(PLAN_MODE)" python3 -u scripts/media-sort/canonicalize_sort_finished_qbt_plan.py

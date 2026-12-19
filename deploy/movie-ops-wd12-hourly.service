@@ -1,0 +1,7 @@
+[Unit]
+Description=WD12 recovery progress notification
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/go/src/indexer/state/media-sort/legacy-movie-ops
+ExecStart=/usr/bin/python3 %h/go/src/indexer/state/media-sort/legacy-movie-ops/.tools/hourly_wd12_recovery.py notify

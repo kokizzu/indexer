@@ -387,7 +387,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("plan", "copy", "verify", "retire"))
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
-    parser.add_argument("--source", type=Path, default=Path("../movie-ops/.tsv/library_playability/full_decode"))
+    parser.add_argument("--source", type=Path, default=Path("state/media-sort/legacy-movie-ops/.tsv/library_playability/full_decode"))
     parser.add_argument("--target", type=Path, default=Path("state/media-sort/full_decode"))
     parser.add_argument("--plan", type=Path, default=Path("state/media-sort/integrity-cache-migration.json"))
     args = parser.parse_args()
