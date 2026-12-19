@@ -19,6 +19,17 @@ SPEC.loader.exec_module(MODULE)
 
 
 def main() -> None:
+    black_clover_181 = MODULE.global_anime_episode(
+        "[SubsPlease] Black Clover - 181 (480p) [hash].mkv"
+    )
+    assert black_clover_181 is not None
+    assert black_clover_181[2:] == (2, 11, 12)
+    black_clover_182 = MODULE.global_anime_episode(
+        "[SubsPlease] Black Clover - 182 (480p) [hash].mkv"
+    )
+    assert black_clover_182 is not None
+    assert black_clover_182[2:] == (2, 12, 12)
+
     class ManagedPathQbt:
         @staticmethod
         def info() -> list[dict[str, object]]:
@@ -1350,6 +1361,81 @@ def main() -> None:
             }
         finally:
             MODULE.verify_media_integrity = old_verify
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        final_root = root / "_as"
+        staging_root = root / "_as-new"
+        qbt_root = root / "download"
+        final_root.mkdir()
+        qbt_root.mkdir()
+        season = staging_root / "Black Clover S02 2026 [12of_w0]=check"
+        season.mkdir(parents=True)
+        for episode in range(171, 183):
+            (season / f"[SubsPlease] Black Clover - {episode} (480p).mkv").write_bytes(
+                bytes([episode % 256]) * (100 + episode)
+            )
+        source = qbt_root / "Black.Clover.S02E12.ToonsHub.mkv"
+        source.write_bytes(b"larger duplicate" * 100)
+        manifest = [{"name": source.name, "size": source.stat().st_size, "priority": 1}]
+        info = {
+            "hash": "black-clover-duplicate",
+            "name": "Black.Clover.S02E12.ToonsHub",
+            "progress": 1,
+            "amount_left": 0,
+            "save_path": str(qbt_root),
+            "content_path": str(qbt_root),
+        }
+
+        class BlackCloverDuplicateQbt:
+            def __init__(self) -> None:
+                self.removed = False
+
+            def info(self, torrent_hash: str | None = None) -> list[dict[str, object]]:
+                if self.removed or torrent_hash not in (None, "black-clover-duplicate"):
+                    return []
+                return [info]
+
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return manifest
+
+            def delete(self, _torrent_hash: str, delete_files: bool) -> None:
+                assert delete_files is True
+                source.unlink()
+                self.removed = True
+
+        original_roots = (MODULE.ANIME_FINAL, MODULE.ANIME_STAGING)
+        original_rule_for = MODULE.rule_for
+        original_verify = MODULE.verify_media_integrity
+        original_sleep = MODULE.time.sleep
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = final_root, staging_root
+        clover_rule = MODULE.Rule(
+            "black_clover_s02", "anime_episode", staging_root, "Black Clover",
+            ("Black Clover",), 2, 12, year=2026, total=12,
+        )
+        MODULE.rule_for = lambda _client, _info, _source: clover_rule
+        MODULE.verify_media_integrity = MODULE.sha256_file
+        MODULE.time.sleep = lambda _seconds: None
+        try:
+            client = BlackCloverDuplicateQbt()
+            planned = MODULE.build_plan(client)
+            assert len(planned) == 1
+            row = planned[0]
+            assert row["action"] == "delete_qbt_duplicate" and row["status"] == "apply", row
+            assert Path(row["destination_dir"]).parent == final_root
+            assert row["merge_count"] == "12"
+            applied = MODULE.apply_rows(client, planned)
+            assert applied[0]["result"] == "deleted_qbt_duplicate_and_merged", applied[0]
+            destination = Path(row["destination_dir"])
+            assert not season.exists() and not source.exists() and client.removed
+            assert len(list(destination.glob("*.mkv"))) == 12
+            assert MODULE.verify_rows(client, planned, applied) == 0
+        finally:
+            MODULE.time.sleep = original_sleep
+            MODULE.verify_media_integrity = original_verify
+            MODULE.rule_for = original_rule_for
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = original_roots
 
     rows = [
         {"hash": "a1", "status": "apply"},

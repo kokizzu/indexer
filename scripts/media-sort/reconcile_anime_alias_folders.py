@@ -54,6 +54,14 @@ SPECS = (
         "source": "/media/kyz/sshflashtor/_as-new/Kikansha no Mahou wa Tokubetsu desu S01 [23-23of_w0]",
         "canonical": "/media/kyz/sshflashtor/_as-new/Kikansha no Mahou wa Tokubetsu desu, A Returners Magic Should Be Special S02 2026 [10of_w0]=check",
     },
+    {
+        "key": "black-clover-s02",
+        "season": 2,
+        "total": 12,
+        "display": "Black Clover",
+        "source": "/media/kyz/sshflashtor/_as-new/Black Clover S01 [181-182of_w0]",
+        "canonical": "/media/kyz/sshflashtor/_as-new/Black Clover S02 2026 [-9,11,179-180of_w0]=check",
+    },
 )
 
 
@@ -127,9 +135,29 @@ def choose_keeper(paths: list[Path], display: str) -> tuple[Path, list[Path]]:
     return keeper, [path for path in paths if path != keeper]
 
 
-def build_plan(specs: tuple[dict[str, Any], ...] = SPECS, qbt_infos: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def specs_for_run() -> tuple[dict[str, Any], ...]:
+    requested = {
+        value.strip()
+        for value in os.environ.get("MEDIA_SORT_ALIAS_KEYS", "").split(",")
+        if value.strip()
+    }
+    if not requested:
+        return SPECS
+    by_key = {spec["key"]: spec for spec in SPECS}
+    missing = requested - by_key.keys()
+    if missing:
+        raise ValueError(f"unknown alias reconciliation key(s): {', '.join(sorted(missing))}")
+    return tuple(spec for spec in SPECS if spec["key"] in requested)
+
+
+def build_plan(
+    specs: tuple[dict[str, Any], ...] | None = None,
+    qbt_infos: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     if qbt_infos is None:
         qbt_infos = sorter.QbtClient().info()
+    if specs is None:
+        specs = specs_for_run()
     records = []
     for spec in specs:
         source = Path(spec["source"])
@@ -206,29 +234,49 @@ def load_plan() -> dict[str, Any]:
     return json.loads(PLAN.read_text(encoding="utf-8"))
 
 
+def current_file_path(record: dict[str, Any], path: Path) -> Path:
+    source = Path(record["source"])
+    original_canonical = Path(record["canonical"])
+    destination_canonical = Path(record["destination"])
+    renamed_on_disk = record.get("renamed") or (
+        not original_canonical.exists() and destination_canonical.is_dir()
+    )
+    moved = {
+        item["source"]: item
+        for item in record["moves"]
+        if item["source"] in record.get("completed_moves", [])
+    }
+    move = moved.get(str(path))
+    if move:
+        path = Path(move["destination"])
+    canonical = destination_canonical if renamed_on_disk else original_canonical
+    if renamed_on_disk and path.is_relative_to(original_canonical):
+        path = canonical / path.relative_to(original_canonical)
+    elif renamed_on_disk and path.is_relative_to(source):
+        path = canonical / path.relative_to(source)
+    return path
+
+
 def current_matches(record: dict[str, Any]) -> None:
     source = Path(record["source"])
     original_canonical = Path(record["canonical"])
     destination_canonical = Path(record["destination"])
     renamed_on_disk = record.get("renamed") or (not original_canonical.exists() and destination_canonical.is_dir())
     canonical = destination_canonical if renamed_on_disk else original_canonical
-    moved = {item["source"]: item for item in record["moves"] if item["source"] in record["completed_moves"]}
     deleted = set(record["completed_deletes"])
     expected: set[str] = set()
     for item in record["inventory"]:
         original = Path(item["path"])
         if str(original) in deleted:
             continue
-        if str(original) in moved:
-            move = moved[str(original)]
-            path = Path(move["destination"])
+        if str(original) in record["completed_moves"]:
+            path = current_file_path(record, original)
+            move = next(move for move in record["moves"] if move["source"] == str(original))
             if not path.is_file() or path.stat().st_size != item["size"] or file_hash(path) != move["sha256"]:
                 raise ValueError(f"completed move is not present at its verified destination: {path}")
             expected.add(str(path))
             continue
-        path = original
-        if renamed_on_disk and path.is_relative_to(original_canonical):
-            path = canonical / path.relative_to(original_canonical)
+        path = current_file_path(record, original)
         if not path.is_file() or path.stat().st_size != item["size"] or path.stat().st_mtime_ns != item["mtime_ns"]:
             raise ValueError(f"planned file changed since inventory: {path}")
         expected.add(str(path))
@@ -248,7 +296,7 @@ def verify() -> None:
     for record in plan["records"]:
         current_matches(record)
         for keeper in record["keepers"]:
-            path = Path(keeper["path"])
+            path = current_file_path(record, Path(keeper["path"]))
             if any(sorter.qbt_owns_path(info, path) for info in qbt_infos):
                 raise ValueError(f"qB ownership appeared before verification: {path}")
             digest = verify_media_integrity(path)

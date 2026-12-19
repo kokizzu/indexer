@@ -2,6 +2,7 @@
 """Regression coverage for duplicate singleton anime season aliases."""
 
 import importlib.util
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -22,6 +23,16 @@ def write(path: Path, size: int) -> Path:
 
 
 def main() -> None:
+    previous_keys = os.environ.get("MEDIA_SORT_ALIAS_KEYS")
+    os.environ["MEDIA_SORT_ALIAS_KEYS"] = "black-clover-s02"
+    try:
+        assert [spec["key"] for spec in MODULE.specs_for_run()] == ["black-clover-s02"]
+    finally:
+        if previous_keys is None:
+            os.environ.pop("MEDIA_SORT_ALIAS_KEYS", None)
+        else:
+            os.environ["MEDIA_SORT_ALIAS_KEYS"] = previous_keys
+
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         canonical_tensei = root / "Tensei Kizoku S03 [11of_w0]=check"
@@ -60,6 +71,50 @@ def main() -> None:
         assert Path(kikansha["keepers"][0]["path"]).name.startswith("[ASW]")
         assert len(kikansha["losers"]) == 2 and len(kikansha["moves"]) == 1
         assert "11-11of12Ew0" in Path(kikansha["destination"]).name
+
+        canonical_black_clover = root / "Black Clover S02 2026 [-9,11,179-180of_w0]=check"
+        source_black_clover = root / "Black Clover S01 [181-182of_w0]"
+        for episode in range(171, 181):
+            write(canonical_black_clover / f"[SubsPlease] Black Clover - {episode} (480p).mkv", 200)
+        write(canonical_black_clover / "[Judas] Black Clover - S02E09.mkv", 500)
+        write(canonical_black_clover / "[Judas] Black Clover - S02E11.mkv", 600)
+        write(source_black_clover / "[SubsPlease] Black Clover - 181 (480p).mkv", 210)
+        write(source_black_clover / "[SubsPlease] Black Clover - 182 (480p).mkv", 220)
+        black_clover_spec = {
+            "key": "black-clover-s02",
+            "season": 2,
+            "total": 12,
+            "display": "Black Clover",
+            "source": str(source_black_clover),
+            "canonical": str(canonical_black_clover),
+        }
+        black_clover = MODULE.build_plan((black_clover_spec,), qbt_infos=[])["records"][0]
+        assert black_clover["episodes"] == list(range(1, 13))
+        assert Path(black_clover["destination"]).name == "Black Clover S02 2026 [12Ew0]=check"
+        assert [Path(item["path"]).name for item in black_clover["keepers"] if item["episode"] == 11] == [
+            "[SubsPlease] Black Clover - 181 (480p).mkv"
+        ]
+        assert [Path(item["path"]).name for item in black_clover["keepers"] if item["episode"] == 12] == [
+            "[SubsPlease] Black Clover - 182 (480p).mkv"
+        ]
+        assert [Path(item["path"]).name for item in black_clover["losers"]] == [
+            "[Judas] Black Clover - S02E11.mkv"
+        ]
+        assert len(black_clover["moves"]) == 2
+        for move in black_clover["moves"]:
+            Path(move["source"]).rename(Path(move["destination"]))
+            black_clover["completed_moves"].append(move["source"])
+        for loser in black_clover["losers"]:
+            Path(loser["path"]).unlink()
+            black_clover["completed_deletes"].append(loser["path"])
+        canonical_black_clover.rename(Path(black_clover["destination"]))
+        black_clover["renamed"] = True
+        source_black_clover.rmdir()
+        black_clover["source_removed"] = True
+        assert MODULE.current_file_path(
+            black_clover, Path(black_clover["keepers"][0]["path"])
+        ) == Path(black_clover["destination"]) / "[SubsPlease] Black Clover - 181 (480p).mkv"
+        MODULE.current_matches(black_clover)
 
         short_judas = root / "[Judas] Tensei Kizoku - S03E12.mkv"
         eligible = root / "[Judas] Tensei Kizoku Kantei Skill de Nariagaru As a Reincarnated Aristocrat Ill Use My Appraisal Skill to Rise in the World S03E12.mkv"

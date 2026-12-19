@@ -50,6 +50,12 @@ PREFERRED_GROUPS = {"ASW", "SubsPlease", "Trix", "Judas"}
 NON_JUDAS_PREFERRED = {"ASW", "SubsPlease", "Trix"}
 GLOBAL_ANIME_EPISODE_NUMBERING = (
     (
+        "black clover",
+        "Black Clover",
+        ((171, 182, 2, 170),),
+        12,
+    ),
+    (
         "tensei kizoku",
         "Tensei Kizoku, Kantei Skill de Nariagaru, As a Reincarnated Aristocrat Ill Use My Appraisal Skill to Rise in the World",
         ((1, 12, 1, 0), (13, 24, 2, 12), (25, 36, 3, 24)),
@@ -3498,18 +3504,52 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                     result["detail"] = f"keeper playability check failed; duplicate retained: {exc}"
                     results.append(result)
                     continue
+                merge_plan = row.get("merge_plan", "")
+                merge_sources = row.get("merge_sources", "")
+                if merge_plan:
+                    managed_paths = current_qbt_paths(client)
+                    managed_merge_source = next((
+                        root
+                        for root in filter(None, merge_sources.split(";"))
+                        if any(path_under(path, Path(root)) for path in managed_paths)
+                    ), None)
+                    if managed_merge_source is not None:
+                        result["detail"] = f"planned merge source is qB-managed at apply time: {managed_merge_source}"
+                        results.append(result)
+                        continue
+                    apply_merge_items(merge_plan, merge_sources)
+                    deleted_extras = delete_cleanup_entries(row.get("cleanup_extras", "[]"), client)
+                    if merge_sources:
+                        apply_merge_items("", merge_sources)
+                    merge_verified = True
+                    for item in filter(None, merge_plan.split("|")):
+                        _, source_text, destination_text = item.split("=>", 2)
+                        merge_verified = merge_verified and (
+                            not Path(source_text).exists() and Path(destination_text).is_file()
+                        )
+                    if not merge_verified:
+                        result["detail"] = "planned season-folder merge did not verify; qB duplicate retained"
+                        results.append(result)
+                        continue
                 client.delete(torrent_hash, True)
                 time.sleep(1)
                 if current_source.exists() or qbt_has_hash(client, torrent_hash):
                     result["detail"] = "delete verification failed"
                     results.append(result)
                     continue
-                deleted_extras = delete_cleanup_entries(row.get("cleanup_extras", "[]"), client)
-                result["result"] = "deleted_qbt_and_file"
-                result["detail"] = (
-                    f"exact planned duplicate removed with qB deleteFiles=true; "
-                    f"{len(deleted_extras)} larger library duplicate(s) removed"
-                )
+                if merge_plan:
+                    result["result"] = "deleted_qbt_duplicate_and_merged"
+                    result["detail"] = (
+                        f"exact qB duplicate removed; merged {row['merge_count']} planned season file(s) "
+                        f"and removed {len(deleted_extras)} verified duplicate(s)"
+                    )
+                else:
+                    deleted_extras = delete_cleanup_entries(row.get("cleanup_extras", "[]"), client)
+                    result["result"] = "deleted_qbt_and_file"
+                    result["detail"] = (
+                        f"exact planned duplicate removed with qB deleteFiles=true; "
+                        f"{len(deleted_extras)} larger library duplicate(s) removed"
+                    )
                 results.append(result)
                 continue
 
@@ -3860,6 +3900,12 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
             keeper = Path(row.get("cleanup_path") or "")
             if not keeper.is_file() and str(keeper) in moved_paths:
                 keeper = Path(moved_paths[str(keeper)])
+            if not keeper.is_file() and row.get("merge_plan"):
+                for item in filter(None, row["merge_plan"].split("|")):
+                    mode, source_text, destination_text = item.split("=>", 2)
+                    if mode == "move" and source_text == str(row.get("cleanup_path") or ""):
+                        keeper = Path(destination_text)
+                        break
             try:
                 keeper_ok = keeper.is_file() and verify_media_integrity(keeper) is not None
             except Exception:
@@ -3874,6 +3920,17 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
                     not Path(path).exists()
                     for path in json.loads(row.get("batch_cleanup_dirs") or "[]")
                 )
+                for item in filter(None, row.get("merge_plan", "").split("|")):
+                    mode, source_text, destination_text = item.split("=>", 2)
+                    source_path = Path(source_text)
+                    destination_path = Path(destination_text)
+                    ok = ok and not source_path.exists() and destination_path.is_file()
+                ok = ok and all(
+                    not Path(path).exists()
+                    for path in filter(None, row.get("merge_sources", "").split(";"))
+                )
+                if row.get("merge_plan"):
+                    ok = ok and result.get("result") == "deleted_qbt_duplicate_and_merged"
             except Exception:
                 ok = False
         elif row.get("batch_members") and row["batch_members"] != "[]":
