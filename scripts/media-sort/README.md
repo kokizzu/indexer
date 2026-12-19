@@ -9,7 +9,7 @@ directory; generated logs are ignored by the repository.
 One local comparison helper contains a machine-specific media path and is kept
 in the checkout but excluded from Git. Do not execute it.
 
-The former workstation movie-ops tree is being relocated to
+The former workstation movie-ops tree now lives at
 `state/media-sort/legacy-movie-ops/`. This local archive is already covered by
 the ignored `state/media-sort/` path; current maintained tools live in
 `scripts/media-sort/` and its Makefile targets.
