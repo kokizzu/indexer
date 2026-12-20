@@ -82,6 +82,13 @@ GLOBAL_ANIME_EPISODE_NUMBERING = (
         ((1, 12, 1, 0),),
         12,
     ),
+    (
+        "yowaki max",
+        "Even Though I'm a Super Timid Noble Girl, I Accepted the Bet From My Cunning Fiance, "
+        "Yowaki Max Reijou nanoni, Ratsuwan Konyakusha-sama no Kake ni Notte Shimatta",
+        ((1, 12, 1, 0),),
+        12,
+    ),
 )
 
 
@@ -516,6 +523,11 @@ def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
         (
             "ojisan wa kawaii mono ga osuki",
             "Ojisan wa Kawaii Mono ga Osuki, Uncle's Obsession with Cute Things",
+        ),
+        (
+            "yowaki max",
+            "Even Though I'm a Super Timid Noble Girl, I Accepted the Bet From My Cunning Fiance, "
+            "Yowaki Max Reijou nanoni, Ratsuwan Konyakusha-sama no Kake ni Notte Shimatta",
         ),
         ("red river", "Red River, Sora wa Akai Kawa no Hotori"),
         ("vlad love", "Vlad Love"),
@@ -1080,8 +1092,9 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
         display, aliases, season, episode, total = mapped_global
         year_match = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", name)
         year = int(year_match.group(0)) if year_match else None
+        key = "yowaki_max_s01" if "Yowaki Max Reijou nanoni" in aliases else "verified_global_anime_episode"
         return Rule(
-            "verified_global_anime_episode",
+            key,
             "anime_episode",
             ANIME_STAGING,
             display,
@@ -2305,7 +2318,7 @@ def destination_for(
     elif eastern_complete:
         target_root = EASTERN_FINAL
     display = rule.display
-    if old and rule.key not in {"vertex_force_s01", "superman_and_lois"}:
+    if old and rule.key not in {"vertex_force_s01", "superman_and_lois", "yowaki_max_s01"}:
         season_matches = list(re.finditer(rf"\sS0*{rule.season}(?=\D|$)", old.name, re.IGNORECASE))
         if season_matches:
             season_match = season_matches[-1]

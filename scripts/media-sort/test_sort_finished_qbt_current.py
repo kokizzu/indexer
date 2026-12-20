@@ -55,6 +55,13 @@ def main() -> None:
     assert uncle_ep12[2:] == (1, 12, 12)
     assert any("Uncle's Obsession with Cute Things" in alias for alias in uncle_ep12[1])
 
+    yowaki_ep12 = MODULE.global_anime_episode(
+        "[ASW] Yowaki Max - 12 [1080p HEVC][6EE897E6].mkv"
+    )
+    assert yowaki_ep12 is not None
+    assert yowaki_ep12[2:] == (1, 12, 12)
+    assert yowaki_ep12[1][0].startswith("Even Though I'm a Super Timid Noble Girl")
+
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp)
         old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
@@ -75,6 +82,35 @@ def main() -> None:
             assert existing == set(range(1, 12))
             assert rename_from == existing_dir
             assert target == MODULE.ANIME_FINAL / "VERTEX FORCE, Bātekkusu Fōsu S01 2026 [12Ew0]=check", target
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL = base / "_as"
+        MODULE.ANIME_STAGING = base / "_as-new"
+        MODULE.ANIME_FINAL.mkdir()
+        MODULE.ANIME_STAGING.mkdir()
+        existing_dir = MODULE.ANIME_STAGING / (
+            "Yowaki Max Reijou nanoni, Ratsuwan Konyakusha-sama no Kake ni Notte Shimatta, "
+            "Even Though I'm a Super Timid Noble Girl, I Accepted the Bet From My Cunning Fiance "
+            "S01 2026 [11of_w0]=check"
+        )
+        existing_dir.mkdir()
+        for episode in range(1, 12):
+            (existing_dir / f"[ASW] Yowaki Max - {episode:02d} [1080p HEVC].mkv").write_bytes(b"episode")
+        source = MODULE.ANIME_STAGING / "[ASW] Yowaki Max - 12 [1080p HEVC].mkv"
+        try:
+            rule = MODULE.rule_for(None, {"name": source.name}, source)
+            assert rule is not None and rule.total == 12 and rule.episode == 12, rule
+            assert rule.key == "yowaki_max_s01", rule
+            target, _, rename_from, existing, _ = MODULE.destination_for(rule, source)
+            assert existing == set(range(1, 12))
+            assert rename_from == existing_dir
+            assert target.parent == MODULE.ANIME_FINAL, target
+            assert target.name.startswith("Even Though I'm a Super Timid Noble Girl"), target
+            assert target.name.endswith("[12Ew0]=check"), target
         finally:
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
 
