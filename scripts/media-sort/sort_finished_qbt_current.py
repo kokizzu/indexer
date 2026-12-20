@@ -2249,7 +2249,12 @@ def destination_for(
     if old and rule.key != "vertex_force_s01":
         season_matches = list(re.finditer(rf"\sS0*{rule.season}(?=\D|$)", old.name, re.IGNORECASE))
         if season_matches:
-            display = old.name[:season_matches[-1].start()].strip()
+            season_match = season_matches[-1]
+            trailing_title = norm(old.name[season_match.end():])
+            if any(norm(alias) and norm(alias) in trailing_title for alias in rule.aliases):
+                display = ", ".join(rule.aliases)
+            else:
+                display = old.name[:season_match.start()].strip()
     marker = format_episode_marker(all_eps, watch_state=watch_state, total=total)
     target = target_root / f"{display} S{rule.season:02d}{year_suffix} {marker}{suffix}"
     if old == target:

@@ -121,8 +121,8 @@ def main() -> None:
         for root in roots.values():
             root.mkdir()
         slime = roots["ANIME_FINAL"] / (
-            "Tensei Shitara Slime Datta Ken, That Time I Got Reincarnated as a Slime "
-            "S01 [12of24Ew0]"
+            "Tensei Shitara Slime Datta Ken S01, That Time I Got Reincarnated as a Slime "
+            "[12of24Ew0]"
         )
         slime.mkdir()
         for episode in range(1, 13):
@@ -152,6 +152,9 @@ def main() -> None:
             assert episodes == set(range(1, 13))
             assert merge_sources == []
             assert target.parent == roots["ANIME_FINAL"]
+            assert target.name.startswith(
+                "That Time I Got Reincarnated as a Slime, Tensei Shitara Slime Datta Ken S01"
+            )
             assert "13of24Ew0" in target.name
         finally:
             MODULE.existing_season_folders.cache_clear()
