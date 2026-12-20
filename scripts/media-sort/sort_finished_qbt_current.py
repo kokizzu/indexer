@@ -4155,10 +4155,11 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
                     source_path = Path(source_text)
                     destination_path = Path(destination_text)
                     ok = ok and not source_path.exists() and destination_path.is_file()
-                ok = ok and all(
-                    not Path(path).exists()
-                    for path in filter(None, row.get("merge_sources", "").split(";"))
-                )
+                if row.get("merge_plan"):
+                    ok = ok and all(
+                        not Path(path).exists()
+                        for path in filter(None, row.get("merge_sources", "").split(";"))
+                    )
                 if row.get("merge_plan"):
                     ok = ok and result.get("result") == "deleted_qbt_duplicate_and_merged"
             except Exception:

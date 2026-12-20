@@ -1701,6 +1701,10 @@ def main() -> None:
         root = Path(temp)
         removed_source = root / "large-1080p.mkv"
         old_keeper_path = root / "small-720p.mkv"
+        sibling_dir = root / "season-22"
+        sibling_dir.mkdir()
+        sibling_episode = sibling_dir / "episode-22.mkv"
+        sibling_episode.write_bytes(b"different verified episode")
         moved_keeper_path = root / "Let's Make a Deal S18 2026 [60-60of_w0]" / old_keeper_path.name
         moved_keeper_path.parent.mkdir()
         moved_keeper_path.write_bytes(b"verified smaller keeper")
@@ -1717,6 +1721,7 @@ def main() -> None:
             "qbt_name": "Let's Make a Deal 1080p duplicate",
             "source": str(removed_source),
             "cleanup_path": str(old_keeper_path),
+            "merge_sources": str(sibling_dir),
             "cleanup_extras": "[]",
         }
         keeper_result = {
@@ -1731,10 +1736,12 @@ def main() -> None:
             assert MODULE.verify_rows(AbsentQbt(), [delete_row], [keeper_result]) == 0, {
                 "source_exists": removed_source.exists(),
                 "keeper_exists": moved_keeper_path.is_file(),
+                "unmerged_sibling_exists": sibling_dir.exists(),
                 "moved_paths_key": str(old_keeper_path),
                 "keeper_source": keeper_result["source"],
                 "keeper_result": keeper_result["result"],
             }
+            assert sibling_episode.read_bytes() == b"different verified episode"
         finally:
             MODULE.verify_media_integrity = old_verify
 
