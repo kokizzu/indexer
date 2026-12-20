@@ -477,6 +477,7 @@ def global_anime_season_total(name: str, season: int) -> int | None:
 def display_title(name: str) -> str:
     text = re.sub(r"^\s*(?:\[[^]]*\]\s*)+", "", name)
     text = text.replace(".", " ").replace("_", " ")
+    text = re.sub(r"\[\s*(S\d{1,3})\s*\]", r" \1 ", text, flags=re.IGNORECASE)
     episode_match = re.search(r"S\d{1,3}\s*E\d{1,4}", text, flags=re.IGNORECASE)
     if episode_match:
         text = text[: episode_match.start()]

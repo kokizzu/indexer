@@ -228,6 +228,48 @@ def main() -> None:
         finally:
             MODULE.ANIME_STAGING = original_staging
     with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        eastern_final = base / "_es"
+        eastern_staging = base / "_es2sort"
+        eastern_final.mkdir()
+        eastern_staging.mkdir()
+        existing = eastern_final / "Family Matters S01, Gajokgyehoek 2024 [6Ew0]"
+        nested = existing / "Family Matters [S01] (2024) WEB-DL 1080p"
+        nested.mkdir(parents=True)
+        for episode in range(1, 7):
+            (nested / f"Family Matters S01E{episode:02d}.mkv").write_bytes(b"episode")
+        alias_file = base / "data" / "media-sort" / "asnew_title_alias_manual.tsv"
+        alias_file.parent.mkdir(parents=True)
+        alias_file.write_text(
+            "alias\tcanonical_title\tseason\tenglish_title\tmapping_type\tepisode_offset\tnote\tactive\n"
+            "Family Matters\tFamily Matters, Gajokgyehoek\t1\tFamily Matters\talias_append\t\t"
+            "Existing bilingual S01 folder\tyes\n",
+            encoding="utf-8",
+        )
+        original_roots = {
+            "EASTERN_FINAL": MODULE.EASTERN_FINAL,
+            "EASTERN_STAGING": MODULE.EASTERN_STAGING,
+            "REPO": MODULE.REPO,
+        }
+        MODULE.EASTERN_FINAL = eastern_final
+        MODULE.EASTERN_STAGING = eastern_staging
+        MODULE.REPO = base
+        try:
+            info = {"name": "Family Matters [S01] (2024) WEB-DL 1080p"}
+            source = nested / "Family Matters S01E01.mkv"
+            family_rule = MODULE.contextual_staging_rule(info, source, str(info["name"]))
+            assert family_rule is not None and family_rule.display == "Family Matters", family_rule
+            family_rule = MODULE.expand_manual_rule_aliases(family_rule)
+            assert family_rule.aliases == ("Family Matters", "Gajokgyehoek"), family_rule
+            target, _, rename_from, episodes, _ = MODULE.destination_for(family_rule, source)
+            assert rename_from == existing
+            assert episodes == set(range(1, 7))
+            assert target.parent == eastern_final
+            assert target.name.startswith("Family Matters, Gajokgyehoek S01 2024 "), target
+        finally:
+            for name, value in original_roots.items():
+                setattr(MODULE, name, value)
+    with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         roots = {
             "ANIME_FINAL": root / "_as",
