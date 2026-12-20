@@ -30,6 +30,29 @@ def main() -> None:
     assert black_clover_182 is not None
     assert black_clover_182[2:] == (2, 12, 12)
 
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL = base / "_as"
+        MODULE.ANIME_STAGING = base / "_as-new"
+        MODULE.ANIME_FINAL.mkdir()
+        MODULE.ANIME_STAGING.mkdir()
+        existing_dir = MODULE.ANIME_STAGING / "VERTEX FORCE S01 2026 [11of_w0]=check"
+        existing_dir.mkdir()
+        for episode in range(1, 12):
+            (existing_dir / f"[SubsPlease] VERTEX FORCE - {episode:02d} (480p).mkv").write_bytes(b"episode")
+        source = MODULE.ANIME_STAGING / "[SubsPlease] VERTEX FORCE - 12 (480p).mkv"
+        try:
+            rule = MODULE.rule_for(None, {"name": source.name}, source)
+            assert rule is not None and rule.key == "vertex_force_s01", rule
+            assert rule.total == 12 and rule.episode == 12 and "Bātekkusu Fōsu" in rule.aliases, rule
+            target, _, rename_from, existing, _ = MODULE.destination_for(rule, source)
+            assert existing == set(range(1, 12))
+            assert rename_from == existing_dir
+            assert target == MODULE.ANIME_FINAL / "VERTEX FORCE, Bātekkusu Fōsu S01 2026 [12Ew0]=check", target
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+
     class ManagedPathQbt:
         @staticmethod
         def info() -> list[dict[str, object]]:
@@ -606,6 +629,7 @@ def main() -> None:
                 ({"hash": "megusta", "name": cross_group_files[2].name}, cross_group_files[2]),
             ]
             original_rule_for = MODULE.rule_for
+            original_destination_for = MODULE.destination_for
             try:
                 MODULE.rule_for = lambda _client, _info, _path: MODULE.Rule(
                     "same-episode", "anime_episode", root, "Sample Series", ("Sample Series",), 1, 1
@@ -633,6 +657,34 @@ def main() -> None:
 
                 MODULE.rule_for = distinct_title_rules
                 assert MODULE.qbt_episode_duplicate_losers(unrelated_infos) == {}
+
+                route_files = [
+                    root / "[ToonsHub] Alpha Story S01E03.mkv",
+                    root / "[ToonsHub] Beta Story S01E03.mkv",
+                ]
+                route_files[0].write_bytes(bytes(100))
+                route_files[1].write_bytes(bytes(200))
+                route_infos = [
+                    ({"hash": "route-small", "name": route_files[0].name}, route_files[0]),
+                    ({"hash": "route-large", "name": route_files[1].name}, route_files[1]),
+                ]
+
+                def route_identity_rules(_client, _info, path):
+                    title = "Alpha Story" if "Alpha" in path.name else "Beta Story"
+                    return MODULE.Rule("route-key", "anime_episode", root, title, (title,), 1, 3)
+
+                MODULE.rule_for = route_identity_rules
+                MODULE.destination_for = lambda _rule, _source: (
+                    root / "Canonical Shared S01 [3-3of_w0]",
+                    root / "Canonical Shared S01 [3-3of_w0]",
+                    None,
+                    set(),
+                    [],
+                )
+                assert MODULE.qbt_episode_duplicate_losers(route_infos) == {
+                    "route-large": route_files[0],
+                }
+                MODULE.destination_for = original_destination_for
 
                 edition_files = [
                     root / "[ToonsHub] Sample Series S01E01 UNCENSORED.mkv",
@@ -1144,6 +1196,12 @@ def main() -> None:
         winner, keeper, _ = MODULE.choose_episode_keeper("Judas", 200, [trix])
         assert (winner, keeper) == ("existing", trix)
 
+        unlabeled_judas = Path(temp) / "[Judas] Kanotomo - S01E01.mkv"
+        unlabeled_judas.write_bytes(bytes(71))
+        assert MODULE.choose_episode_keeper(
+            "ToonHub", 282, [unlabeled_judas], "My.Girlfriends.Friend.S01E01.UNCENSORED.REPACK.mkv",
+        ) == ("source", None, [])
+
         version_1 = Path(temp) / "[SubsPlease] Example - 01 (480p).mkv"
         version_2 = Path(temp) / "[SubsPlease] Example - 01v2 (480p).mkv"
         version_1.write_bytes(bytes(100))
@@ -1338,6 +1396,7 @@ def main() -> None:
                 MODULE.verify_media_integrity = original_integrity_check
         finally:
             MODULE.rule_for = original_rule_for
+            MODULE.destination_for = original_destination_for
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = original_roots
 
     with tempfile.TemporaryDirectory() as temp:

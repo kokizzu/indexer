@@ -1002,6 +1002,22 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
             total=24,
         )
 
+    if "vertex force" in lower:
+        loose = parsed or parse_season_episode(source.name) or loose_episode(name) or loose_episode(source.name)
+        if loose is not None:
+            aliases = ("VERTEX FORCE", "Bātekkusu Fōsu")
+            return Rule(
+                "vertex_force_s01",
+                "anime_episode",
+                ANIME_STAGING,
+                ", ".join(aliases),
+                aliases,
+                1,
+                loose[1],
+                year=2026,
+                total=12,
+            )
+
     mapped_global = global_anime_episode(name) or global_anime_episode(source.name)
     if mapped_global is not None and (
         parsed is None
@@ -1630,6 +1646,23 @@ def choose_episode_keeper(
     source_group: str, source_size: int, existing: list[Path], source_name: str = ""
 ) -> tuple[str, Path | None, list[Path]]:
     """Choose a canonical copy and return all existing files that should lose."""
+    source_edition = release_edition_status(source_name)
+    explicitly_uncensored = [
+        path for path in existing if release_edition_status(f"{path.name} {path.parent.name}") == "uncensored"
+    ]
+    if source_edition == "uncensored" and not explicitly_uncensored:
+        return "source", None, [
+            path for path in existing
+            if release_edition_status(f"{path.name} {path.parent.name}") == "censored"
+        ]
+    if source_edition != "uncensored" and explicitly_uncensored:
+        preferred_uncensored = [
+            path for path in explicitly_uncensored if group_of(path.name) in PREFERRED_GROUPS
+        ]
+        pool = preferred_uncensored or explicitly_uncensored
+        keeper = min(pool, key=lambda path: (path.stat().st_size, str(path).casefold()))
+        return "existing", keeper, []
+
     by_group: dict[str, list[Path]] = {}
     for path in existing:
         by_group.setdefault(group_of(path.name), []).append(path)
@@ -1682,6 +1715,14 @@ def choose_episode_keeper(
     return "existing", keeper, [path for path in existing if path != keeper]
 
 
+def release_edition_status(name: str) -> str:
+    if re.search(r"(?i)(?:^|[^a-z0-9])uncensored(?:$|[^a-z0-9])", name):
+        return "uncensored"
+    if re.search(r"(?i)(?:^|[^a-z0-9])censored(?:$|[^a-z0-9])|=cen(?:$|[^a-z0-9])", name):
+        return "censored"
+    return "unknown"
+
+
 def choose_existing_episode_keeper(existing: list[Path]) -> tuple[Path, list[Path]]:
     """Choose one established keeper across detached copies of the same episode."""
     if not existing:
@@ -1721,12 +1762,7 @@ def choose_qbt_episode_keeper(
 
     def edition_status(candidate: tuple[dict[str, Any], Path, str]) -> str:
         source = candidate[1]
-        labels = f"{source.stem} {source.parent.name}"
-        if re.search(r"(?i)(?:^|[^a-z0-9])uncensored(?:$|[^a-z0-9])", labels):
-            return "uncensored"
-        if re.search(r"(?i)(?:^|[^a-z0-9])censored(?:$|[^a-z0-9])|=cen(?:$|[^a-z0-9])", labels):
-            return "censored"
-        return "unknown"
+        return release_edition_status(f"{source.stem} {source.parent.name}")
 
     statuses = {edition_status(candidate) for candidate in candidates}
     if "uncensored" in statuses and "censored" in statuses:
@@ -1931,7 +1967,7 @@ def qbt_episode_duplicate_losers(
     candidates: list[tuple[dict[str, Any], Path]], client: QbtClient | None = None
 ) -> dict[str, Path]:
     """Select one playable qB copy for exact title/season/episode aliases."""
-    grouped: list[list[tuple[dict[str, Any], Path, str, Rule, frozenset[str]]]] = []
+    grouped: list[list[tuple[dict[str, Any], Path, str, Rule, frozenset[str], str]]] = []
     for info, source in candidates:
         if not source.is_file():
             continue
@@ -1952,7 +1988,11 @@ def qbt_episode_duplicate_losers(
         title_keys = episode_rule_title_keys(rule)
         if not title_keys:
             continue
-        candidate = (info, source, group_of(str(info.get("name") or source.name)), rule, title_keys)
+        try:
+            route_key = str(destination_for(rule, source)[0]).casefold()
+        except (OSError, ValueError):
+            route_key = ""
+        candidate = (info, source, group_of(str(info.get("name") or source.name)), rule, title_keys, route_key)
         matches = [
             episode_group for episode_group in grouped
             if all(
@@ -1962,7 +2002,10 @@ def qbt_episode_duplicate_losers(
                 and (item[3].year is None or rule.year is None or item[3].year == rule.year)
                 for item in episode_group
             )
-            and title_keys.intersection(set.intersection(*(set(item[4]) for item in episode_group)))
+            and (
+                title_keys.intersection(set.intersection(*(set(item[4]) for item in episode_group)))
+                or (route_key and all(item[5] == route_key for item in episode_group))
+            )
         ]
         if not matches:
             grouped.append([candidate])
@@ -1971,7 +2014,8 @@ def qbt_episode_duplicate_losers(
         common_keys = set(title_keys)
         for episode_group in matches:
             common_keys.intersection_update(set.intersection(*(set(item[4]) for item in episode_group)))
-        if not common_keys:
+        all_same_route = bool(route_key) and all(item[5] == route_key for item in combined)
+        if not common_keys and not all_same_route:
             grouped.append([candidate])
             continue
         combined.append(candidate)
@@ -1983,7 +2027,7 @@ def qbt_episode_duplicate_losers(
         if len(members) < 2:
             continue
         playable: list[tuple[dict[str, Any], Path, str]] = []
-        for info, source, group, _, _ in members:
+        for info, source, group, _, _, _ in members:
             try:
                 verify_media_integrity(source)
             except Exception:
@@ -1992,7 +2036,7 @@ def qbt_episode_duplicate_losers(
         keeper_path = choose_qbt_episode_keeper(playable)
         if keeper_path is None:
             continue
-        for info, source, _, _, _ in members:
+        for info, source, _, _, _, _ in members:
             if source != keeper_path:
                 torrent_hash = str(info.get("hash") or "").lower()
                 if torrent_hash:
@@ -2202,7 +2246,7 @@ def destination_for(
     elif eastern_complete:
         target_root = EASTERN_FINAL
     display = rule.display
-    if old:
+    if old and rule.key != "vertex_force_s01":
         season_matches = list(re.finditer(rf"\sS0*{rule.season}(?=\D|$)", old.name, re.IGNORECASE))
         if season_matches:
             display = old.name[:season_matches[-1].start()].strip()
