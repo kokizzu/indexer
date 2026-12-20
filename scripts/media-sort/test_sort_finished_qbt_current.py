@@ -19,6 +19,24 @@ SPEC.loader.exec_module(MODULE)
 
 
 def main() -> None:
+    keeper_move = {
+        "action": "move_remove_qbt",
+        "hash": "keeper",
+        "source": "/library/keeper.mkv",
+    }
+    duplicate_delete = {
+        "action": "delete_qbt_duplicate",
+        "hash": "duplicate",
+        "cleanup_path": "/library/keeper.mkv",
+    }
+    unrelated_move = {
+        "action": "move_remove_qbt",
+        "hash": "unrelated",
+        "source": "/library/unrelated.mkv",
+    }
+    ordered_apply_rows = MODULE.order_apply_rows([keeper_move, unrelated_move, duplicate_delete])
+    assert [row["hash"] for row in ordered_apply_rows] == ["duplicate", "keeper", "unrelated"]
+
     black_clover_181 = MODULE.global_anime_episode(
         "[SubsPlease] Black Clover - 181 (480p) [hash].mkv"
     )

@@ -3527,9 +3527,29 @@ def apply_qbt_batch_duplicate(
     return keeper_receipts
 
 
+def order_apply_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Delete duplicates before moving a qB keeper referenced by their frozen cleanup path."""
+    moving_sources = {
+        str(Path(row["source"]))
+        for row in rows
+        if row.get("action") == "move_remove_qbt" and row.get("source")
+    }
+    indexed = list(enumerate(rows))
+    indexed.sort(
+        key=lambda item: (
+            0
+            if item[1].get("action") == "delete_qbt_duplicate"
+            and item[1].get("cleanup_path") in moving_sources
+            else 1,
+            item[0],
+        )
+    )
+    return [row for _, row in indexed]
+
+
 def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, str]]:
     results: list[dict[str, str]] = []
-    eligible = [row for row in rows if row.get("status") == "apply"]
+    eligible = order_apply_rows([row for row in rows if row.get("status") == "apply"])
     for index, row in enumerate(eligible, 1):
         result = dict(row)
         result["result"] = "error"
