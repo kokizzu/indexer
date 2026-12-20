@@ -70,6 +70,35 @@ def file_hash(path: Path) -> str:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
+def qbt_owns_path(
+    info: dict[str, Any], target: Path, qbt_client: sorter.QbtClient | None = None,
+) -> bool:
+    content = Path(str(info.get("content_path") or ""))
+    if not content.is_absolute():
+        return False
+    if target.resolve() == content.resolve() or sorter.path_under(content, target):
+        return True
+    if "files" not in info:
+        if qbt_client is None:
+            return sorter.qbt_owns_path(info, target)
+        info["files"] = qbt_client.files(str(info.get("hash") or ""))
+    for item in info["files"]:
+        try:
+            if int(item.get("priority", 0)) <= 0:
+                continue
+        except (TypeError, ValueError):
+            continue
+        relative = Path(str(item.get("name") or ""))
+        if relative.is_absolute() or ".." in relative.parts:
+            continue
+        member = content / relative
+        if not sorter.path_under(member, content):
+            continue
+        if sorter.path_under(target, member) or sorter.path_under(member, target):
+            return True
+    return False
+
+
 def snapshot(path: Path, episode: int, group: str, include_hash: bool = False) -> dict[str, Any]:
     stat = path.stat()
     result = {
@@ -166,8 +195,10 @@ def build_plan(
     specs: tuple[dict[str, Any], ...] | None = None,
     qbt_infos: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    qbt_client = None
     if qbt_infos is None:
-        qbt_infos = sorter.QbtClient().info()
+        qbt_client = sorter.QbtClient()
+        qbt_infos = qbt_client.info()
     if specs is None:
         specs = specs_for_run()
     records = []
@@ -198,7 +229,7 @@ def build_plan(
             if item["episode"] in source_episodes:
                 path = Path(item["path"])
                 candidates[item["path"]] = snapshot(path, item["episode"], item["group"], include_hash=True)
-                if any(sorter.qbt_owns_path(info, path) for info in qbt_infos):
+                if any(qbt_owns_path(info, path, qbt_client) for info in qbt_infos):
                     raise ValueError(f"qB manages detached reconciliation candidate: {path}")
 
         keepers = []
@@ -303,13 +334,14 @@ def verify() -> None:
     if not receipts_db.is_absolute():
         receipts_db = REPO / receipts_db
     receipts_db = receipts_db / "receipts.sqlite"
-    qbt_infos = sorter.QbtClient().info()
+    qbt_client = sorter.QbtClient()
+    qbt_infos = qbt_client.info()
     verified: dict[str, str] = dict(plan.get("verified_keepers", {}))
     for record in plan["records"]:
         current_matches(record)
         for keeper in record["keepers"]:
             path = current_file_path(record, Path(keeper["path"]))
-            if any(sorter.qbt_owns_path(info, path) for info in qbt_infos):
+            if any(qbt_owns_path(info, path, qbt_client) for info in qbt_infos):
                 raise ValueError(f"qB ownership appeared before verification: {path}")
             digest = verify_media_integrity(path)
             if digest != keeper["sha256"]:
@@ -335,11 +367,12 @@ def apply() -> None:
     plan = load_plan()
     if not plan.get("verified_keepers"):
         raise ValueError("verify the frozen plan before apply")
-    qbt_infos = sorter.QbtClient().info()
+    qbt_client = sorter.QbtClient()
+    qbt_infos = qbt_client.info()
     for record_index, record in enumerate(plan["records"]):
         current_matches(record)
         for item in record["candidates"].values():
-            if any(sorter.qbt_owns_path(info, Path(item["path"])) for info in qbt_infos):
+            if any(qbt_owns_path(info, Path(item["path"]), qbt_client) for info in qbt_infos):
                 raise ValueError(f"qB ownership appeared before apply: {item['path']}")
         for keeper in record["keepers"]:
             if plan["verified_keepers"].get(keeper["path"]) != keeper["sha256"]:
@@ -396,8 +429,10 @@ def build_marker_plan(
     focus_episode: int = 24,
     qbt_infos: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    qbt_client = None
     if qbt_infos is None:
-        qbt_infos = sorter.QbtClient().info()
+        qbt_client = sorter.QbtClient()
+        qbt_infos = qbt_client.info()
     if not folder.is_dir():
         raise FileNotFoundError(folder)
     files = sorter.iter_videos(folder)
@@ -408,11 +443,13 @@ def build_marker_plan(
         if episode is None or episode in by_episode:
             raise ValueError(f"missing or duplicate episode identity in {folder}: {path}")
         by_episode[episode] = path
-        if any(sorter.qbt_owns_path(info, path) for info in qbt_infos):
+        if any(qbt_owns_path(info, path, qbt_client) for info in qbt_infos):
             raise ValueError(f"qB manages marker-reconciliation file: {path}")
         inventory.append(snapshot(path, episode, sorter.group_of(path.name)))
-    if set(by_episode) != set(range(1, total + 1)):
-        raise ValueError(f"actual episode set is not complete 1-{total}: {sorted(by_episode)}")
+    if not by_episode or min(by_episode) < 1 or max(by_episode) > total:
+        raise ValueError(f"actual episode set is outside 1-{total}: {sorted(by_episode)}")
+    if focus_episode not in by_episode:
+        raise ValueError(f"focus episode {focus_episode} is not present: {sorted(by_episode)}")
     focus = by_episode[focus_episode]
     marker_total, watch_state, suffix = sorter.folder_marker_metadata(folder.name)
     marker = sorter.format_episode_marker(by_episode, watch_state=watch_state, total=total)
@@ -432,6 +469,14 @@ def build_marker_plan(
         "verified_hash": "",
         "renamed": False,
     }
+
+
+def parse_marker_plan_args(argv: list[str]) -> tuple[Path, int, int, int]:
+    if len(argv) == 2 and argv[1] == "marker-plan":
+        return MARKER_FOLDER, 1, 24, 24
+    if len(argv) == 6 and argv[1] == "marker-plan":
+        return Path(argv[2]), int(argv[3]), int(argv[4]), int(argv[5])
+    raise ValueError("marker-plan expects either no arguments or FOLDER SEASON TOTAL FOCUS_EPISODE")
 
 
 def current_marker_matches(plan: dict[str, Any]) -> None:
@@ -471,8 +516,9 @@ def verify_marker() -> None:
                or "english" in str(stream.get("tags", {}).get("title", "")).lower()]
     if not english:
         raise ValueError(f"no explicitly tagged English subtitle stream: {focus_path}")
-    qbt_infos = sorter.QbtClient().info()
-    if any(sorter.qbt_owns_path(info, focus_path) for info in qbt_infos):
+    qbt_client = sorter.QbtClient()
+    qbt_infos = qbt_client.info()
+    if any(qbt_owns_path(info, focus_path, qbt_client) for info in qbt_infos):
         raise ValueError(f"qB ownership appeared during marker verification: {focus_path}")
     plan["verified_hash"] = digest
     atomic_json(MARKER_PLAN, plan)
@@ -484,9 +530,10 @@ def apply_marker() -> None:
     if plan.get("verified_hash") != plan["focus"]["sha256"]:
         raise ValueError("verify the focused episode before changing the marker")
     current_marker_matches(plan)
-    qbt_infos = sorter.QbtClient().info()
+    qbt_client = sorter.QbtClient()
+    qbt_infos = qbt_client.info()
     for item in plan["inventory"]:
-        if any(sorter.qbt_owns_path(info, Path(item["path"])) for info in qbt_infos):
+        if any(qbt_owns_path(info, Path(item["path"]), qbt_client) for info in qbt_infos):
             raise ValueError(f"qB ownership appeared before marker rename: {item['path']}")
     old, new = Path(plan["folder"]), Path(plan["destination"])
     if old != new and not plan.get("renamed"):
@@ -502,8 +549,9 @@ def apply_marker() -> None:
 
 def main(argv: list[str]) -> int:
     modes = {"plan", "verify", "apply", "marker-plan", "marker-verify", "marker-apply"}
-    if len(argv) != 2 or argv[1] not in modes:
-        print("usage: reconcile_anime_alias_folders.py plan|verify|apply|marker-plan|marker-verify|marker-apply", file=sys.stderr)
+    marker_plan_args = len(argv) == 6 and argv[1] == "marker-plan"
+    if len(argv) < 2 or argv[1] not in modes or (len(argv) != 2 and not marker_plan_args):
+        print("usage: reconcile_anime_alias_folders.py plan|verify|apply|marker-plan [FOLDER SEASON TOTAL FOCUS_EPISODE]|marker-verify|marker-apply", file=sys.stderr)
         return 2
     try:
         if argv[1] == "plan":
@@ -520,10 +568,11 @@ def main(argv: list[str]) -> int:
                 print(f"  REMOVE_EMPTY_ALIAS {record['source']}")
             return 0
         if argv[1] == "marker-plan":
-            value = build_marker_plan()
+            value = build_marker_plan(*parse_marker_plan_args(argv))
             atomic_json(MARKER_PLAN, value)
+            episodes = sorted({int(item["episode"]) for item in value["inventory"]})
             print(f"plan={MARKER_PLAN}")
-            print(f"{value['folder']} -> {value['destination']} episodes=1-{value['total']} focus={value['focus']['path']} size={value['focus']['size']}")
+            print(f"{value['folder']} -> {value['destination']} episodes={episodes} total={value['total']} focus={value['focus']['path']} size={value['focus']['size']}")
             return 0
         if argv[1] == "marker-verify":
             verify_marker()

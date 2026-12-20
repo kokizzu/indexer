@@ -155,6 +155,31 @@ def main() -> None:
         assert marker_plan["destination"].endswith("Sample S01 2026 [3Ew0]=check")
         assert marker_plan["focus"]["episode"] == 3
 
+        partial_marker = root / "Sample Partial S01 2026 [-11of12Ew0]=check"
+        for episode in range(1, 12):
+            write(partial_marker / f"[ASW] Sample Partial - {episode:02d} [1080p].mkv", 200 + episode)
+        marker_args = MODULE.parse_marker_plan_args(
+            ["reconcile_anime_alias_folders.py", "marker-plan", str(partial_marker), "1", "12", "11"]
+        )
+        partial_plan = MODULE.build_marker_plan(*marker_args, qbt_infos=[])
+        assert partial_plan["destination"].endswith("Sample Partial S01 2026 [11of12Ew0]=check")
+        assert partial_plan["focus"]["episode"] == 11
+
+        shared_root = root / "shared-staging"
+        unrelated_episode = partial_marker / "[ASW] Sample Partial - 01 [1080p].mkv"
+        unrelated_qbt = {
+            "hash": "shared-torrent",
+            "content_path": str(shared_root),
+            "files": [{"name": "Different Show/Episode.mkv", "priority": 1}],
+        }
+        assert not MODULE.qbt_owns_path(unrelated_qbt, unrelated_episode)
+        exact_qbt = {
+            "hash": "exact-torrent",
+            "content_path": str(partial_marker),
+            "files": [{"name": unrelated_episode.name, "priority": 1}],
+        }
+        assert MODULE.qbt_owns_path(exact_qbt, unrelated_episode)
+
 
 if __name__ == "__main__":
     main()

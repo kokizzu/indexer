@@ -63,6 +63,10 @@ media-sort-anime-alias-test:
 	python3 -B scripts/media-sort/test_reconcile_anime_alias_folders.py
 
 MEDIA_SORT_ALIAS_RECONCILE_STATE ?= state/media-sort/anime-alias-reconcile
+MEDIA_SORT_MARKER_FOLDER ?= /media/kyz/sshflashtor/_as-new/Uchi no Otouto-domo ga Sumimasen, Please Excuse My Younger Brothers S01 2026 [24of_w0]=check
+MEDIA_SORT_MARKER_SEASON ?= 1
+MEDIA_SORT_MARKER_TOTAL ?= 24
+MEDIA_SORT_MARKER_FOCUS_EPISODE ?= 24
 media-sort-anime-alias-plan:
 	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py plan
 
@@ -76,7 +80,7 @@ media-sort-anime-marker-test:
 	python3 -B scripts/media-sort/test_reconcile_anime_alias_folders.py
 
 media-sort-anime-marker-plan:
-	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py marker-plan
+	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py marker-plan "$(MEDIA_SORT_MARKER_FOLDER)" "$(MEDIA_SORT_MARKER_SEASON)" "$(MEDIA_SORT_MARKER_TOTAL)" "$(MEDIA_SORT_MARKER_FOCUS_EPISODE)"
 
 media-sort-anime-marker-verify:
 	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py marker-verify
