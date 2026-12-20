@@ -74,6 +74,21 @@ def main() -> None:
         assert "FULL DECODE PROGRESS 50% time=5s speed=2.0x" in output.getvalue()
         assert str(source) in output.getvalue()
 
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / "single.mkv"
+        source.touch()
+        original_verify = MODULE.verify
+        MODULE.verify = lambda path: "a" * 64
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                result = MODULE.main([str(SCRIPT), "verify", str(source)])
+        finally:
+            MODULE.verify = original_verify
+        assert result == 0
+        assert "FULL DECODE VERIFIED" in output.getvalue()
+        assert str(source) in output.getvalue()
+
 
 if __name__ == "__main__":
     main()
