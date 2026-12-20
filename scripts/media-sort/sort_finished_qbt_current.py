@@ -2799,6 +2799,8 @@ def qbt_paths_from_infos(
 
 
 def qbt_title_matches(infos: Iterable[dict[str, Any]], title: str) -> list[dict[str, Any]]:
+    if title.strip().casefold() in {"all", "*"}:
+        return list(infos)
     query = norm(title)
     if not query:
         return []
@@ -4200,6 +4202,7 @@ def main(argv: list[str]) -> int:
                     "name": info.get("name"),
                     "state": info.get("state"),
                     "progress": info.get("progress"),
+                    "amount_left": info.get("amount_left"),
                     "save_path": info.get("save_path"),
                     "content_path": info.get("content_path"),
                     "size": info.get("size"),
@@ -4220,6 +4223,7 @@ def main(argv: list[str]) -> int:
                     "name": info.get("name"),
                     "state": info.get("state"),
                     "progress": info.get("progress"),
+                    "amount_left": info.get("amount_left"),
                     "save_path": info.get("save_path"),
                     "content_path": info.get("content_path"),
                     "size": info.get("size"),

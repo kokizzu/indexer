@@ -89,6 +89,9 @@ def main() -> None:
         [{"name": "You.Are.Desire.S01.1080p"}, {"name": "Different Drama"}],
         "You Are Desire",
     ) == [{"name": "You.Are.Desire.S01.1080p"}]
+    all_qbt = [{"name": "You.Are.Desire.S01.1080p"}, {"name": "Different Drama"}]
+    assert MODULE.qbt_title_matches(all_qbt, "all") == all_qbt
+    assert MODULE.qbt_title_matches(all_qbt, "*") == all_qbt
 
     class SingleVideoManifestQbt:
         def __init__(self, files: list[dict[str, object]]) -> None:
