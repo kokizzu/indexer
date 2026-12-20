@@ -43,6 +43,9 @@ ANIME_STAGING = Path("/media/kyz/sshflashtor/_as-new")
 EASTERN_FINAL = Path("/media/kyz/sshglashtor/_es")
 EASTERN_STAGING = Path("/media/kyz/sshglashtor/_es2sort")
 WESTERN_FINAL = Path("/media/kyz/sshhlashtor/_ws")
+KNOWN_WESTERN_SEASON_TOTALS = (
+    (("supermanandlois", "supermanlois"), 1, 15),
+)
 
 VIDEO_EXTENSIONS = {".mkv", ".mp4", ".avi", ".webm", ".m4v", ".mov", ".ts"}
 SUBTITLE_EXTENSIONS = {".srt", ".ass", ".ssa", ".vtt", ".sub"}
@@ -82,6 +85,14 @@ def clean_text(value: Any) -> str:
 
 def norm(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", value.lower())
+
+
+def known_western_season_total(name: str, season: int) -> int | None:
+    normalized = norm(name)
+    for aliases, known_season, total in KNOWN_WESTERN_SEASON_TOTALS:
+        if known_season == season and any(alias in normalized for alias in aliases):
+            return total
+    return None
 
 
 def group_of(name: str) -> str:
@@ -991,6 +1002,25 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
     name = str(info.get("name") or source.name)
     lower = name.lower()
     parsed = parse_season_episode(name)
+
+    series_episode = parsed or parse_season_episode(source.name)
+    if series_episode is not None:
+        season, episode = series_episode
+        title_context = f"{name} {source.parent.name}"
+        total = known_western_season_total(title_context, season)
+        if total is not None:
+            year_match = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", title_context)
+            return Rule(
+                "superman_and_lois",
+                "live_action_episode",
+                ws_root_for(source),
+                "Superman & Lois",
+                ("Superman & Lois", "Superman and Lois"),
+                season,
+                episode,
+                year=int(year_match.group(0)) if year_match else None,
+                total=total,
+            )
 
     if (
         parsed is not None
@@ -2245,6 +2275,12 @@ def destination_for(
         and total is not None
         and all_eps == set(range(1, total + 1))
     )
+    western_complete = (
+        rule.kind == "live_action_episode"
+        and rule.root.name in {"_ws2sort", "_w2sort"}
+        and total is not None
+        and all_eps == set(range(1, total + 1))
+    )
     eastern_complete = (
         rule.kind == "live_action_episode"
         and rule.root == EASTERN_STAGING
@@ -2253,10 +2289,12 @@ def destination_for(
     )
     if anime_complete:
         target_root = ANIME_FINAL
+    elif western_complete:
+        target_root = WESTERN_FINAL
     elif eastern_complete:
         target_root = EASTERN_FINAL
     display = rule.display
-    if old and rule.key != "vertex_force_s01":
+    if old and rule.key not in {"vertex_force_s01", "superman_and_lois"}:
         season_matches = list(re.finditer(rf"\sS0*{rule.season}(?=\D|$)", old.name, re.IGNORECASE))
         if season_matches:
             season_match = season_matches[-1]

@@ -641,6 +641,23 @@ def main() -> None:
     assert deal_rule.root == lets_make_a_deal.parent
     assert deal_rule.year == 2026
 
+    superman_source = Path(
+        "/media/kyz/sshhlashtor/_ws2sort/Superman and Lois S01 (2021- 360p re-webrip)/"
+        "Superman and Lois S01E01 Pilot.mp4"
+    )
+    superman_rule = MODULE.rule_for(
+        None,
+        {"name": "DC Superman and Lois Season 1 - threesixtyp"},
+        superman_source,
+    )
+    assert superman_rule is not None
+    assert (superman_rule.key, superman_rule.season, superman_rule.episode, superman_rule.total) == (
+        "superman_and_lois", 1, 1, 15,
+    )
+    assert superman_rule.display == "Superman & Lois"
+    assert superman_rule.year == 2021
+    assert superman_rule.root == Path("/media/kyz/sshhlashtor/_ws2sort")
+
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         large = root / "Lets.Make.A.Deal.2026.12.15.1080p.HEVC.x265-MeGusta.mkv"
@@ -1974,6 +1991,7 @@ def main() -> None:
             assert len(planned) == 1
             assert planned[0]["status"] == "apply", planned[0]["reason"]
             assert planned[0]["action"] == "merge_qbt_batch"
+            assert Path(planned[0]["destination_dir"]).parent == western_final
             assert planned[0]["rename_from"] == str(existing_dir)
             assert str(source_root) not in planned[0]["merge_sources"].split(";")
             keepers = json.loads(planned[0]["batch_keeper_plan"])
