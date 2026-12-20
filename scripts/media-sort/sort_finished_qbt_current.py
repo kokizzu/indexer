@@ -76,6 +76,12 @@ GLOBAL_ANIME_EPISODE_NUMBERING = (
         ((1, 24, 1, 0),),
         24,
     ),
+    (
+        "ojisan wa kawaii mono ga osuki",
+        "Ojisan wa Kawaii Mono ga Osuki, Uncle's Obsession with Cute Things",
+        ((1, 12, 1, 0),),
+        12,
+    ),
 )
 
 
@@ -507,6 +513,10 @@ def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     lower = title.casefold()
     known = (
         ("dan da dan", "Dan Da Dan, Dandadan"),
+        (
+            "ojisan wa kawaii mono ga osuki",
+            "Ojisan wa Kawaii Mono ga Osuki, Uncle's Obsession with Cute Things",
+        ),
         ("red river", "Red River, Sora wa Akai Kawa no Hotori"),
         ("vlad love", "Vlad Love"),
         ("youjo senki", "The Saga of Tanya the Evil, Youjo Senki"),

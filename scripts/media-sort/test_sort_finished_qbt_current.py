@@ -48,6 +48,13 @@ def main() -> None:
     assert black_clover_182 is not None
     assert black_clover_182[2:] == (2, 12, 12)
 
+    uncle_ep12 = MODULE.global_anime_episode(
+        "[SubsPlease] Ojisan wa Kawaii Mono ga Osuki. - 12 (480p) [954EEFAB].mkv"
+    )
+    assert uncle_ep12 is not None
+    assert uncle_ep12[2:] == (1, 12, 12)
+    assert any("Uncle's Obsession with Cute Things" in alias for alias in uncle_ep12[1])
+
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp)
         old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
@@ -68,6 +75,35 @@ def main() -> None:
             assert existing == set(range(1, 12))
             assert rename_from == existing_dir
             assert target == MODULE.ANIME_FINAL / "VERTEX FORCE, Bātekkusu Fōsu S01 2026 [12Ew0]=check", target
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL = base / "_as"
+        MODULE.ANIME_STAGING = base / "_as-new"
+        MODULE.ANIME_FINAL.mkdir()
+        MODULE.ANIME_STAGING.mkdir()
+        existing_dir = MODULE.ANIME_STAGING / (
+            "Ojisan wa Kawaii Mono ga Osuki, Uncle's Obsession with Cute Things "
+            "S01 2026 [11of_w0]=check"
+        )
+        existing_dir.mkdir()
+        for episode in range(1, 12):
+            name = f"[SubsPlease] Ojisan wa Kawaii Mono ga Osuki. - {episode:02d} (480p).mkv"
+            (existing_dir / name).write_bytes(b"episode")
+        source = MODULE.ANIME_STAGING / "[SubsPlease] Ojisan wa Kawaii Mono ga Osuki. - 12 (480p).mkv"
+        try:
+            rule = MODULE.rule_for(None, {"name": source.name}, source)
+            assert rule is not None and rule.episode == 12 and rule.total == 12, rule
+            target, _, rename_from, existing, _ = MODULE.destination_for(rule, source)
+            assert existing == set(range(1, 12))
+            assert rename_from == existing_dir
+            assert target == MODULE.ANIME_FINAL / (
+                "Ojisan wa Kawaii Mono ga Osuki, Uncle's Obsession with Cute Things "
+                "S01 2026 [12Ew0]=check"
+            ), target
         finally:
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
 
