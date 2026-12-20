@@ -2007,6 +2007,67 @@ def main() -> None:
         finally:
             MODULE.rule_for = original_rule_for
             MODULE.WESTERN_FINAL = original_western_final
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        source = root / "Vlad.Love.S01E01.mkv"
+        source.write_bytes(b"episode")
+        destination_dir = root / "Vlad Love S01 [12Ew0]"
+
+        class CompletedBatchQbt:
+            def __init__(self) -> None:
+                self.removed = False
+
+            def info(self, torrent_hash: str | None = None) -> list[dict[str, object]]:
+                if self.removed or torrent_hash not in (None, "vlad-love"):
+                    return []
+                return [{
+                    "hash": "vlad-love",
+                    "name": "Vlad Love full batch",
+                    "progress": 1,
+                    "amount_left": 0,
+                    "save_path": str(root),
+                    "content_path": str(source),
+                }]
+
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return [{"name": source.name, "size": len(b"episode"), "priority": 1}]
+
+        qbt = CompletedBatchQbt()
+        original_batch_move = MODULE.apply_qbt_batch_move
+
+        def apply_batch(_client: object, _row: dict[str, str], _info: dict[str, object]) -> list[dict[str, object]]:
+            qbt.removed = True
+            destination_dir.mkdir()
+            destination = destination_dir / source.name
+            source.rename(destination)
+            return [{"destination": str(destination), "sha256": "verified"}]
+
+        MODULE.apply_qbt_batch_move = apply_batch
+        try:
+            row = {
+                "status": "apply",
+                "action": "move_remove_qbt",
+                "hash": "vlad-love",
+                "source": str(source),
+                "source_size": str(len(b"episode")),
+                "destination_dir": str(destination_dir),
+                "batch_members": json.dumps([{
+                    "name": source.name,
+                    "source": str(source),
+                    "destination": str(destination_dir / source.name),
+                    "size": len(b"episode"),
+                }]),
+                "cleanup_extras": "[]",
+                "batch_cleanup_dirs": "[]",
+                "merge_sources": "",
+            }
+            applied = MODULE.apply_rows(qbt, [row])
+            assert applied[0]["result"] == "moved_and_qbt_removed", applied[0]
+            assert qbt.removed and (destination_dir / source.name).is_file()
+        finally:
+            MODULE.apply_qbt_batch_move = original_batch_move
+
     print("PASS Kusuriya alias/numbering, title routing, coverage markers and explicit qB hash selection")
 
 

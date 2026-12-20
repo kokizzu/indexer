@@ -3743,7 +3743,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                 member_receipts = apply_qbt_batch_move(client, row, info)
                 result["member_receipts"] = json.dumps(member_receipts, separators=(",", ":"))
                 deleted_extras = delete_cleanup_entries(
-                    row.get("cleanup_extras", "[]"), current_qbt_paths(client),
+                    row.get("cleanup_extras", "[]"), client,
                 )
                 if row.get("merge_sources"):
                     apply_merge_items("", row["merge_sources"])
