@@ -592,6 +592,81 @@ def main() -> None:
             assert MODULE.qbt_episode_duplicate_losers(revision_infos) == {"standard": repack}
             repack.write_bytes(bytes(111))
             assert MODULE.qbt_episode_duplicate_losers(revision_infos) == {"repack": standard}
+
+            cross_group_files = [
+                root / "[SubsPlease] Sample Series - 01 (480p).mkv",
+                root / "[ASW] Sample Series - 01 [1080p].mkv",
+                root / "Sample Series S01E01 720p HEVC x265-MeGusta.mkv",
+            ]
+            for path, size in zip(cross_group_files, (200, 250, 100)):
+                path.write_bytes(bytes(size))
+            cross_group_infos = [
+                ({"hash": "subsplease", "name": cross_group_files[0].name}, cross_group_files[0]),
+                ({"hash": "asw", "name": cross_group_files[1].name}, cross_group_files[1]),
+                ({"hash": "megusta", "name": cross_group_files[2].name}, cross_group_files[2]),
+            ]
+            original_rule_for = MODULE.rule_for
+            try:
+                MODULE.rule_for = lambda _client, _info, _path: MODULE.Rule(
+                    "same-episode", "anime_episode", root, "Sample Series", ("Sample Series",), 1, 1
+                )
+                MODULE.verify_media_integrity = lambda _path: "playable"
+                assert MODULE.qbt_episode_duplicate_losers(cross_group_infos) == {
+                    "asw": cross_group_files[0],
+                    "megusta": cross_group_files[0],
+                }
+
+                unrelated_files = [
+                    root / "[SubsPlease] Alpha Story - 01.mkv",
+                    root / "[SubsPlease] Beta Story - 01.mkv",
+                ]
+                for path in unrelated_files:
+                    path.write_bytes(bytes(100))
+                unrelated_infos = [
+                    ({"hash": "alpha", "name": unrelated_files[0].name}, unrelated_files[0]),
+                    ({"hash": "beta", "name": unrelated_files[1].name}, unrelated_files[1]),
+                ]
+
+                def distinct_title_rules(_client, _info, path):
+                    title = "Alpha Story" if "Alpha" in path.name else "Beta Story"
+                    return MODULE.Rule("generic-key", "anime_episode", root, title, (title,), 1, 1)
+
+                MODULE.rule_for = distinct_title_rules
+                assert MODULE.qbt_episode_duplicate_losers(unrelated_infos) == {}
+
+                edition_files = [
+                    root / "[ToonsHub] Sample Series S01E01 UNCENSORED.mkv",
+                    root / "[ASW] Sample Series S01E01 CENSORED.mkv",
+                ]
+                for path in edition_files:
+                    path.write_bytes(bytes(100))
+                edition_infos = [
+                    ({"hash": "uncensored", "name": edition_files[0].name}, edition_files[0]),
+                    ({"hash": "censored", "name": edition_files[1].name}, edition_files[1]),
+                ]
+                MODULE.rule_for = lambda _client, _info, _path: MODULE.Rule(
+                    "same-episode", "anime_episode", root, "Sample Series", ("Sample Series",), 1, 1
+                )
+                assert MODULE.qbt_episode_duplicate_losers(edition_infos) == {
+                    "censored": edition_files[0],
+                }
+
+                ambiguous_files = [
+                    root / "[ToonsHub] Sample Series S01E02 UNCENSORED.mkv",
+                    root / "[ASW] Sample Series S01E02.mkv",
+                ]
+                for path in ambiguous_files:
+                    path.write_bytes(bytes(100))
+                ambiguous_infos = [
+                    ({"hash": "uncensored-2", "name": ambiguous_files[0].name}, ambiguous_files[0]),
+                    ({"hash": "unknown-2", "name": ambiguous_files[1].name}, ambiguous_files[1]),
+                ]
+                MODULE.rule_for = lambda _client, _info, _path: MODULE.Rule(
+                    "same-episode", "anime_episode", root, "Sample Series", ("Sample Series",), 1, 2
+                )
+                assert MODULE.qbt_episode_duplicate_losers(ambiguous_infos) == {}
+            finally:
+                MODULE.rule_for = original_rule_for
         finally:
             MODULE.verify_media_integrity = original_integrity_check
 

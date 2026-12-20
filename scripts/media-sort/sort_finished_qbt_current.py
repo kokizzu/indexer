@@ -1707,6 +1707,46 @@ def choose_existing_episode_keeper(existing: list[Path]) -> tuple[Path, list[Pat
     return keeper, [path for path in existing if path != keeper]
 
 
+def episode_rule_title_keys(rule: Rule) -> frozenset[str]:
+    titles = [*rule.aliases, *rule.display.split(",")]
+    return frozenset(key for title in titles if (key := norm(title)))
+
+
+def choose_qbt_episode_keeper(
+    candidates: list[tuple[dict[str, Any], Path, str]],
+) -> Path | None:
+    """Choose a playable edition, preferring uncensored and preferred release groups."""
+    if not candidates:
+        return None
+
+    def edition_status(candidate: tuple[dict[str, Any], Path, str]) -> str:
+        source = candidate[1]
+        labels = f"{source.stem} {source.parent.name}"
+        if re.search(r"(?i)(?:^|[^a-z0-9])uncensored(?:$|[^a-z0-9])", labels):
+            return "uncensored"
+        if re.search(r"(?i)(?:^|[^a-z0-9])censored(?:$|[^a-z0-9])|=cen(?:$|[^a-z0-9])", labels):
+            return "censored"
+        return "unknown"
+
+    statuses = {edition_status(candidate) for candidate in candidates}
+    if "uncensored" in statuses and "censored" in statuses:
+        pool = [candidate for candidate in candidates if edition_status(candidate) == "uncensored"]
+    elif len(statuses) > 1:
+        return None
+    else:
+        pool = candidates
+    by_group: dict[str, list[tuple[str, int, Path | None, bool]]] = {}
+    for info, source, group in pool:
+        by_group.setdefault(group, []).append((
+            str(info.get("name") or source.name), source.stat().st_size, source, False,
+        ))
+    group_winners = [version_candidate(releases) for releases in by_group.values()]
+    preferred = [item for item in group_winners if group_of(item[0]) in PREFERRED_GROUPS]
+    selection = preferred or group_winners
+    winner = min(selection, key=lambda item: (item[1], item[0].casefold()))
+    return winner[2]
+
+
 def plan_qbt_batch_duplicate_keepers(
     manifest: list[dict[str, Any]], rule: Rule, existing_dirs: list[Path],
     managed_paths: list[Path],
@@ -1890,8 +1930,8 @@ def plan_qbt_batch_keepers(
 def qbt_episode_duplicate_losers(
     candidates: list[tuple[dict[str, Any], Path]], client: QbtClient | None = None
 ) -> dict[str, Path]:
-    """Select the smallest playable same-group qB copy for a single episode."""
-    grouped: dict[tuple[str, int, int], list[tuple[dict[str, Any], Path, str]]] = {}
+    """Select one playable qB copy for exact title/season/episode aliases."""
+    grouped: list[list[tuple[dict[str, Any], Path, str, Rule, frozenset[str]]]] = []
     for info, source in candidates:
         if not source.is_file():
             continue
@@ -1909,28 +1949,50 @@ def qbt_episode_duplicate_losers(
             or rule.episode is None
         ):
             continue
-        grouped.setdefault((rule.key, rule.season, rule.episode), []).append(
-            (info, source, group_of(str(info.get("name") or source.name)))
-        )
+        title_keys = episode_rule_title_keys(rule)
+        if not title_keys:
+            continue
+        candidate = (info, source, group_of(str(info.get("name") or source.name)), rule, title_keys)
+        matches = [
+            episode_group for episode_group in grouped
+            if all(
+                item[3].kind == rule.kind
+                and item[3].season == rule.season
+                and item[3].episode == rule.episode
+                and (item[3].year is None or rule.year is None or item[3].year == rule.year)
+                for item in episode_group
+            )
+            and title_keys.intersection(set.intersection(*(set(item[4]) for item in episode_group)))
+        ]
+        if not matches:
+            grouped.append([candidate])
+            continue
+        combined = [item for episode_group in matches for item in episode_group]
+        common_keys = set(title_keys)
+        for episode_group in matches:
+            common_keys.intersection_update(set.intersection(*(set(item[4]) for item in episode_group)))
+        if not common_keys:
+            grouped.append([candidate])
+            continue
+        combined.append(candidate)
+        grouped = [episode_group for episode_group in grouped if episode_group not in matches]
+        grouped.append(combined)
 
     losers: dict[str, Path] = {}
-    for members in grouped.values():
-        if len(members) < 2 or len({group for _, _, group in members}) != 1:
+    for members in grouped:
+        if len(members) < 2:
             continue
-        playable: list[tuple[str, int, Path | None, bool]] = []
-        for _, source, _ in members:
+        playable: list[tuple[dict[str, Any], Path, str]] = []
+        for info, source, group, _, _ in members:
             try:
                 verify_media_integrity(source)
             except Exception:
                 continue
-            playable.append((source.name, source.stat().st_size, source, False))
-        if not playable:
-            continue
-        selected = version_candidate(playable)
-        keeper_path = selected[2]
+            playable.append((info, source, group))
+        keeper_path = choose_qbt_episode_keeper(playable)
         if keeper_path is None:
             continue
-        for info, source, _ in members:
+        for info, source, _, _, _ in members:
             if source != keeper_path:
                 torrent_hash = str(info.get("hash") or "").lower()
                 if torrent_hash:
@@ -2325,8 +2387,8 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
                 row["cleanup_size"] = str(duplicate_keeper.stat().st_size)
                 row["cleanup_extras"] = "[]"
                 row["reason"] = (
-                    "same title, season, and episode as another same-group completed qB torrent; "
-                    "remove the non-keeper only after validating the playable keeper"
+                    "same title, season, and episode as another completed qB torrent; "
+                    "keeper selected by edition, preferred release group, and size after playability checks"
                 )
                 rows.append(row)
                 continue
