@@ -88,6 +88,7 @@ def main() -> None:
             (slime / f"Tensei Shitara Slime Datta Ken - {episode:02d}.mkv").write_bytes(b"keeper")
         (roots["ANIME_FINAL"] / "Slime Diaries, Tensei Shitara Slime Datta Ken Nikki S01 [12Ew0]").mkdir()
         (roots["ANIME_FINAL"] / "Tensei Shitara Slime Datta Ken S01 Tensura Nikki Slime Diaries [12Ew0]").mkdir()
+        (roots["ANIME_FINAL"] / "Tensei Shitara Slime Datta Ken S01 OVA, That Time I Got Reincarnated as a Slime [5EwE]").mkdir()
         (roots["ANIME_FINAL"] / "Tensei shita Daiseijo wa Seijo de Aru Koto wo Hitakakusu S01 [13Ew0]").mkdir()
         (roots["ANIME_FINAL"] / "Tensei Shitara Ken Deshita S01 [12Ew0]").mkdir()
         original_roots = {name: getattr(MODULE, name) for name in roots}
@@ -95,7 +96,10 @@ def main() -> None:
             setattr(MODULE, name, root)
         MODULE.existing_season_folders.cache_clear()
         try:
-            aliases = ("Tensei Shitara Slime Datta Ken",)
+            aliases = (
+                "That Time I Got Reincarnated as a Slime",
+                "Tensei Shitara Slime Datta Ken",
+            )
             assert MODULE.matching_dirs(roots["ANIME_FINAL"], aliases, 1) == [slime]
 
             source = roots["ANIME_STAGING"] / "[Judas] Tensei shita - S01E13.mkv"

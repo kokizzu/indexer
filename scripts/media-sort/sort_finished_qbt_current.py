@@ -1528,6 +1528,8 @@ def matching_dirs(root: Path, aliases: tuple[str, ...], season: int | None) -> l
             suffix = re.sub(r"\b(?:19|20)\d{2}\b", " ", suffix)
             suffix = re.sub(r"\b(?:KOREAN|JAPANESE|CHINESE|HINDI|FRENCH|SPANISH)\b", " ", suffix, flags=re.IGNORECASE)
             suffix = re.sub(r"\b(?:480p|720p|1080p|2160p|WEB[- ]?DL|WEBRip|BluRay|HEVC|x264|x265)\b.*$", " ", suffix, flags=re.IGNORECASE)
+            if suffix.strip() and not suffix.lstrip().startswith(","):
+                continue
             title_text = f"{prefix} {suffix}"
         title_segments = [part.strip() for part in title_text.split(",")]
         title_keys = {
