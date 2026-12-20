@@ -68,6 +68,51 @@ def main() -> None:
         "selected", expected_destination, 915,
     )
 
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        roots = {
+            "ANIME_FINAL": base / "_as",
+            "ANIME_STAGING": base / "_as-new",
+            "EASTERN_FINAL": base / "_es",
+            "EASTERN_STAGING": base / "_es2sort",
+            "WESTERN_FINAL": base / "_ws",
+        }
+        for root in roots.values():
+            root.mkdir()
+        slime = roots["ANIME_FINAL"] / (
+            "Tensei Shitara Slime Datta Ken, That Time I Got Reincarnated as a Slime "
+            "S01 [12of24Ew0]"
+        )
+        slime.mkdir()
+        for episode in range(1, 13):
+            (slime / f"Tensei Shitara Slime Datta Ken - {episode:02d}.mkv").write_bytes(b"keeper")
+        (roots["ANIME_FINAL"] / "Slime Diaries, Tensei Shitara Slime Datta Ken Nikki S01 [12Ew0]").mkdir()
+        (roots["ANIME_FINAL"] / "Tensei Shitara Slime Datta Ken S01 Tensura Nikki Slime Diaries [12Ew0]").mkdir()
+        (roots["ANIME_FINAL"] / "Tensei shita Daiseijo wa Seijo de Aru Koto wo Hitakakusu S01 [13Ew0]").mkdir()
+        (roots["ANIME_FINAL"] / "Tensei Shitara Ken Deshita S01 [12Ew0]").mkdir()
+        original_roots = {name: getattr(MODULE, name) for name in roots}
+        for name, root in roots.items():
+            setattr(MODULE, name, root)
+        MODULE.existing_season_folders.cache_clear()
+        try:
+            aliases = ("Tensei Shitara Slime Datta Ken",)
+            assert MODULE.matching_dirs(roots["ANIME_FINAL"], aliases, 1) == [slime]
+
+            source = roots["ANIME_STAGING"] / "[Judas] Tensei shita - S01E13.mkv"
+            rule = MODULE.rule_for(None, {"name": source.name}, source)
+            assert rule is not None
+            assert "That Time I Got Reincarnated as a Slime" in rule.aliases
+            target, _, rename_from, episodes, merge_sources = MODULE.destination_for(rule, source)
+            assert rename_from == slime
+            assert episodes == set(range(1, 13))
+            assert merge_sources == []
+            assert target.parent == roots["ANIME_FINAL"]
+            assert "13of24Ew0" in target.name
+        finally:
+            MODULE.existing_season_folders.cache_clear()
+            for name, root in original_roots.items():
+                setattr(MODULE, name, root)
+
     source = Path(
         "/media/kyz/sshflashtor/_as-new/"
         "[SubsPlease] Tougen Anki - Nikko Kegon no Taki-hen - 06 (480p) [423A2C7C].mkv"

@@ -982,6 +982,26 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
     lower = name.lower()
     parsed = parse_season_episode(name)
 
+    if (
+        parsed is not None
+        and group_of(name) == "Judas"
+        and norm(display_title(name)) == norm("Tensei shita")
+    ):
+        aliases = (
+            "That Time I Got Reincarnated as a Slime",
+            "Tensei Shitara Slime Datta Ken",
+        )
+        return Rule(
+            "judas_tensei_shita_slime",
+            "anime_episode",
+            ANIME_STAGING,
+            ", ".join(aliases),
+            aliases,
+            parsed[0],
+            parsed[1],
+            total=24,
+        )
+
     mapped_global = global_anime_episode(name) or global_anime_episode(source.name)
     if mapped_global is not None and (
         parsed is None
@@ -1492,26 +1512,29 @@ def qbt_single_video_matches(
 def matching_dirs(root: Path, aliases: tuple[str, ...], season: int | None) -> list[Path]:
     if not root.is_dir():
         return []
-    alias_tokens = [
-        (norm(alias), re.findall(r"[a-z0-9]+", alias.casefold()))
-        for alias in aliases
-    ]
+    alias_keys = {norm(alias) for alias in aliases if norm(alias)}
     matches: list[Path] = []
     try:
         children = [path for path in root.iterdir() if path.is_dir() and not path.name.startswith(".")]
     except OSError:
         return []
     for child in children:
-        base = norm(folder_base(child.name))
-        base_words = re.findall(r"[a-z0-9]+", folder_base(child.name).casefold())
-        if not any(
-            alias
-            and (
-                (len(words) >= 2 and alias in base)
-                or (len(words) == 1 and len(alias) >= 4 and base_words and norm(base_words[0]) == alias)
-            )
-            for alias, words in alias_tokens
-        ):
+        title_text = folder_base(child.name)
+        season_match = re.search(r"\bS\s*0*\d{1,3}\b", title_text, flags=re.IGNORECASE)
+        if season_match:
+            prefix = title_text[:season_match.start()]
+            suffix = title_text[season_match.end():]
+            suffix = re.sub(r"\([^)]*(?:19|20)\d{2}[^)]*\)", " ", suffix)
+            suffix = re.sub(r"\b(?:19|20)\d{2}\b", " ", suffix)
+            suffix = re.sub(r"\b(?:KOREAN|JAPANESE|CHINESE|HINDI|FRENCH|SPANISH)\b", " ", suffix, flags=re.IGNORECASE)
+            suffix = re.sub(r"\b(?:480p|720p|1080p|2160p|WEB[- ]?DL|WEBRip|BluRay|HEVC|x264|x265)\b.*$", " ", suffix, flags=re.IGNORECASE)
+            title_text = f"{prefix} {suffix}"
+        title_segments = [part.strip() for part in title_text.split(",")]
+        title_keys = {
+            norm(re.sub(r"\s+(?:19|20)\d{2}$", "", part).strip())
+            for part in title_segments
+        }
+        if not alias_keys.intersection(title_keys):
             continue
         if season is not None and not re.search(rf"s0*{season}(?:\D|$)", child.name, flags=re.IGNORECASE):
             continue
