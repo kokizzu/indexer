@@ -1154,7 +1154,8 @@ def main() -> None:
     assert MODULE.format_episode_marker({5}) == "[5-5of_w0]"
     assert MODULE.format_episode_marker({7, 13}) == "[7-7,13of_w0]"
     assert MODULE.format_episode_marker({1, 2, 3, 4, 5, 6, 7, 13}) == "[-7,13of_w0]"
-    assert MODULE.format_episode_marker(set(range(1, 19)), total=24) == "[-18of24Ew0]"
+    assert MODULE.format_episode_marker(set(range(1, 19)), total=24) == "[18of24Ew0]"
+    assert MODULE.format_episode_marker(set(range(1, 12)), total=12) == "[11of12Ew0]"
     assert MODULE.folder_marker_metadata("Uchi S01 [17of24Ew0]=check") == (24, "w0", "=check")
     assert MODULE.folder_marker_metadata("Title S02 [7-7of_w9]=raw") == (None, "w9", "=raw")
     with tempfile.TemporaryDirectory() as temp:

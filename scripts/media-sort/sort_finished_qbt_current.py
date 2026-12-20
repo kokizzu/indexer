@@ -253,6 +253,8 @@ def format_episode_marker(
         return f"[{watch_state}]"
     if total is not None and values == list(range(1, total + 1)):
         return f"[{total}E{watch_state}]"
+    if total is not None and values == list(range(1, values[-1] + 1)):
+        return f"[{values[-1]}of{total}E{watch_state}]"
     if total is None and values == list(range(1, values[-1] + 1)):
         return f"[{values[-1]}of_{watch_state}]"
     if total is None and len(values) == 1:
