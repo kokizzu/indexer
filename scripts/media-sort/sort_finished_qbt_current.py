@@ -492,6 +492,14 @@ def display_title(name: str) -> str:
 def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     lower = title.casefold()
     known = (
+        ("dan da dan", "Dan Da Dan, Dandadan"),
+        ("red river", "Red River, Sora wa Akai Kawa no Hotori"),
+        ("vlad love", "Vlad Love"),
+        ("youjo senki", "The Saga of Tanya the Evil, Youjo Senki"),
+        (
+            "ranma (2024)",
+            "Ranma ½ 2024, Ranma 1/2 2024, Ranma 1-2 2024",
+        ),
         (
             "tensei kizoku",
             "Tensei Kizoku, Kantei Skill de Nariagaru, As a Reincarnated Aristocrat Ill Use My Appraisal Skill to Rise in the World",

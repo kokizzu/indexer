@@ -93,6 +93,43 @@ def main() -> None:
     assert MODULE.qbt_title_matches(all_qbt, "all") == all_qbt
     assert MODULE.qbt_title_matches(all_qbt, "*") == all_qbt
 
+    for query, expected_alias in (
+        ("[Judas] Dan Da Dan (Season 02) [BD]", "Dandadan"),
+        ("[Judas] Red River Season 01", "Sora wa Akai Kawa no Hotori"),
+        ("[Judas] Vlad Love Season 01", "Vlad Love"),
+        ("[Judas] Youjo Senki Season 02", "The Saga of Tanya the Evil"),
+        ("[Judas] Ranma (2024) S03E12", "Ranma 1-2 2024"),
+    ):
+        display, aliases = MODULE.known_anime_aliases(query)
+        assert expected_alias in aliases, (query, display, aliases)
+
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL = base / "_as"
+        MODULE.ANIME_STAGING = base / "_as-new"
+        MODULE.ANIME_FINAL.mkdir()
+        MODULE.ANIME_STAGING.mkdir()
+        existing = MODULE.ANIME_STAGING / "DAN DA DAN S02 [7-10of_w0]"
+        existing.mkdir()
+        for episode in range(7, 11):
+            (existing / f"DAN.DA.DAN.S02E{episode:02d}.mkv").write_bytes(b"episode")
+        source = MODULE.ANIME_STAGING / "[Judas] Dan Da Dan - S02E01.mkv"
+        try:
+            display, aliases = MODULE.known_anime_aliases(
+                "[Judas] Dan Da Dan (Season 02) [BD]"
+            )
+            rule = MODULE.Rule(
+                "dan_da_dan_s02", "anime_batch", MODULE.ANIME_FINAL,
+                display, aliases, 2, 12, total=12,
+            )
+            target, _, rename_from, _, merge_sources = MODULE.destination_for(rule, source)
+            assert rename_from == existing
+            assert target == MODULE.ANIME_FINAL / "Dan Da Dan, Dandadan S02 [12Ew0]"
+            assert merge_sources == []
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+
     class SingleVideoManifestQbt:
         def __init__(self, files: list[dict[str, object]]) -> None:
             self.manifest = files
