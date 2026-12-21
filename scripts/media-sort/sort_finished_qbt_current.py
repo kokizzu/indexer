@@ -1045,6 +1045,18 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
                 total=total,
             )
 
+    if re.search(r"\bdora[ ._-]+2024\b", lower) and parsed is not None:
+        return Rule(
+            "dora_2024",
+            "anime_episode",
+            ANIME_STAGING,
+            "Dora",
+            ("Dora", "Dora 2024"),
+            parsed[0],
+            parsed[1],
+            year=2024,
+        )
+
     if (
         parsed is not None
         and group_of(name) == "Judas"
@@ -2439,6 +2451,57 @@ def row_base(info: dict[str, Any], source: Path | None) -> dict[str, str]:
     }
 
 
+def coalesce_new_episode_destinations(
+    planned: list[tuple[dict[str, str], Rule, Path]],
+) -> None:
+    groups: dict[
+        tuple[str, str, str, int, int | None, int | None],
+        list[tuple[dict[str, str], Rule, Path]],
+    ] = {}
+    for row, rule, source in planned:
+        if (
+            row.get("status") != "apply"
+            or row.get("action") != "move_remove_qbt"
+            or rule.kind not in {"anime_episode", "live_action_episode"}
+            or rule.season is None
+            or rule.episode is None
+            or row.get("rename_from")
+            or row.get("merge_sources")
+            or row.get("merge_plan")
+        ):
+            continue
+        identity = (
+            rule.kind,
+            str(rule.root),
+            ",".join(sorted({norm(alias) for alias in rule.aliases if norm(alias)})),
+            rule.season,
+            rule.year,
+            rule.total,
+        )
+        groups.setdefault(identity, []).append((row, rule, source))
+
+    for group in groups.values():
+        episodes = [rule.episode for _, rule, _ in group]
+        if len(group) < 2 or len(set(episodes)) != len(episodes):
+            continue
+        if len({row.get("destination_dir") for row, _, _ in group}) < 2:
+            continue
+        _, first_rule, first_source = group[0]
+        additional = set(episodes) - {first_rule.episode}
+        target, _, rename_from, _, merge_sources = destination_for(
+            first_rule, first_source, additional_episodes=additional,
+        )
+        if rename_from is not None or merge_sources:
+            continue
+        for row, rule, source in group:
+            row["destination_dir"] = str(target)
+            row["destination"] = str(target / source.name)
+            row["reason"] = (
+                f"qB complete; grouped {len(group)} unique episodes for "
+                f"{rule.display} S{rule.season:02d} into one season directory"
+            )
+
+
 FIELDS = [
     "action",
     "status",
@@ -2468,6 +2531,7 @@ RESULT_FIELDS = FIELDS + ["result", "detail", "member_receipts"]
 
 def build_plan(client: QbtClient) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
+    planned_episode_rows: list[tuple[dict[str, str], Rule, Path]] = []
     infos = client.info()
     managed_paths = current_qbt_paths(client)
     complete_infos = [info for info in infos if complete(info)]
@@ -2797,10 +2861,18 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
                 row["reason"] = row["reason"] or f"qB complete; consolidate {row['merge_count']} files from duplicate season directories"
             else:
                 row["reason"] = row["reason"] or f"qB complete; route as {rule.kind}"
+            if (
+                row["action"] == "move_remove_qbt"
+                and not episode_batch
+                and rule.kind in {"anime_episode", "live_action_episode"}
+                and not multi_video_episode
+            ):
+                planned_episode_rows.append((row, rule, source))
             rows.append(row)
         except (OSError, ValueError) as exc:
             row["reason"] = f"review required: {exc}"
             rows.append(row)
+    coalesce_new_episode_destinations(planned_episode_rows)
     return rows
 
 

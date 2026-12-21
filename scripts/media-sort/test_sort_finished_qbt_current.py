@@ -69,6 +69,61 @@ def main() -> None:
         MODULE.ANIME_STAGING = base / "_as-new"
         MODULE.ANIME_FINAL.mkdir()
         MODULE.ANIME_STAGING.mkdir()
+        downloads = base / "Downloads"
+        downloads.mkdir()
+        items = []
+        manifests: dict[str, list[dict[str, object]]] = {}
+        for episode in (4, 7, 9):
+            name = f"Dora.2024.S05E{episode:02d}.1080p.HEVC.x265-MeGusta.mkv"
+            source = downloads / name
+            source.write_bytes(bytes([episode]) * 100)
+            torrent_hash = f"dora-s05-e{episode:02d}"
+            items.append({
+                "hash": torrent_hash,
+                "name": name,
+                "progress": 1,
+                "amount_left": 0,
+                "save_path": str(downloads),
+                "content_path": str(source),
+                "size": source.stat().st_size,
+            })
+            manifests[torrent_hash] = [{
+                "name": name,
+                "size": source.stat().st_size,
+                "priority": 1,
+            }]
+
+        class DoraQbt:
+            def info(self, torrent_hash: str | None = None) -> list[dict[str, object]]:
+                if torrent_hash is None:
+                    return items
+                return [item for item in items if item["hash"] == torrent_hash]
+
+            def files(self, torrent_hash: str) -> list[dict[str, object]]:
+                return manifests[torrent_hash]
+
+        try:
+            for item in items:
+                rule = MODULE.rule_for(None, item, Path(str(item["content_path"])))
+                assert rule is not None and rule.kind == "anime_episode", rule
+                assert rule.root == MODULE.ANIME_STAGING, rule
+            planned = MODULE.build_plan(DoraQbt())
+            assert len(planned) == 3, planned
+            destinations = {row["destination_dir"] for row in planned}
+            assert len(destinations) == 1, [row["destination_dir"] for row in planned]
+            destination = Path(next(iter(destinations)))
+            assert destination.parent == MODULE.ANIME_STAGING, destination
+            assert destination.name.endswith("S05 2024 [4-4,7,9of_w0]"), destination
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL = base / "_as"
+        MODULE.ANIME_STAGING = base / "_as-new"
+        MODULE.ANIME_FINAL.mkdir()
+        MODULE.ANIME_STAGING.mkdir()
         existing_dir = MODULE.ANIME_STAGING / "VERTEX FORCE S01 2026 [11of_w0]=check"
         existing_dir.mkdir()
         for episode in range(1, 12):
