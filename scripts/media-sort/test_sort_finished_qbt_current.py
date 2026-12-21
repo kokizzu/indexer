@@ -2485,6 +2485,79 @@ def main() -> None:
         finally:
             MODULE.apply_qbt_batch_move = original_batch_move
 
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        destination_dir = root / "Seitokai S01 [11of12Ew0]=check"
+        destination_dir.mkdir()
+        keeper = destination_dir / "Even.the.Student.Council.S01E11.mkv"
+        keeper.write_bytes(b"verified keeper")
+        duplicate = destination_dir / "Even.the.Student.Council.S01E08.duplicate.mkv"
+        duplicate.write_bytes(b"larger duplicate")
+        keeper_hash = hashlib.sha256(keeper.read_bytes()).hexdigest()
+        duplicate_hash = hashlib.sha256(duplicate.read_bytes()).hexdigest()
+
+        class ExistingKeeperQbt:
+            def __init__(self) -> None:
+                self.removed = False
+
+            def info(self, torrent_hash: str | None = None) -> list[dict[str, object]]:
+                if self.removed or torrent_hash not in (None, "student-council-e11"):
+                    return []
+                return [{
+                    "hash": "student-council-e11",
+                    "name": keeper.name,
+                    "progress": 1,
+                    "amount_left": 0,
+                    "save_path": str(destination_dir),
+                    "content_path": str(keeper),
+                    "size": keeper.stat().st_size,
+                }]
+
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return [{"name": keeper.name, "size": keeper.stat().st_size, "priority": 1}]
+
+            @staticmethod
+            def set_location(_torrent_hash: str, location: Path) -> None:
+                assert location == destination_dir
+
+            def delete(self, _torrent_hash: str, delete_files: bool) -> None:
+                assert delete_files is False
+                self.removed = True
+
+        row = {
+            "status": "apply",
+            "action": "move_remove_qbt",
+            "hash": "student-council-e11",
+            "source": str(keeper),
+            "source_size": str(keeper.stat().st_size),
+            "destination_dir": str(destination_dir),
+            "destination": str(keeper),
+            "rename_from": "",
+            "cleanup_path": "",
+            "cleanup_extras": json.dumps([
+                {"path": str(keeper), "size": keeper.stat().st_size, "sha256": keeper_hash},
+                {"path": str(duplicate), "size": duplicate.stat().st_size, "sha256": duplicate_hash},
+            ]),
+            "merge_plan": "",
+            "merge_sources": "",
+            "batch_members": "[]",
+            "batch_cleanup_dirs": "[]",
+        }
+        original_integrity = MODULE.verify_media_integrity
+        original_sleep = MODULE.time.sleep
+        MODULE.verify_media_integrity = MODULE.sha256_file
+        MODULE.time.sleep = lambda _seconds: None
+        try:
+            qbt = ExistingKeeperQbt()
+            applied = MODULE.apply_rows(qbt, [row])
+            assert applied[0]["result"] == "moved_and_qbt_removed", applied[0]
+            assert qbt.removed and keeper.is_file() and not duplicate.exists()
+            assert MODULE.verify_rows(qbt, [row], applied) == 0
+        finally:
+            MODULE.verify_media_integrity = original_integrity
+            MODULE.time.sleep = original_sleep
+
     print("PASS Kusuriya alias/numbering, title routing, coverage markers and explicit qB hash selection")
 
 

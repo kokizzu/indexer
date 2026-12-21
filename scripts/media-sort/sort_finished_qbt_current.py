@@ -2315,6 +2315,17 @@ def cleanup_entries(raw: str) -> list[dict[str, Any]]:
     return entries
 
 
+def exclude_cleanup_keeper(raw: str, keeper: Path) -> str:
+    """Never treat the selected destination file as a duplicate cleanup target."""
+    keeper_path = keeper.resolve()
+    entries = [
+        entry
+        for entry in cleanup_entries(raw)
+        if Path(str(entry["path"])).resolve() != keeper_path
+    ]
+    return json.dumps(entries, separators=(",", ":"))
+
+
 def verify_cleanup_entries(raw: str, managed_paths: list[Path]) -> list[dict[str, Any]]:
     entries = cleanup_entries(raw)
     managed = {path.resolve() for path in managed_paths}
@@ -4134,14 +4145,18 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                 result["cleanup_extras"] = rebase_cleanup_snapshot(
                     row["cleanup_extras"], rename_from, destination_dir
                 )
-                verify_cleanup_entries(result["cleanup_extras"], current_qbt_paths(client))
             elif row.get("cleanup_extras") and qbt_source_in_primary:
-                verify_cleanup_entries(row["cleanup_extras"], current_qbt_paths(client))
+                result["cleanup_extras"] = row["cleanup_extras"]
             elif row.get("cleanup_extras"):
                 old_save_path = Path(str(info.get("save_path") or ""))
                 result["cleanup_extras"] = rebase_cleanup_snapshot(
                     row["cleanup_extras"], old_save_path, destination_dir
                 )
+            if row.get("cleanup_extras"):
+                result["cleanup_extras"] = exclude_cleanup_keeper(
+                    result.get("cleanup_extras", row["cleanup_extras"]), destination
+                )
+                verify_cleanup_entries(result["cleanup_extras"], current_qbt_paths(client))
             client.delete(torrent_hash, False)
             time.sleep(1)
             if row.get("merge_plan"):
