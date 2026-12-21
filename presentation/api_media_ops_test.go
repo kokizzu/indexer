@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"indexer/conf"
 	"indexer/domain"
@@ -33,7 +34,7 @@ func TestMediaOpsProgressRouteReturnsEmptySnapshot(t *testing.T) {
 	}
 }
 
-func TestMediaOpsProgressRouteDrainsClickHouseMoveReceipts(t *testing.T) {
+func TestMediaOpsProgressDoesNotBlockOnClickHouseSync(t *testing.T) {
 	root := t.TempDir()
 	scope := filepath.Join(root, "Example S01 [1of_w0]")
 	if err := os.MkdirAll(scope, 0o700); err != nil {
@@ -77,24 +78,48 @@ func TestMediaOpsProgressRouteDrainsClickHouseMoveReceipts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dom := domain.New(conf.Config{MediaOpsDB: dbPath, SortedRoots: []string{root}, MoviesExts: []string{"mkv"}})
+	dom := domain.New(conf.Config{MediaOpsDB: dbPath, ClickHouseURL: clickhouse.URL, SortedRoots: []string{root}, MoviesExts: []string{"mkv"}})
 	dom.Store = model.NewStore(conf.Config{ClickHouseURL: clickhouse.URL, ClickHouseDB: "indexer"}, clickhouse.Client())
-	app := (&WebServer{Domain: dom}).App()
-	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/media-ops/progress", nil))
+	server := httptest.NewServer((&WebServer{Domain: dom}).Handler())
+	defer server.Close()
+	res, err := server.Client().Get(server.URL + "/api/media-ops/progress")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
-	var snapshot struct {
+	var progressSnapshot struct {
 		PendingIndexSync int    `json:"pendingIndexSync"`
 		SyncError        string `json:"syncError"`
 	}
-	if err := json.NewDecoder(res.Body).Decode(&snapshot); err != nil {
+	if err := json.NewDecoder(res.Body).Decode(&progressSnapshot); err != nil {
 		t.Fatal(err)
 	}
-	if res.StatusCode != http.StatusOK || snapshot.PendingIndexSync != 0 || snapshot.SyncError != "" {
-		t.Fatalf("status=%d snapshot=%+v", res.StatusCode, snapshot)
+	if res.StatusCode != http.StatusOK || progressSnapshot.PendingIndexSync != 1 || progressSnapshot.SyncError != "" {
+		t.Fatalf("status=%d snapshot=%+v", res.StatusCode, progressSnapshot)
 	}
+
+	syncResponse, err := server.Client().Post(server.URL+"/api/media-ops/sync", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syncResponse.Body.Close()
+	if syncResponse.StatusCode != http.StatusAccepted {
+		body, _ := io.ReadAll(syncResponse.Body)
+		t.Fatalf("sync status=%d body=%s", syncResponse.StatusCode, body)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	var snapshot mediaops.Snapshot
+	for time.Now().Before(deadline) {
+		snapshot, err = dom.MediaOpsStatus()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snapshot.PendingSync == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("ClickHouse sync worker did not drain the receipt: %+v", snapshot)
 }
 
 func TestMediaOpsSyncRouteRejectsNonLoopback(t *testing.T) {

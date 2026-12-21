@@ -58,11 +58,11 @@ func mediaOpsSyncHandler(d *domain.Domain) fiber.Handler {
 		if !mediaOpsLoopbackPeer(c) {
 			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "loopback access required"})
 		}
-		out, err := d.MediaOpsProgress()
+		out, err := d.StartMediaOpsIndexSync()
 		if err != nil {
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		return c.JSON(out)
+		return c.Status(http.StatusAccepted).JSON(out)
 	}
 }
 
@@ -72,9 +72,6 @@ func mediaOpsStartHandler(d *domain.Domain) fiber.Handler {
 			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "loopback access required"})
 		}
 		out, err := d.StartMediaOpsSort()
-		if errors.Is(err, domain.ErrMediaOpsRunActive) {
-			return c.Status(http.StatusConflict).JSON(out)
-		}
 		if err != nil {
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}

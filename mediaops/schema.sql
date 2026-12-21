@@ -1,12 +1,16 @@
 CREATE TABLE IF NOT EXISTS media_ops_runs (
   id TEXT PRIMARY KEY,
   task TEXT NOT NULL,
+  queue_name TEXT NOT NULL DEFAULT 'default',
+  priority INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL,
   phase TEXT NOT NULL DEFAULT '',
   current_item TEXT NOT NULL DEFAULT '',
   activity TEXT NOT NULL DEFAULT '',
   last_error TEXT NOT NULL DEFAULT '',
   started_at TEXT NOT NULL,
+  claimed_at TEXT NOT NULL DEFAULT '',
+  finished_at TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
 );
 

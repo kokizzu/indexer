@@ -180,8 +180,8 @@ type Domain struct {
 	mediaOpsMu               sync.Mutex
 	mediaOpsSyncMu           sync.Mutex
 	mediaOps                 *mediaops.Store
-	mediaOpsRunMu            sync.Mutex
-	mediaOpsRunning          bool
+	mediaOpsWorkerMu         sync.Mutex
+	mediaOpsWorkers          map[string]bool
 	mediaLibrarySnapshotMu   sync.Mutex
 	mediaLibrarySnapshotKey  string
 	mediaLibrarySnapshotRows []model.LibraryIndexEntry
@@ -220,12 +220,13 @@ type entryIndex struct {
 func New(cfg conf.Config) *Domain {
 	client := &http.Client{Timeout: 60 * time.Second}
 	d := &Domain{
-		Cfg:           cfg,
-		client:        client,
-		Store:         model.NewStore(cfg, client),
-		manageRunning: map[string]*ManageTask{},
-		manageMounts:  map[string]int{},
-		openLauncher:  defaultOpenLauncher,
+		Cfg:             cfg,
+		client:          client,
+		Store:           model.NewStore(cfg, client),
+		manageRunning:   map[string]*ManageTask{},
+		manageMounts:    map[string]int{},
+		mediaOpsWorkers: map[string]bool{},
+		openLauncher:    defaultOpenLauncher,
 	}
 	d.manageCond = sync.NewCond(&d.manageMu)
 	d.bootstrapResumeStatus()

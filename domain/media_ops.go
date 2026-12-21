@@ -82,19 +82,7 @@ func (d *Domain) mediaOpsStore() (*mediaops.Store, error) {
 }
 
 func (d *Domain) MediaOpsProgress() (mediaops.Snapshot, error) {
-	store, err := d.mediaOpsStore()
-	if err != nil {
-		return mediaops.Snapshot{}, err
-	}
-	if err := d.syncMediaOpsMoves(store); err != nil {
-		snapshot, snapshotErr := store.Snapshot()
-		if snapshotErr != nil {
-			return mediaops.Snapshot{}, snapshotErr
-		}
-		snapshot.SyncError = err.Error()
-		return snapshot, nil
-	}
-	return store.Snapshot()
+	return d.MediaOpsStatus()
 }
 
 func (d *Domain) MediaOpsStatus() (mediaops.Snapshot, error) {
@@ -113,7 +101,7 @@ func (d *Domain) RecordMediaOpsMove(move mediaops.Move) (mediaops.Snapshot, erro
 	if err := store.RecordMoveScoped(move.RunID, move.ItemID, move.SourcePath, move.DestinationPath, move.DestinationScope); err != nil {
 		return mediaops.Snapshot{}, err
 	}
-	return d.MediaOpsProgress()
+	return d.StartMediaOpsIndexSync()
 }
 
 func (d *Domain) syncMediaOpsMoves(store *mediaops.Store) error {

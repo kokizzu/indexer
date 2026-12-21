@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -18,6 +19,13 @@ var ErrMediaOpsRunActive = errors.New("a media sort run is already active")
 
 var mediaEpisodeIDs = regexp.MustCompile(`(?i)S[0-9]{1,2}E[0-9]{1,3}`)
 
+const (
+	mediaOpsSortQueue = "qbt-sort"
+	mediaOpsSyncQueue = "index-sync"
+	mediaOpsSortTask  = "completed-qbt-sort"
+	mediaOpsSyncTask  = "clickhouse-path-sync"
+)
+
 func (d *Domain) StartMediaOpsSort() (mediaops.Snapshot, error) {
 	workflow := mediaops.Workflow{Dir: d.Cfg.MediaOpsWorkflowDir}
 	if err := workflow.Validate(); err != nil {
@@ -27,35 +35,182 @@ func (d *Domain) StartMediaOpsSort() (mediaops.Snapshot, error) {
 	if err != nil {
 		return mediaops.Snapshot{}, err
 	}
-	d.mediaOpsRunMu.Lock()
-	if d.mediaOpsRunning {
-		d.mediaOpsRunMu.Unlock()
-		snapshot, snapshotErr := store.Snapshot()
-		return snapshot, errors.Join(ErrMediaOpsRunActive, snapshotErr)
-	}
-	var entropy [12]byte
-	if _, err := rand.Read(entropy[:]); err != nil {
-		d.mediaOpsRunMu.Unlock()
+	runID, err := newMediaOpsRunID("qbt-sort")
+	if err != nil {
 		return mediaops.Snapshot{}, err
 	}
-	runID := "qbt-sort-" + hex.EncodeToString(entropy[:])
-	if err := store.StartRun(mediaops.Run{ID: runID, Task: "completed-qbt-sort", Status: "running", Phase: "planning", Activity: "Refreshing completed qBittorrent queue"}); err != nil {
-		d.mediaOpsRunMu.Unlock()
+	if _, _, err := store.EnqueueRunUnique(mediaops.Run{
+		ID: runID, Task: mediaOpsSortTask, QueueName: mediaOpsSortQueue, Priority: 10,
+		Activity: "Waiting to refresh completed qBittorrent queue",
+	}); err != nil {
 		return mediaops.Snapshot{}, err
 	}
-	d.mediaOpsRunning = true
-	d.mediaOpsRunMu.Unlock()
-	go d.runMediaOpsSort(context.Background(), workflow, store, runID)
+	d.startMediaOpsQueueWorker(mediaOpsSortQueue)
 	return store.Snapshot()
 }
 
-func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow, store *mediaops.Store, runID string) {
-	defer func() {
-		d.mediaOpsRunMu.Lock()
-		d.mediaOpsRunning = false
-		d.mediaOpsRunMu.Unlock()
-	}()
+func (d *Domain) StartMediaOpsIndexSync() (mediaops.Snapshot, error) {
+	store, err := d.mediaOpsStore()
+	if err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	pending, err := store.PendingSyncCount()
+	if err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	if pending > 0 && d.Store != nil && strings.TrimSpace(d.Cfg.ClickHouseURL) != "" {
+		if _, _, err := d.enqueueMediaOpsSync(store, pending); err != nil {
+			return mediaops.Snapshot{}, err
+		}
+		d.startMediaOpsQueueWorker(mediaOpsSyncQueue)
+	}
+	return store.Snapshot()
+}
 
+func (d *Domain) StartMediaOpsWorkers() error {
+	if err := (mediaops.Workflow{Dir: d.Cfg.MediaOpsWorkflowDir}).Validate(); err != nil {
+		return err
+	}
+	store, err := d.mediaOpsStore()
+	if err != nil {
+		return err
+	}
+	recoveryID, err := newMediaOpsRunID("qbt-sort-recovery")
+	if err != nil {
+		return err
+	}
+	if _, _, err := store.RequeueInterruptedRun(mediaOpsSortQueue, mediaOpsSortTask, recoveryID); err != nil {
+		return err
+	}
+	d.startMediaOpsQueueWorker(mediaOpsSortQueue)
+	pending, err := store.PendingSyncCount()
+	if err != nil {
+		return err
+	}
+	if pending > 0 {
+		_, err = d.StartMediaOpsIndexSync()
+	}
+	return err
+}
+
+func newMediaOpsRunID(prefix string) (string, error) {
+	var entropy [12]byte
+	if _, err := rand.Read(entropy[:]); err != nil {
+		return "", err
+	}
+	return prefix + "-" + hex.EncodeToString(entropy[:]), nil
+}
+
+func (d *Domain) startMediaOpsQueueWorker(queueName string) {
+	d.mediaOpsWorkerMu.Lock()
+	if d.mediaOpsWorkers[queueName] {
+		d.mediaOpsWorkerMu.Unlock()
+		return
+	}
+	d.mediaOpsWorkers[queueName] = true
+	d.mediaOpsWorkerMu.Unlock()
+	go d.runMediaOpsQueue(context.Background(), queueName)
+}
+
+func (d *Domain) runMediaOpsQueue(ctx context.Context, queueName string) {
+	store, err := d.mediaOpsStore()
+	if err != nil {
+		log.Printf("media-ops queue %s: open state: %v", queueName, err)
+		d.stopMediaOpsQueueWorker(queueName)
+		return
+	}
+	workflow := mediaops.Workflow{Dir: d.Cfg.MediaOpsWorkflowDir}
+	retryCompletedSync := false
+	for {
+		run, claimed, err := store.ClaimNextRun(queueName)
+		if err != nil {
+			log.Printf("media-ops queue %s: claim: %v", queueName, err)
+			d.stopMediaOpsQueueWorker(queueName)
+			return
+		}
+		if !claimed {
+			if queueName == mediaOpsSyncQueue && retryCompletedSync {
+				pending, pendingErr := store.PendingSyncCount()
+				if pendingErr != nil {
+					log.Printf("media-ops queue %s: pending receipt count: %v", queueName, pendingErr)
+					d.stopMediaOpsQueueWorker(queueName)
+					return
+				}
+				if pending > 0 {
+					if _, _, err := d.enqueueMediaOpsSync(store, pending); err != nil {
+						log.Printf("media-ops queue %s: enqueue remaining receipts: %v", queueName, err)
+						d.stopMediaOpsQueueWorker(queueName)
+						return
+					}
+					retryCompletedSync = false
+					continue
+				}
+			}
+			d.mediaOpsWorkerMu.Lock()
+			run, claimed, err = store.ClaimNextRun(queueName)
+			if err != nil {
+				d.mediaOpsWorkerMu.Unlock()
+				log.Printf("media-ops queue %s: final claim: %v", queueName, err)
+				d.stopMediaOpsQueueWorker(queueName)
+				return
+			}
+			if !claimed {
+				delete(d.mediaOpsWorkers, queueName)
+				d.mediaOpsWorkerMu.Unlock()
+				return
+			}
+			d.mediaOpsWorkerMu.Unlock()
+		}
+
+		switch {
+		case queueName == mediaOpsSortQueue && run.Task == mediaOpsSortTask:
+			d.runMediaOpsSort(ctx, workflow, store, run.ID)
+		case queueName == mediaOpsSyncQueue && run.Task == mediaOpsSyncTask:
+			retryCompletedSync = d.runMediaOpsIndexSync(store, run.ID) == "completed"
+		default:
+			d.finishMediaOpsRun(store, run.ID, "failed", "dispatch", "No worker registered for task", fmt.Sprintf("queue=%s task=%s", queueName, run.Task))
+		}
+	}
+}
+
+func (d *Domain) stopMediaOpsQueueWorker(queueName string) {
+	d.mediaOpsWorkerMu.Lock()
+	delete(d.mediaOpsWorkers, queueName)
+	d.mediaOpsWorkerMu.Unlock()
+}
+
+func (d *Domain) runMediaOpsIndexSync(store *mediaops.Store, runID string) string {
+	_ = store.UpdateRun(runID, mediaops.Run{Status: "running", Phase: "index-sync", Activity: "Applying recorded path changes to ClickHouse"})
+	for {
+		if err := d.syncMediaOpsMoves(store); err != nil {
+			d.finishMediaOpsRun(store, runID, "partial", "index-sync", "ClickHouse sync is pending retry", err.Error())
+			return "partial"
+		}
+		pending, err := store.PendingSyncCount()
+		if err != nil {
+			d.finishMediaOpsRun(store, runID, "failed", "index-sync", "Could not count remaining index receipts", err.Error())
+			return "failed"
+		}
+		if pending == 0 {
+			d.finishMediaOpsRun(store, runID, "completed", "completed", "ClickHouse path index is up to date", "")
+			return "completed"
+		}
+		_ = store.UpdateRun(runID, mediaops.Run{Status: "running", Phase: "index-sync", Activity: fmt.Sprintf("Applying %d remaining path changes", pending)})
+	}
+}
+
+func (d *Domain) enqueueMediaOpsSync(store *mediaops.Store, pending int) (mediaops.Run, bool, error) {
+	runID, err := newMediaOpsRunID("index-sync")
+	if err != nil {
+		return mediaops.Run{}, false, err
+	}
+	return store.EnqueueRunUnique(mediaops.Run{
+		ID: runID, Task: mediaOpsSyncTask, QueueName: mediaOpsSyncQueue, Priority: 10,
+		Activity: fmt.Sprintf("Waiting to index %d recorded path changes", pending),
+	})
+}
+
+func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow, store *mediaops.Store, runID string) {
 	activity := func(phase string, items []mediaops.PlanItem, line string) {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -168,6 +323,11 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 			runErrors = append(runErrors, applyErr.Error())
 		}
 		if len(verifyHashes) > 0 {
+			if _, syncErr := d.StartMediaOpsIndexSync(); syncErr != nil {
+				runErrors = append(runErrors, "could not queue ClickHouse path sync: "+syncErr.Error())
+			}
+		}
+		if len(verifyHashes) > 0 {
 			verifyFailures := map[string]bool{}
 			verifyErr := workflow.VerifySelected(ctx, verifyHashes, func(line string) {
 				activity("verifying", items, line)
@@ -239,7 +399,7 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 		status = "partial"
 	}
 	d.finishMediaOpsRun(store, runID, status, "completed", fmt.Sprintf("Sort pass finished: %d moved, %d deleted, %d held, %d failed", snapshot.Run.Moved, snapshot.Run.Deleted, snapshot.Run.Held, snapshot.Run.Failed), lastError)
-	_, _ = d.MediaOpsProgress()
+	_, _ = d.StartMediaOpsIndexSync()
 }
 
 func nextPendingMediaOpsBatch(items []mediaops.PlanItem) []mediaops.PlanItem {

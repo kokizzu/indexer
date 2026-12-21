@@ -3,6 +3,7 @@ package mediaops
 import (
 	"database/sql"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -89,6 +90,153 @@ func TestRunSnapshotIncludesLiveActivity(t *testing.T) {
 	}
 	if snapshot.Run.Phase != "applying" || snapshot.Run.CurrentItem != "Example S01E02" || snapshot.Run.Activity != "qB move started" {
 		t.Fatalf("live activity missing from snapshot: %+v", snapshot.Run)
+	}
+}
+
+func TestDurableQueuesPersistIndependentLanesAndDeduplicateActiveTasks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "progress.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sortRun, created, err := store.EnqueueRunUnique(Run{ID: "sort-1", QueueName: "qbt-sort", Task: "completed-qbt-sort", Priority: 10})
+	if err != nil || !created || sortRun.Status != "queued" {
+		t.Fatalf("sort enqueue = %+v created=%t err=%v", sortRun, created, err)
+	}
+	duplicate, created, err := store.EnqueueRunUnique(Run{ID: "sort-duplicate", QueueName: "qbt-sort", Task: "completed-qbt-sort"})
+	if err != nil || created || duplicate.ID != sortRun.ID {
+		t.Fatalf("active sort dedupe = %+v created=%t err=%v", duplicate, created, err)
+	}
+	syncRun, created, err := store.EnqueueRunUnique(Run{ID: "sync-1", QueueName: "index-sync", Task: "index-sync"})
+	if err != nil || !created || syncRun.Status != "queued" {
+		t.Fatalf("index sync enqueue = %+v created=%t err=%v", syncRun, created, err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	claimedSync, ok, err := store.ClaimNextRun("index-sync")
+	if err != nil || !ok || claimedSync.ID != syncRun.ID || claimedSync.Status != "running" {
+		t.Fatalf("index sync claim = %+v ok=%t err=%v", claimedSync, ok, err)
+	}
+	claimedSort, ok, err := store.ClaimNextRun("qbt-sort")
+	if err != nil || !ok || claimedSort.ID != sortRun.ID || claimedSort.Status != "running" {
+		t.Fatalf("qB sort claim = %+v ok=%t err=%v", claimedSort, ok, err)
+	}
+	if _, ok, err := store.ClaimNextRun("qbt-sort"); err != nil || ok {
+		t.Fatalf("unexpected second qB sort claim: ok=%t err=%v", ok, err)
+	}
+
+	snapshot, err := store.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	queues := make(map[string]QueueStatus, len(snapshot.Queues))
+	for _, queue := range snapshot.Queues {
+		queues[queue.Name] = queue
+	}
+	if queues["qbt-sort"].Running != 1 || queues["index-sync"].Running != 1 {
+		t.Fatalf("independent queue states missing from snapshot: %+v", snapshot.Queues)
+	}
+	if len(snapshot.Runs) != 2 {
+		t.Fatalf("recent run queue omitted tasks: %+v", snapshot.Runs)
+	}
+}
+
+func TestInterruptedSortRunIsRequeuedExactlyOnceAfterRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "progress.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StartRun(Run{
+		ID: "sort-before-restart", Task: "completed-qbt-sort", QueueName: "qbt-sort",
+		Status: "running", Phase: "applying",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	recovered, created, err := store.RequeueInterruptedRun("qbt-sort", "completed-qbt-sort", "sort-after-restart")
+	if err != nil || !created || recovered.Status != "queued" || recovered.ID != "sort-after-restart" {
+		t.Fatalf("recovered run = %+v created=%t err=%v", recovered, created, err)
+	}
+	duplicate, created, err := store.RequeueInterruptedRun("qbt-sort", "completed-qbt-sort", "sort-after-restart-duplicate")
+	if err != nil || created || duplicate.ID != recovered.ID {
+		t.Fatalf("duplicate recovery = %+v created=%t err=%v", duplicate, created, err)
+	}
+	snapshot, err := store.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Runs) != 2 || snapshot.Queues[0].Queued != 1 {
+		t.Fatalf("recovery snapshot = %+v", snapshot)
+	}
+}
+
+func TestConcurrentEnqueueDeduplicatesOneActiveLaneTask(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	const workers = 16
+	var wait sync.WaitGroup
+	results := make(chan struct {
+		run     Run
+		created bool
+		err     error
+	}, workers)
+	for index := 0; index < workers; index++ {
+		wait.Add(1)
+		go func(index int) {
+			defer wait.Done()
+			run, created, err := store.EnqueueRunUnique(Run{
+				ID: "concurrent-" + string(rune('a'+index)), QueueName: "qbt-sort", Task: "completed-qbt-sort",
+			})
+			results <- struct {
+				run     Run
+				created bool
+				err     error
+			}{run, created, err}
+		}(index)
+	}
+	wait.Wait()
+	close(results)
+	createdCount := 0
+	var firstID string
+	for result := range results {
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		if result.created {
+			createdCount++
+		}
+		if firstID == "" {
+			firstID = result.run.ID
+		} else if firstID != result.run.ID {
+			t.Fatalf("concurrent enqueue returned multiple run IDs: %q and %q", firstID, result.run.ID)
+		}
+	}
+	if createdCount != 1 {
+		t.Fatalf("created %d active runs, want exactly one", createdCount)
+	}
+	snapshot, err := store.Snapshot()
+	if err != nil || len(snapshot.Runs) != 1 || snapshot.Queues[0].Queued != 1 {
+		t.Fatalf("concurrent queue snapshot = %+v err=%v", snapshot, err)
 	}
 }
 

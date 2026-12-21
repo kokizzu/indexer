@@ -4,7 +4,7 @@
   import { formatBytes } from '../_helpers/xFormatter.js';
   import { isMediaOpsPollingEnabled, reconcileMediaOpsPolling } from '../_helpers/mediaOpsPolling.js';
 
-  let snapshot = { run: {}, items: [] };
+  let snapshot = { run: {}, runs: [], queues: [], items: [] };
   let loading = true;
   let error = '';
   let timer = null;
@@ -22,7 +22,7 @@
       const response = await fetch('/api/media-ops/progress', { signal: controller.signal });
       const body = await response.text();
       if (!response.ok) throw new Error(body || `HTTP ${response.status}`);
-      snapshot = body ? JSON.parse(body) : { run: {}, items: [] };
+      snapshot = body ? JSON.parse(body) : { run: {}, runs: [], queues: [], items: [] };
       error = '';
     } catch (err) {
       if (err?.name !== 'AbortError') error = String(err?.message || err);
@@ -36,7 +36,7 @@
   }
 
   async function startSort() {
-    if (starting || run.status === 'running') return;
+    if (starting || qbtActive) return;
     starting = true;
     try {
       const response = await fetch('/api/media-ops/start', { method: 'POST' });
@@ -75,7 +75,12 @@
   }
 
   $: if (mounted) updatePolling($activeTab);
-  $: run = snapshot?.run || {};
+  $: runs = snapshot?.runs || [];
+  $: queues = snapshot?.queues || [];
+  $: activeRuns = runs.filter((recent) => recent.status === 'running' || recent.status === 'queued');
+  $: activeSortRun = activeRuns.find((recent) => recent.queueName === 'qbt-sort');
+  $: qbtActive = Boolean(activeSortRun);
+  $: run = activeSortRun || runs.find((recent) => recent.queueName === 'qbt-sort') || snapshot?.run || {};
   $: items = snapshot?.items || [];
   $: processed = Number(run.moved || 0) + Number(run.deleted || 0) + Number(run.held || 0) + Number(run.failed || 0);
   $: percent = Number(run.total || 0) ? Math.min(100, processed * 100 / Number(run.total)) : 0;
@@ -85,6 +90,21 @@
     if (!value) return '-';
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  }
+
+  function elapsed(value) {
+    const start = Date.parse(value?.claimedAt || value?.startedAt || '');
+    if (!Number.isFinite(start)) return '-';
+    const finish = Date.parse(value?.finishedAt || '') || Date.now();
+    const seconds = Math.max(0, Math.floor((finish - start) / 1000));
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const remainder = seconds % 60;
+    return hours ? `${hours}h ${minutes}m` : minutes ? `${minutes}m ${remainder}s` : `${remainder}s`;
+  }
+
+  function queueLabel(name) {
+    return ({ 'qbt-sort': 'qB sorting', 'index-sync': 'ClickHouse sync' })[name] || name;
   }
 
   onMount(() => {
@@ -110,7 +130,7 @@
       <div class="muted">{run.task || 'No sorter run recorded'} · {run.status || 'idle'}</div>
     </div>
     <div class="mediaOpsActions">
-      <button class="startButton" onclick={startSort} disabled={starting || run.status === 'running'}>{starting ? 'Starting…' : 'Start sort'}</button>
+      <button class="startButton" onclick={startSort} disabled={starting || qbtActive}>{starting ? 'Starting…' : qbtActive ? activeSortRun.status === 'queued' ? 'Sort queued' : 'Sort running' : 'Start sort'}</button>
       <button class="refreshButton" onclick={refresh} disabled={refreshing} aria-label="Refresh progress" title="Refresh progress">↻</button>
     </div>
   </header>
@@ -123,9 +143,18 @@
   {/if}
 
   <section class="mediaOpsCurrent" aria-live="polite">
-    <strong>{phase}</strong>
-    {#if run.currentItem}<span class="currentTitle">{run.currentItem}</span>{/if}
-    <div class="muted">{run.activity || run.lastError || (run.status === 'running' ? 'Waiting for sorter activity' : 'No active sorter job')}</div>
+    {#if activeRuns.length}
+      {#each activeRuns as active (active.id)}
+        <div class="mediaOpsActiveRun">
+          <strong>{queueLabel(active.queueName)} · {active.phase || active.status}</strong>
+          <span class="currentTitle">{active.currentItem || 'Queue worker active'}</span>
+          <span class="muted">{active.lastError || active.activity || 'Waiting for worker activity'} · {elapsed(active)}</span>
+        </div>
+      {/each}
+    {:else}
+      <strong>{phase}</strong>
+      <div class="muted">{run.activity || run.lastError || 'No active sorter job'}</div>
+    {/if}
   </section>
 
   <section class="mediaOpsMetrics" aria-label="Media operation totals">
@@ -143,8 +172,52 @@
   </div>
   <div class="mediaOpsMeta">
     <span>{processed} / {run.total || 0} processed</span>
+    <span>Elapsed {elapsed(run)}</span>
     <span>Updated {timestamp(run.updatedAt)}</span>
   </div>
+
+  <section class="mediaOpsSection">
+    <h2>Queue lanes</h2>
+    <div class="mediaOpsTableWrap mediaOpsQueueWrap">
+      <table class="mediaOpsTable">
+        <thead><tr><th>Lane</th><th>Queued</th><th>Running</th><th>Completed</th><th>Partial</th><th>Failed</th></tr></thead>
+        <tbody>
+          {#if !queues.length}
+            <tr><td colspan="6" class="mediaOpsEmpty">No queued work</td></tr>
+          {:else}
+            {#each queues as queue (queue.name)}
+              <tr>
+                <td>{queueLabel(queue.name)}</td><td>{queue.queued}</td><td>{queue.running}</td>
+                <td>{queue.completed}</td><td>{queue.partial}</td><td>{queue.failed}</td>
+              </tr>
+            {/each}
+          {/if}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="mediaOpsSection">
+    <h2>Recent runs</h2>
+    <div class="mediaOpsTableWrap mediaOpsRunsWrap">
+      <table class="mediaOpsTable">
+        <thead><tr><th>Task</th><th>Lane</th><th>Status</th><th>Elapsed</th><th>Activity / error</th></tr></thead>
+        <tbody>
+          {#if !runs.length}
+            <tr><td colspan="5" class="mediaOpsEmpty">No runs recorded</td></tr>
+          {:else}
+            {#each runs as recent (recent.id)}
+              <tr>
+                <td>{recent.task || recent.id}</td><td>{queueLabel(recent.queueName || '')}</td>
+                <td><span class={`state state-${recent.status}`}>{recent.status}</span></td>
+                <td class="nowrap">{elapsed(recent)}</td><td>{recent.lastError || recent.activity || '-'}</td>
+              </tr>
+            {/each}
+          {/if}
+        </tbody>
+      </table>
+    </div>
+  </section>
 
   <div class="mediaOpsTableWrap">
     <table class="mediaOpsTable">
@@ -183,6 +256,7 @@
   .mediaOpsCurrent { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px 14px; min-height:38px; padding:8px 0 12px; border-bottom:1px solid var(--line); }
   .mediaOpsCurrent strong { text-transform:capitalize; }
   .mediaOpsCurrent .muted { min-width:0; overflow-wrap:anywhere; }
+  .mediaOpsActiveRun { display:flex; align-items:baseline; flex-wrap:wrap; gap:5px 12px; width:100%; }
   .currentTitle { font-weight:600; overflow-wrap:anywhere; }
   .mediaOpsMetrics { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:8px; margin-top:12px; }
   .mediaOpsMetrics > div { min-width:0; border:1px solid var(--line); padding:10px 12px; display:flex; flex-direction:column; gap:4px; }
@@ -191,6 +265,9 @@
   .mediaOpsProgress { margin-top:14px; height:8px; background:var(--line); overflow:hidden; }
   .mediaOpsProgress > div { height:100%; background:var(--accent); transition:width .2s ease; }
   .mediaOpsMeta { display:flex; justify-content:space-between; gap:12px; margin:7px 0 14px; font-size:12px; }
+  .mediaOpsSection { margin:14px 0; }
+  .mediaOpsSection h2 { margin:0 0 6px; font-size:15px; font-weight:600; }
+  .mediaOpsQueueWrap, .mediaOpsRunsWrap { max-height:220px; }
   .mediaOpsTableWrap { overflow:auto; max-height:calc(100vh - 310px); border-top:1px solid var(--line); }
   .mediaOpsTable { width:100%; border-collapse:collapse; font-size:13px; }
   .mediaOpsTable th, .mediaOpsTable td { padding:9px 10px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }

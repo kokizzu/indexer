@@ -72,8 +72,13 @@ func TestStartMediaOpsSortRunsWorkflowAndPersistsReceipts(t *testing.T) {
 
 	d := New(conf.Config{MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite"), MediaOpsWorkflowDir: root})
 	d.Store = nil
-	if _, err := d.StartMediaOpsSort(); err != nil {
+	first, err := d.StartMediaOpsSort()
+	if err != nil {
 		t.Fatal(err)
+	}
+	second, err := d.StartMediaOpsSort()
+	if err != nil || second.Run.ID != first.Run.ID {
+		t.Fatalf("duplicate start = %+v, first = %+v, err = %v", second.Run, first.Run, err)
 	}
 	seenProgress := false
 	deadline := time.Now().Add(5 * time.Second)

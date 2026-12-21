@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"indexer/domain"
 
@@ -48,18 +47,10 @@ func (w *WebServer) App() *fiber.App {
 }
 
 func (w *WebServer) Start(_ *zerolog.Logger) {
-	go w.syncMediaOpsIndex()
-	log.Fatal(w.App().Listen(w.Domain.Cfg.Addr))
-}
-
-func (w *WebServer) syncMediaOpsIndex() {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	for range ticker.C {
-		if _, err := w.Domain.MediaOpsProgress(); err != nil {
-			log.Printf("media-ops index sync: %v", err)
-		}
+	if err := w.Domain.StartMediaOpsWorkers(); err != nil {
+		log.Printf("media-ops worker startup: %v", err)
 	}
+	log.Fatal(w.App().Listen(w.Domain.Cfg.Addr))
 }
 
 func (w *WebServer) Handler() http.Handler {
