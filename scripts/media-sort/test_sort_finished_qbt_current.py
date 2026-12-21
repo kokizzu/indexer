@@ -1138,7 +1138,7 @@ def main() -> None:
     )
     assert deal_rule is not None
     assert (deal_rule.kind, deal_rule.season, deal_rule.episode) == ("live_action_episode", 18, 60)
-    assert deal_rule.root == lets_make_a_deal.parent
+    assert deal_rule.root == Path("/media/kyz/sshhlashtor/_ws2sort")
     assert deal_rule.year == 2026
 
     superman_source = Path(
@@ -1724,7 +1724,7 @@ def main() -> None:
     )
     assert brothers_rule is not None
     assert (brothers_rule.kind, brothers_rule.season, brothers_rule.episode) == ("live_action_episode", 1, 4)
-    assert brothers_rule.root == Path("/media/kyz/sea8TB/Downloads/_ws2sort")
+    assert brothers_rule.root == Path("/media/kyz/sshhlashtor/_ws2sort")
     assert (brothers_rule.year, brothers_rule.total) == (2026, 8)
     with tempfile.TemporaryDirectory() as temp:
         folder_root = Path(temp)
@@ -2848,22 +2848,54 @@ def main() -> None:
         {"hash": "cops-s13e14", "oldPath": "release/video.mkv", "newPath": "video.mkv"},
     )]
 
+    original_western_final = MODULE.WESTERN_FINAL
+    try:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            canonical_staging = root / "library" / "_ws2sort"
+            MODULE.WESTERN_FINAL = root / "library" / "_ws"
+            season = canonical_staging / "All New Traffic Cops, Traffic Cops S13 2025 [-2,4,27-30,35of_w0]"
+            season.mkdir(parents=True)
+            for episode in (1, 2, 4, 27, 28, 29, 30, 35):
+                (season / f"All.New.Traffic.Cops.S13E{episode:02}.mkv").write_bytes(b"episode")
+            source_root = root / "incoming" / "Downloads" / "_ws2sort"
+            source_dir = source_root / "Cops S13 [14-14of_w0]" / "All.New.Traffic.Cops.S13E14[TGx]"
+            source_dir.mkdir(parents=True)
+            source = source_dir / "All.New.Traffic.Cops.S13E14.HDTV.x264-TORRENTGALAXY.mkv"
+            source.write_bytes(b"new episode")
+            assert MODULE.ws_root_for(source) == canonical_staging
+            rule = MODULE.existing_library_episode_rule(
+                {}, source, "All.New.Traffic.Cops.S13E14.HDTV.x264-TORRENTGALAXY",
+            )
+            assert rule is not None and rule.root == canonical_staging, rule
+            destination_dir, _, rename_from, _, _ = MODULE.destination_for(rule, source)
+            assert destination_dir.parent == canonical_staging
+            assert rename_from == season
+    finally:
+        MODULE.WESTERN_FINAL = original_western_final
+        MODULE.existing_season_folders.cache_clear()
+
     with tempfile.TemporaryDirectory() as temp:
         save_path = Path(temp) / "Cops S13 [14-14of_w0]"
         release_dir = save_path / "All.New.Traffic.Cops.S13E14.HDTV.x264-TORRENTGALAXY[TGx]"
         release_dir.mkdir(parents=True)
         source = release_dir / "All.New.Traffic.Cops.S13E14.HDTV.x264-TORRENTGALAXY.mkv"
         source.write_bytes(b"verified media payload")
+        media_size = source.stat().st_size
+        destination_dir = Path(temp) / "canonical" / "All New Traffic Cops, Traffic Cops S13 2025 [-2,4,14,27-30,35of_w0]"
+        destination_dir.mkdir(parents=True)
         txt_files = [release_dir / "source.txt", release_dir / "tracker.txt"]
         for path in txt_files:
             path.write_bytes(b"x")
-        destination = save_path / source.name
+        destination = destination_dir / source.name
 
         class NestedSingleVideoQbt:
             def __init__(self) -> None:
                 self.removed = False
                 self.rename_calls: list[tuple[str, str]] = []
                 self.video_path = source
+                self.save_path = save_path
+                self.content_path = release_dir
 
             def info(self, torrent_hash: str | None = None) -> list[dict[str, object]]:
                 if self.removed or torrent_hash not in (None, "cops-s13e14"):
@@ -2873,21 +2905,21 @@ def main() -> None:
                     "name": "All.New.Traffic.Cops.S13E14.HDTV.x264-TORRENTGALAXY",
                     "progress": 1,
                     "amount_left": 0,
-                    "save_path": str(save_path),
-                    "content_path": str(release_dir),
-                    "size": source.stat().st_size,
+                    "save_path": str(self.save_path),
+                    "content_path": str(self.content_path),
+                    "size": media_size,
                 }]
 
             def files(self, _torrent_hash: str) -> list[dict[str, object]]:
                 if self.removed:
                     return []
                 rows = [{
-                    "name": str(self.video_path.relative_to(save_path)),
+                    "name": str(self.video_path.relative_to(self.save_path)),
                     "size": self.video_path.stat().st_size,
                     "priority": 1,
                 }]
                 rows.extend({
-                    "name": str(path.relative_to(save_path)),
+                    "name": str(path.relative_to(self.save_path)),
                     "size": path.stat().st_size,
                     "priority": 0,
                 } for path in txt_files if path.exists())
@@ -2895,14 +2927,23 @@ def main() -> None:
 
             def rename_file(self, _torrent_hash: str, old_path: str, new_path: str) -> None:
                 self.rename_calls.append((old_path, new_path))
-                old = save_path / old_path
-                new = save_path / new_path
+                old = self.save_path / old_path
+                new = self.save_path / new_path
                 old.rename(new)
                 self.video_path = new
 
-            @staticmethod
-            def set_location(_torrent_hash: str, _location: Path) -> None:
-                raise AssertionError("setLocation cannot flatten a nested qB release folder")
+            def set_location(self, _torrent_hash: str, location: Path) -> None:
+                for path in [self.video_path, *[item for item in txt_files if item.exists()]]:
+                    relative = path.relative_to(self.save_path)
+                    target = location / relative
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    path.rename(target)
+                    if path == self.video_path:
+                        self.video_path = target
+                    else:
+                        txt_files[txt_files.index(path)] = target
+                self.save_path = location
+                self.content_path = location
 
             def delete(self, _torrent_hash: str, delete_files: bool) -> None:
                 assert delete_files is False
@@ -2914,8 +2955,8 @@ def main() -> None:
             "action": "move_remove_qbt",
             "hash": "cops-s13e14",
             "source": str(source),
-            "source_size": str(source.stat().st_size),
-            "destination_dir": str(save_path),
+            "source_size": str(media_size),
+            "destination_dir": str(destination_dir),
             "destination": str(destination),
             "rename_from": "",
             "cleanup_path": "",

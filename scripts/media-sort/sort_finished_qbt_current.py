@@ -566,12 +566,13 @@ class Rule:
 
 
 def ws_root_for(source: Path) -> Path:
+    canonical_staging = WESTERN_FINAL.parent / "_ws2sort"
     for parent in (source.parent, *source.parents):
         if parent.name == "_ws2sort":
-            return parent
+            return canonical_staging if parent.parent.name == "Downloads" else parent
         if parent.name == "Downloads":
-            return parent / "_ws2sort"
-    return Path("/media/kyz/Sea8TBG/Downloads/_ws2sort")
+            return canonical_staging
+    return canonical_staging
 
 
 def western_movie_year_bucket_matches(name: str, year: int) -> bool:
@@ -1169,14 +1170,19 @@ def existing_library_episode_rule(
         destination_root = next(iter(matching_roots))
         selected = matched
     else:
-        source_root = next(
-            (parent for parent in (source, *source.parents) if parent.name in {"_ws2sort", "_w2sort"}),
-            None,
-        )
-        if source_root not in matching_roots:
-            return None
-        destination_root = source_root
-        selected = [record for record in matched if Path(record[1]) == destination_root]
+        canonical_staging_root = WESTERN_FINAL.parent / "_ws2sort"
+        if canonical_staging_root in matching_roots:
+            destination_root = canonical_staging_root
+            selected = [record for record in matched if Path(record[1]) == destination_root]
+        else:
+            source_root = next(
+                (parent for parent in (source, *source.parents) if parent.name in {"_ws2sort", "_w2sort"}),
+                None,
+            )
+            if source_root not in matching_roots:
+                return None
+            destination_root = source_root
+            selected = [record for record in matched if Path(record[1]) == destination_root]
 
     canonical, known_aliases = known_anime_aliases(query_title)
     if norm(canonical) == norm(query_title):
@@ -4440,7 +4446,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                 continue
 
             save_path = Path(str(info.get("save_path") or ""))
-            if destination_dir == save_path and destination.parent == save_path:
+            if destination.parent == destination_dir:
                 try:
                     source_relative = current_source.relative_to(save_path)
                 except ValueError:
@@ -4455,25 +4461,51 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                         results.append(result)
                         continue
                     client.rename_file(torrent_hash, str(source_relative), destination.name)
-                    moved = False
+                    staged_video = save_path / destination.name
+                    flattened = False
                     for _ in range(30):
                         time.sleep(1)
                         if (
                             not current_source.exists()
-                            and destination.is_file()
-                            and destination.stat().st_size == planned_size
+                            and staged_video.is_file()
+                            and staged_video.stat().st_size == planned_size
                             and qbt_single_video_path_matches(
                                 client, torrent_hash, Path(destination.name), planned_size,
                             )
                         ):
-                            moved = True
+                            flattened = True
                             break
-                    if not moved:
+                    if not flattened:
                         result["detail"] = (
                             "qB renameFile did not verify; torrent record retained"
                         )
                         results.append(result)
                         continue
+                    if destination_dir != save_path:
+                        client.set_location(torrent_hash, destination_dir)
+                        relocated = False
+                        for _ in range(30):
+                            time.sleep(1)
+                            current_info = qbt_info_by_hash(client, torrent_hash)
+                            if (
+                                current_info is not None
+                                and Path(str(current_info.get("save_path") or "")) == destination_dir
+                                and not staged_video.exists()
+                                and destination.is_file()
+                                and destination.stat().st_size == planned_size
+                                and qbt_single_video_path_matches(
+                                    client, torrent_hash, Path(destination.name), planned_size,
+                                )
+                            ):
+                                relocated = True
+                                break
+                        if not relocated:
+                            result["detail"] = (
+                                "qB flattened the exact file but its cross-volume setLocation did not verify; "
+                                "torrent record retained"
+                            )
+                            results.append(result)
+                            continue
                     try:
                         moved_hash = verify_media_integrity(destination)
                     except Exception as exc:
@@ -4502,9 +4534,10 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                         )
                         results.append(result)
                         continue
-                    deleted_extras = delete_cleanup_entries(
-                        row.get("cleanup_extras", "[]"), client,
-                    )
+                    cleanup = row.get("cleanup_extras", "[]")
+                    if cleanup != "[]" and destination_dir != save_path:
+                        cleanup = rebase_cleanup_snapshot(cleanup, save_path, destination_dir)
+                    deleted_extras = delete_cleanup_entries(cleanup, client)
                     remove_empty_qbt_source_dirs(info, client)
                     if (
                         not destination.is_file()
@@ -4519,7 +4552,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                     result["result"] = "moved_and_qbt_removed"
                     result["detail"] = (
                         "qB renameFile flattened the exact single video, full decode/hash verified, "
-                        "then removed the qB record with deleteFiles=false; "
+                        "qB setLocation routed it if needed, then removed the record with deleteFiles=false; "
                         f"removed {len(deleted_extras)} frozen auxiliary file(s) and empty source dirs"
                     )
                     results.append(result)
