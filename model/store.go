@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kokizzu/gotro/X"
 	"indexer/conf"
@@ -748,8 +749,10 @@ func shouldUseCompactSearch(q string, tokens []string, compact string) bool {
 	if compact == "" {
 		return false
 	}
-	if strings.ContainsAny(q, "-_/.:") {
-		return true
+	for _, r := range q {
+		if unicode.IsPunct(r) || unicode.IsSymbol(r) {
+			return true
+		}
 	}
 	for _, token := range strings.Fields(strings.ToLower(q)) {
 		token = strings.TrimSpace(token)

@@ -435,3 +435,16 @@ func TestSearchPageRepeatedTokensForFileKindUseBasename(t *testing.T) {
 		t.Fatalf("expected file query not to use content for repeated tokens, got %q", query)
 	}
 }
+
+func TestSearchWhereUsesCompactMatchingForPunctuationInTitles(t *testing.T) {
+	where := searchWhere("Don't Hurt Me, My Healer", "dir")
+	if len(where) != 2 || where[1] != "is_dir = 1" {
+		t.Fatalf("search where clauses = %#v, want compact clause and directory filter", where)
+	}
+	if !strings.Contains(where[0], "'donthurtmemyhealer'") {
+		t.Fatalf("compact search needle missing from query: %q", where[0])
+	}
+	if strings.Contains(where[0], "hasTokenCaseInsensitive") {
+		t.Fatalf("punctuated title should not be sent to token matcher: %q", where[0])
+	}
+}
