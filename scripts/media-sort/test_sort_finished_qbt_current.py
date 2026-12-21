@@ -2831,6 +2831,118 @@ def main() -> None:
             MODULE.verify_media_integrity = original_integrity
             MODULE.time.sleep = original_sleep
 
+    rename_requests: list[tuple[str, dict[str, object]]] = []
+
+    class RenameFileResponse:
+        @staticmethod
+        def read() -> bytes:
+            return b"Ok."
+
+    rename_client = MODULE.QbtClient()
+    rename_client.req = lambda endpoint, values=None: (
+        rename_requests.append((endpoint, dict(values or {}))) or RenameFileResponse()
+    )
+    rename_client.rename_file("cops-s13e14", "release/video.mkv", "video.mkv")
+    assert rename_requests == [(
+        "/api/v2/torrents/renameFile",
+        {"hash": "cops-s13e14", "oldPath": "release/video.mkv", "newPath": "video.mkv"},
+    )]
+
+    with tempfile.TemporaryDirectory() as temp:
+        save_path = Path(temp) / "Cops S13 [14-14of_w0]"
+        release_dir = save_path / "All.New.Traffic.Cops.S13E14.HDTV.x264-TORRENTGALAXY[TGx]"
+        release_dir.mkdir(parents=True)
+        source = release_dir / "All.New.Traffic.Cops.S13E14.HDTV.x264-TORRENTGALAXY.mkv"
+        source.write_bytes(b"verified media payload")
+        txt_files = [release_dir / "source.txt", release_dir / "tracker.txt"]
+        for path in txt_files:
+            path.write_bytes(b"x")
+        destination = save_path / source.name
+
+        class NestedSingleVideoQbt:
+            def __init__(self) -> None:
+                self.removed = False
+                self.rename_calls: list[tuple[str, str]] = []
+                self.video_path = source
+
+            def info(self, torrent_hash: str | None = None) -> list[dict[str, object]]:
+                if self.removed or torrent_hash not in (None, "cops-s13e14"):
+                    return []
+                return [{
+                    "hash": "cops-s13e14",
+                    "name": "All.New.Traffic.Cops.S13E14.HDTV.x264-TORRENTGALAXY",
+                    "progress": 1,
+                    "amount_left": 0,
+                    "save_path": str(save_path),
+                    "content_path": str(release_dir),
+                    "size": source.stat().st_size,
+                }]
+
+            def files(self, _torrent_hash: str) -> list[dict[str, object]]:
+                if self.removed:
+                    return []
+                rows = [{
+                    "name": str(self.video_path.relative_to(save_path)),
+                    "size": self.video_path.stat().st_size,
+                    "priority": 1,
+                }]
+                rows.extend({
+                    "name": str(path.relative_to(save_path)),
+                    "size": path.stat().st_size,
+                    "priority": 0,
+                } for path in txt_files if path.exists())
+                return rows
+
+            def rename_file(self, _torrent_hash: str, old_path: str, new_path: str) -> None:
+                self.rename_calls.append((old_path, new_path))
+                old = save_path / old_path
+                new = save_path / new_path
+                old.rename(new)
+                self.video_path = new
+
+            @staticmethod
+            def set_location(_torrent_hash: str, _location: Path) -> None:
+                raise AssertionError("setLocation cannot flatten a nested qB release folder")
+
+            def delete(self, _torrent_hash: str, delete_files: bool) -> None:
+                assert delete_files is False
+                self.removed = True
+
+        qbt = NestedSingleVideoQbt()
+        row = {
+            "status": "apply",
+            "action": "move_remove_qbt",
+            "hash": "cops-s13e14",
+            "source": str(source),
+            "source_size": str(source.stat().st_size),
+            "destination_dir": str(save_path),
+            "destination": str(destination),
+            "rename_from": "",
+            "cleanup_path": "",
+            "cleanup_extras": MODULE.cleanup_snapshot(txt_files),
+            "merge_plan": "",
+            "merge_sources": "",
+            "batch_members": "[]",
+            "batch_cleanup_dirs": "[]",
+        }
+        original_integrity = MODULE.verify_media_integrity
+        original_sleep = MODULE.time.sleep
+        MODULE.verify_media_integrity = MODULE.sha256_file
+        MODULE.time.sleep = lambda _seconds: None
+        try:
+            applied = MODULE.apply_rows(qbt, [row])
+            assert applied[0]["result"] == "moved_and_qbt_removed", applied[0]
+            assert qbt.rename_calls == [(
+                str(source.relative_to(save_path)), destination.name,
+            )]
+            assert qbt.removed and destination.is_file() and not source.exists()
+            assert all(not path.exists() for path in txt_files)
+            assert not release_dir.exists()
+            assert MODULE.verify_rows(qbt, [row], applied) == 0
+        finally:
+            MODULE.verify_media_integrity = original_integrity
+            MODULE.time.sleep = original_sleep
+
     print("PASS Kusuriya alias/numbering, title routing, coverage markers and explicit qB hash selection")
 
 

@@ -527,6 +527,22 @@ class QbtClient:
             {"hashes": torrent_hash, "location": str(location)},
         )
 
+    def rename_file(self, torrent_hash: str, old_path: str, new_path: str) -> None:
+        for label, value in (("oldPath", old_path), ("newPath", new_path)):
+            relative = Path(value)
+            if (
+                not value
+                or relative.is_absolute()
+                or ".." in relative.parts
+                or "\\" in value
+            ):
+                raise ValueError(f"unsafe qB {label} file path: {value}")
+        self.request(
+            "POST",
+            "/api/v2/torrents/renameFile",
+            {"hash": torrent_hash, "oldPath": old_path, "newPath": new_path},
+        )
+
     def delete(self, torrent_hash: str, delete_files: bool) -> None:
         self.request(
             "POST",
@@ -1906,6 +1922,26 @@ def qbt_single_video_matches(
     return (
         len(videos) == 1
         and Path(str(videos[0].get("name") or "")).name == destination.name
+        and int(videos[0].get("size") or 0) == expected_size
+    )
+
+
+def qbt_single_video_path_matches(
+    client: QbtClient, torrent_hash: str, relative_path: Path, expected_size: int,
+) -> bool:
+    videos = [
+        item for item in client.files(torrent_hash)
+        if int(item.get("priority", 1)) > 0
+        and int(item.get("size") or 0) > 0
+        and Path(str(item.get("name") or "")).suffix.lower() in VIDEO_EXTENSIONS
+    ]
+    if len(videos) != 1:
+        return False
+    listed = Path(str(videos[0].get("name") or ""))
+    return (
+        not listed.is_absolute()
+        and ".." not in listed.parts
+        and listed == relative_path
         and int(videos[0].get("size") or 0) == expected_size
     )
 
@@ -3306,6 +3342,14 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
                 row["status"] = "apply"
             if rule.kind in {"western_movie_existing", "eastern_movie_existing"}:
                 row["cleanup_extras"] = cleanup_snapshot(qbt_auxiliary_cleanup(info, client))
+            elif (
+                row["action"] == "move_remove_qbt"
+                and not episode_batch
+                and not multi_video_episode
+                and destination_dir == Path(str(info.get("save_path") or ""))
+                and source.parent != destination_dir
+            ):
+                row["cleanup_extras"] = cleanup_snapshot(qbt_auxiliary_cleanup(info, client))
             if row["merge_count"] != "0":
                 row["reason"] = row["reason"] or f"qB complete; consolidate {row['merge_count']} files from duplicate season directories"
             else:
@@ -4394,6 +4438,92 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                 result["detail"] = "destination filename exists at apply time"
                 results.append(result)
                 continue
+
+            save_path = Path(str(info.get("save_path") or ""))
+            if destination_dir == save_path and destination.parent == save_path:
+                try:
+                    source_relative = current_source.relative_to(save_path)
+                except ValueError:
+                    source_relative = Path(".")
+                if source_relative.parent != Path("."):
+                    if not qbt_single_video_path_matches(
+                        client, torrent_hash, source_relative, planned_size,
+                    ):
+                        result["detail"] = (
+                            "nested qB flatten refused; the exact single-video manifest changed"
+                        )
+                        results.append(result)
+                        continue
+                    client.rename_file(torrent_hash, str(source_relative), destination.name)
+                    moved = False
+                    for _ in range(30):
+                        time.sleep(1)
+                        if (
+                            not current_source.exists()
+                            and destination.is_file()
+                            and destination.stat().st_size == planned_size
+                            and qbt_single_video_path_matches(
+                                client, torrent_hash, Path(destination.name), planned_size,
+                            )
+                        ):
+                            moved = True
+                            break
+                    if not moved:
+                        result["detail"] = (
+                            "qB renameFile did not verify; torrent record retained"
+                        )
+                        results.append(result)
+                        continue
+                    try:
+                        moved_hash = verify_media_integrity(destination)
+                    except Exception as exc:
+                        result["detail"] = (
+                            f"flattened destination playability check failed; "
+                            f"torrent record retained at destination: {exc}"
+                        )
+                        results.append(result)
+                        continue
+                    if moved_hash != integrity_hash:
+                        result["detail"] = (
+                            "qB renameFile destination content hash changed; torrent record retained"
+                        )
+                        results.append(result)
+                        continue
+                    client.delete(torrent_hash, False)
+                    removed = False
+                    for _ in range(30):
+                        time.sleep(1)
+                        if not qbt_has_hash(client, torrent_hash):
+                            removed = True
+                            break
+                    if not removed:
+                        result["detail"] = (
+                            "qB file relocation verified, but record-only removal did not verify"
+                        )
+                        results.append(result)
+                        continue
+                    deleted_extras = delete_cleanup_entries(
+                        row.get("cleanup_extras", "[]"), client,
+                    )
+                    remove_empty_qbt_source_dirs(info, client)
+                    if (
+                        not destination.is_file()
+                        or destination.stat().st_size != planned_size
+                        or verify_media_integrity(destination) != integrity_hash
+                    ):
+                        result["detail"] = (
+                            "qB record removed, but the retained flattened file failed final verification"
+                        )
+                        results.append(result)
+                        continue
+                    result["result"] = "moved_and_qbt_removed"
+                    result["detail"] = (
+                        "qB renameFile flattened the exact single video, full decode/hash verified, "
+                        "then removed the qB record with deleteFiles=false; "
+                        f"removed {len(deleted_extras)} frozen auxiliary file(s) and empty source dirs"
+                    )
+                    results.append(result)
+                    continue
 
             print(f"[{index}/{len(eligible)}] qB move {current_source} -> {destination_dir}", flush=True)
             client.set_location(torrent_hash, destination_dir)
