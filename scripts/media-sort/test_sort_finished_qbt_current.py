@@ -250,9 +250,107 @@ def main() -> None:
         ("[Judas] Youjo Senki Season 02", "The Saga of Tanya the Evil"),
         ("[Judas] Ranma (2024) S03E12", "Ranma 1-2 2024"),
         ("[Judas] Beerus - S01E11.mkv", "Beerus"),
+        ("[SubsPlease] Meitantei Precure! - 46 (480p)", "Star Detective Precure"),
+        ("My.Girlfriends.Friend.S01E12.mkv", "My Girlfriend's Friend"),
     ):
         display, aliases = MODULE.known_anime_aliases(query)
         assert expected_alias in aliases, (query, display, aliases)
+
+    route_cases = (
+        (
+            "[SubsPlease] Ace of Diamond Act II S2 - 24 (480p) [042F58A4].mkv",
+            Path("/media/kyz/sshflashtor/_as-new/[SubsPlease] Ace of Diamond Act II S2 - 24.mkv"),
+            "anime_episode", 4, 24, 24, "Ace of the Diamond Act II Second Season",
+        ),
+        (
+            "[Judas] Ranma (2024) - S03E12.mkv",
+            Path("/media/kyz/sshflashtor/_as-new/[Judas] Ranma (2024) - S03E12.mkv"),
+            "anime_episode", 3, 12, 12, "Ranma ½ 2024",
+        ),
+        (
+            "[SubsPlease] Meitantei Precure! - 46 (480p) [C012F357].mkv",
+            Path("/media/kyz/sshflashtor/_as-new/[SubsPlease] Meitantei Precure! - 46.mkv"),
+            "anime_episode", 1, 46, None, "Star Detective Precure",
+        ),
+        (
+            "My.Girlfriends.Friend.S01E12.episode.12.720p.UNCENSORED.mkv",
+            Path("/media/kyz/sshflashtor/_as-new/My.Girlfriends.Friend.S01E12.mkv"),
+            "anime_episode", 1, 12, 12, "My Girlfriend's Friend",
+        ),
+        (
+            "Dynamite Kiss S01E13 1080p NF WEB-DL",
+            Path("/media/kyz/sshglashtor/_es2sort/Dynamite Kiss S01E13.mkv"),
+            "live_action_episode", 1, 13, 14, "Dynamite Kiss",
+        ),
+        (
+            "Sacred Jewel S01E06 1080p HEVC x265-MeGusta",
+            Path("/media/kyz/Sea8TBG/Downloads/_ws2sort/Sacred.Jewel.S01E06.mkv"),
+            "live_action_episode", 1, 6, 14, "Sacred Jewel",
+        ),
+    )
+    for name, source, kind, season, episode, total, title in route_cases:
+        route = MODULE.rule_for(None, {"name": name}, source)
+        assert route is not None, name
+        assert (route.kind, route.season, route.episode, route.total) == (
+            kind, season, episode, total,
+        ), (name, route)
+        assert title in route.display, (name, route.display)
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL = root / "_as"
+        MODULE.ANIME_STAGING = root / "_as-new"
+        MODULE.ANIME_FINAL.mkdir()
+        MODULE.ANIME_STAGING.mkdir()
+        ranma_2024 = MODULE.ANIME_STAGING / "Ranma 1-2 2024 S03 2026 [11of_w0]=check"
+        ranma_1989 = MODULE.ANIME_STAGING / "Ranma 1-2 1989 S03 1990 [11of_w0]"
+        ranma_2024.mkdir()
+        ranma_1989.mkdir()
+        aliases = ("Ranma ½ 2024", "Ranma 1/2 2024", "Ranma 1-2 2024")
+        assert MODULE.matching_dirs(MODULE.ANIME_STAGING, aliases, 3) == [ranma_2024]
+        rule = MODULE.Rule(
+            "ranma_2024_s03", "anime_episode", MODULE.ANIME_STAGING,
+            ", ".join(aliases), aliases, 3, 12, year=2024, total=12,
+        )
+        target, _, rename_from, _, merge_sources = MODULE.destination_for(
+            rule, root / "Ranma.2024.S03E12.mkv",
+        )
+        assert rename_from == ranma_2024
+        assert target == MODULE.ANIME_FINAL / (
+            "Ranma ½ 2024, Ranma 1/2 2024, Ranma 1-2 2024 S03 2026 [12Ew0]=check"
+        ), target
+        assert not merge_sources
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL = root / "_as"
+        MODULE.ANIME_STAGING = root / "_as-new"
+        MODULE.ANIME_FINAL.mkdir()
+        MODULE.ANIME_STAGING.mkdir()
+        final = MODULE.ANIME_FINAL / "Meitantei Precure! S01 [36of_w0]"
+        staging = MODULE.ANIME_STAGING / "Star Detective Precure, Meitantei Precure! S01 2026 [36-44of_w0]=check"
+        final.mkdir()
+        staging.mkdir()
+        (final / "Meitantei.Precure.S01E36.mkv").write_bytes(b"episode 36")
+        for episode in range(36, 45):
+            (staging / f"Star.Detective.Precure.S01E{episode:02d}.mkv").write_bytes(b"episode")
+        rule = MODULE.Rule(
+            "star_detective_precure_s01", "anime_episode", MODULE.ANIME_STAGING,
+            "Star Detective Precure, Meitantei Precure!",
+            ("Star Detective Precure", "Meitantei Precure!"), 1, 46, year=2026,
+        )
+        target, _, rename_from, existing, merge_sources = MODULE.destination_for(
+            rule, root / "Star.Detective.Precure.S01E46.mkv",
+        )
+        assert target.parent == MODULE.ANIME_STAGING, target
+        assert "[36-44,46of_w0]" in target.name, target
+        assert rename_from == staging
+        assert existing == set(range(36, 45))
+        assert merge_sources == [final]
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
 
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp)

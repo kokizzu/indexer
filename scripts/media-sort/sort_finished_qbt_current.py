@@ -518,9 +518,16 @@ def display_title(name: str) -> str:
 
 def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     lower = title.casefold()
+    normalized = norm(title)
     if "beerus" in lower:
         aliases = ("Dragon Ball Super: Beerus", "Beerus")
         return aliases[0], aliases
+    if "meitanteiprecure" in normalized or "stardetectiveprecure" in normalized:
+        aliases = ("Star Detective Precure", "Meitantei Precure!", "Meitantei Purikyua!")
+        return ", ".join(aliases), aliases
+    if "mygirlfriendsfriend" in normalized or "kanojonotomodachi" in normalized or "kanotomo" in normalized:
+        aliases = ("My Girlfriend's Friend", "Kanojo no Tomodachi", "Kanotomo")
+        return ", ".join(aliases), aliases
     known = (
         ("dan da dan", "Dan Da Dan, Dandadan"),
         (
@@ -538,6 +545,22 @@ def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
         (
             "ranma (2024)",
             "Ranma ½ 2024, Ranma 1/2 2024, Ranma 1-2 2024",
+        ),
+        (
+            "ace of diamond act ii",
+            "Ace of the Diamond Act II Second Season, Diamond no Ace, Dia no Ace",
+        ),
+        (
+            "meitantei precure",
+            "Star Detective Precure, Meitantei Precure!, Meitantei Purikyua!",
+        ),
+        (
+            "star detective precure",
+            "Star Detective Precure, Meitantei Precure!, Meitantei Purikyua!",
+        ),
+        (
+            "my girlfriends friend",
+            "My Girlfriend's Friend, Kanojo no Tomodachi, Kanotomo",
         ),
         (
             "tensei kizoku",
@@ -1080,6 +1103,91 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
             total=24,
         )
 
+    if "ace of diamond act ii s2" in lower:
+        episode = parsed[1] if parsed and parsed[0] == 2 else None
+        if episode is None:
+            episode = parse_episode(name, 2) or parse_episode(source.name, 2)
+        if episode is not None and 1 <= episode <= 24:
+            aliases = (
+                "Ace of the Diamond Act II Second Season",
+                "Diamond no Ace",
+                "Dia no Ace",
+            )
+            return Rule(
+                "ace_of_diamond_act_ii_s02",
+                "anime_episode",
+                ANIME_STAGING,
+                ", ".join(aliases),
+                aliases,
+                4,
+                episode,
+                year=2026,
+                total=24,
+            )
+
+    normalized_name = norm(name)
+    if "ranma" in normalized_name and "2024" in normalized_name and parsed is not None:
+        season_year = {1: 2024, 2: 2025, 3: 2026}.get(parsed[0])
+        aliases = (
+            "Ranma ½ 2024",
+            "Ranma 1/2 2024",
+            "Ranma 1-2 2024",
+        )
+        return Rule(
+            "ranma_2024_s03" if parsed[0] == 3 else "ranma_2024",
+            "anime_episode",
+            ANIME_STAGING,
+            ", ".join(aliases),
+            aliases,
+            parsed[0],
+            parsed[1],
+            year=season_year,
+            total=12,
+        )
+
+    if "meitanteiprecure" in normalized_name or "stardetectiveprecure" in normalized_name:
+        loose = parsed or parse_season_episode(source.name) or loose_episode(name) or loose_episode(source.name)
+        if loose is not None:
+            aliases = (
+                "Star Detective Precure",
+                "Meitantei Precure!",
+                "Meitantei Purikyua!",
+            )
+            return Rule(
+                "star_detective_precure_s01",
+                "anime_episode",
+                ANIME_STAGING,
+                ", ".join(aliases),
+                aliases,
+                1,
+                loose[1],
+                year=2026,
+            )
+
+    if (
+        "mygirlfriendsfriend" in normalized_name
+        or "kanojonotomodachi" in normalized_name
+        or "kanotomo" in normalized_name
+    ):
+        loose = parsed or parse_season_episode(source.name) or loose_episode(name) or loose_episode(source.name)
+        if loose is not None:
+            aliases = (
+                "My Girlfriend's Friend",
+                "Kanojo no Tomodachi",
+                "Kanotomo",
+            )
+            return Rule(
+                "my_girlfriends_friend_s01",
+                "anime_episode",
+                ANIME_STAGING,
+                ", ".join(aliases),
+                aliases,
+                1,
+                loose[1],
+                year=2026,
+                total=12,
+            )
+
     if "vertex force" in lower:
         loose = parsed or parse_season_episode(source.name) or loose_episode(name) or loose_episode(source.name)
         if loose is not None:
@@ -1172,6 +1280,34 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
             parsed[1],
             year=2026,
             total=10,
+        )
+
+    if "dynamite kiss" in lower and parsed:
+        title = "Dynamite Kiss, Kissneun Gwenhee Haeseo!"
+        return Rule(
+            "dynamite_kiss_s01",
+            "live_action_episode",
+            EASTERN_STAGING,
+            title,
+            ("Dynamite Kiss", "Kissneun Gwenhee Haeseo!"),
+            parsed[0],
+            parsed[1],
+            year=2025,
+            total=14,
+        )
+
+    if "sacred jewel" in lower and parsed:
+        title = "Sacred Jewel, Sinui Guseul"
+        return Rule(
+            "sacred_jewel_s01",
+            "live_action_episode",
+            EASTERN_STAGING,
+            title,
+            ("Sacred Jewel", "Sinui Guseul"),
+            parsed[0],
+            parsed[1],
+            year=2026,
+            total=14,
         )
 
     if "romelia senki" in lower or "romelia war chronicle" in lower:
@@ -1628,8 +1764,13 @@ def matching_dirs(root: Path, aliases: tuple[str, ...], season: int | None) -> l
             title_text = f"{prefix} {suffix}"
         title_segments = [part.strip() for part in title_text.split(",")]
         title_keys = {
-            norm(re.sub(r"\s+(?:19|20)\d{2}$", "", part).strip())
+            key
             for part in title_segments
+            for key in (
+                norm(part),
+                norm(re.sub(r"\s+(?:19|20)\d{2}$", "", part).strip()),
+            )
+            if key
         }
         if not alias_keys.intersection(title_keys):
             continue
@@ -2306,7 +2447,11 @@ def destination_for(
     )
     year = rule.year
     if old:
-        existing_year = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", old.name)
+        season_markers = list(re.finditer(rf"\sS0*{rule.season}(?=\D|$)", old.name, re.IGNORECASE))
+        season_suffix = old.name[season_markers[-1].end():] if season_markers else ""
+        existing_year = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", season_suffix)
+        if existing_year is None:
+            existing_year = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", old.name)
         if existing_year:
             year = int(existing_year.group(0))
     year_suffix = f" {year}" if year is not None else ""
@@ -2337,7 +2482,15 @@ def destination_for(
     elif eastern_complete:
         target_root = EASTERN_FINAL
     display = rule.display
-    if old and rule.key not in {"vertex_force_s01", "superman_and_lois", "yowaki_max_s01"}:
+    if old and rule.key not in {
+        "vertex_force_s01",
+        "superman_and_lois",
+        "yowaki_max_s01",
+        "ace_of_diamond_act_ii_s02",
+        "my_girlfriends_friend_s01",
+        "ranma_2024",
+        "ranma_2024_s03",
+    }:
         season_matches = list(re.finditer(rf"\sS0*{rule.season}(?=\D|$)", old.name, re.IGNORECASE))
         if season_matches:
             season_match = season_matches[-1]
