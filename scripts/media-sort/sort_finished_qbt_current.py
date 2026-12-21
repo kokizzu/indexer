@@ -4563,11 +4563,41 @@ def flatten_mixed_selected_rows(client: QbtClient, rows: list[dict[str, str]]) -
 def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dict[str, str]] | None) -> int:
     failures = 0
     result_by_hash = {row.get("hash"): row for row in (results or [])}
-    moved_paths = {
-        str(row["source"]): str(row["destination"])
-        for row in (results or [])
-        if row.get("result") == "moved_and_qbt_removed" and row.get("source") and row.get("destination")
-    }
+    keeper_replacements: dict[str, str] = {}
+    for result in results or []:
+        if (
+            result.get("result") == "moved_and_qbt_removed"
+            and result.get("source") and result.get("destination")
+        ):
+            keeper_replacements[str(result["source"])] = str(result["destination"])
+    for row in rows:
+        result = result_by_hash.get(row.get("hash"), {})
+        outcome = result.get("result")
+        source = str(row.get("source") or "")
+        cleanup_path = str(row.get("cleanup_path") or "")
+        if (
+            row.get("action") == "delete_qbt_duplicate"
+            and outcome in {"deleted_qbt_and_file", "deleted_qbt_duplicate_and_merged"}
+            and source and cleanup_path
+        ):
+            keeper_replacements[source] = cleanup_path
+        if outcome == "deleted_qbt_duplicate_and_merged":
+            for item in filter(None, row.get("merge_plan", "").split("|")):
+                mode, merge_source, merge_destination = item.split("=>", 2)
+                if mode == "move":
+                    keeper_replacements[merge_source] = merge_destination
+
+    def resolve_keeper_path(path: Path) -> Path:
+        visited: set[str] = set()
+        while not path.is_file():
+            key = str(path)
+            replacement = keeper_replacements.get(key)
+            if not replacement or key in visited:
+                break
+            visited.add(key)
+            path = Path(replacement)
+        return path
+
     for row in rows:
         if row.get("status") != "apply":
             continue
@@ -4700,9 +4730,7 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
             except Exception:
                 ok = False
         elif action == "delete_qbt_duplicate":
-            keeper = Path(row.get("cleanup_path") or "")
-            if not keeper.is_file() and str(keeper) in moved_paths:
-                keeper = Path(moved_paths[str(keeper)])
+            keeper = resolve_keeper_path(Path(row.get("cleanup_path") or ""))
             if not keeper.is_file() and row.get("merge_plan"):
                 for item in filter(None, row["merge_plan"].split("|")):
                     mode, source_text, destination_text = item.split("=>", 2)

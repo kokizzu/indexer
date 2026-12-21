@@ -2200,6 +2200,58 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
+        removed_source = root / "ASW-Doumo-E12.mkv"
+        removed_keeper_source = root / "Judas-Doumo-E12.mkv"
+        moved_keeper_source = root / "SubsPlease-Doumo-E12.mkv"
+        final_keeper = root / "_as" / "Doumo S01 [12Ew0]" / moved_keeper_source.name
+        final_keeper.parent.mkdir(parents=True)
+        final_keeper.write_bytes(b"verified smaller SubsPlease keeper")
+
+        class AbsentQbt:
+            @staticmethod
+            def info(_torrent_hash: str | None = None) -> list[dict[str, object]]:
+                return []
+
+        rows = [
+            {
+                "hash": "asw-doumo-hash",
+                "status": "apply",
+                "action": "delete_qbt_duplicate",
+                "qbt_name": "ASW Doumo E12",
+                "source": str(removed_source),
+                "cleanup_path": str(removed_keeper_source),
+                "cleanup_extras": "[]",
+            },
+            {
+                "hash": "judas-doumo-hash",
+                "status": "apply",
+                "action": "delete_qbt_duplicate",
+                "qbt_name": "Judas Doumo E12",
+                "source": str(removed_keeper_source),
+                "cleanup_path": str(moved_keeper_source),
+                "merge_plan": f"move=>{moved_keeper_source}=>{final_keeper}",
+                "merge_sources": "",
+                "cleanup_extras": "[]",
+            },
+        ]
+        results = [
+            {"hash": "asw-doumo-hash", "result": "deleted_qbt_and_file"},
+            {"hash": "judas-doumo-hash", "result": "deleted_qbt_duplicate_and_merged"},
+        ]
+        old_verify = MODULE.verify_media_integrity
+        MODULE.verify_media_integrity = lambda path: "playable" if Path(path).is_file() else None
+        try:
+            failures = MODULE.verify_rows(AbsentQbt(), rows, results)
+            assert failures == 0, {
+                "failures": failures,
+                "final_keeper_exists": final_keeper.is_file(),
+                "removed_sources_exist": [removed_source.exists(), removed_keeper_source.exists(), moved_keeper_source.exists()],
+            }
+        finally:
+            MODULE.verify_media_integrity = old_verify
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
         final_root = root / "_as"
         staging_root = root / "_as-new"
         qbt_root = root / "download"
