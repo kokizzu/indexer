@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -11,7 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import sort_finished_qbt_current as sorter
 
@@ -28,6 +29,23 @@ def _post_json(client: Any, endpoint: str, values: dict[str, Any]) -> Any:
         return json.loads(client.request("POST", endpoint, values))
     except json.JSONDecodeError as exc:
         raise sorter.QbtError(f"qBittorrent returned non-JSON for {endpoint}") from exc
+
+
+def _magnet_info_hash(url: str) -> str:
+    if urlparse(url).scheme != "magnet":
+        return ""
+    for value in parse_qs(urlparse(url).query).get("xt", []):
+        if not value.casefold().startswith("urn:btih:"):
+            continue
+        digest = value.rsplit(":", 1)[-1]
+        if re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", digest):
+            return digest.lower()
+        if re.fullmatch(r"[A-Z2-7]{32}", digest, re.IGNORECASE):
+            try:
+                return base64.b32decode(digest.upper()).hex()
+            except ValueError:
+                return ""
+    return ""
 
 
 def search(client: Any, pattern: str, *, timeout: float = 120,
@@ -154,6 +172,146 @@ def queue_result(client: Any, plan_id: int, index: int, destination: Path) -> di
     }
 
 
+def queue_result_selected(client: Any, plan_id: int, index: int, destination: Path,
+                          keep_token: str, expected_count: int, *, timeout: float = 180,
+                          sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
+    if not keep_token.strip() or expected_count < 1:
+        raise ValueError("a keep-file token and positive expected file count are required")
+    sorter.validate_qbt_destination("/api/v2/torrents/add", {"savepath": str(destination)})
+    plan_path = STATE_DIR / f"{plan_id}.json"
+    plan = json.loads(plan_path.read_text())
+    rows = plan.get("results", [])
+    if index < 0 or index >= len(rows):
+        raise ValueError(f"result index {index} is outside the saved search")
+    candidate = rows[index]
+    name = str(candidate.get("fileName") or "")
+    if not matches_search_title(name, str(plan.get("pattern") or "")):
+        raise ValueError("selected result does not match the saved title query")
+    if int(candidate.get("nbSeeders") or 0) < 1:
+        raise ValueError("refusing a result with zero seeders")
+    if int(candidate.get("fileSize") or 0) <= 0:
+        raise ValueError("refusing a result with unknown or invalid size")
+    url = str(candidate.get("fileUrl") or "")
+    if urlparse(url).scheme not in {"magnet", "http", "https"}:
+        raise ValueError("unsupported qBittorrent search result URL")
+    added_hash = _magnet_info_hash(url)
+    if not added_hash:
+        raise ValueError("selected-file queue requires a magnet URL with a known torrent infohash")
+    current_before_add = client.info()
+    if any(str(row.get("hash") or "").lower() == added_hash for row in current_before_add):
+        raise ValueError("the selected magnet infohash is already present in qBittorrent")
+    if sorter.qbt_title_matches(current_before_add, name):
+        raise ValueError("a matching title is already present in qBittorrent")
+
+    try:
+        client.request("POST", "/api/v2/torrents/add", {
+            "urls": url,
+            "savepath": str(destination),
+            "autoTMM": "false",
+            "paused": "false",
+        })
+        client.request("POST", "/api/v2/torrents/setDownloadLimit", {
+            "hashes": added_hash,
+            "limit": "1",
+        })
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            matches = (client.info(added_hash) if added_hash
+                       else sorter.qbt_title_matches(client.info(), name))
+            if len(matches) > 1:
+                raise ValueError("multiple exact qB matches appeared after adding the selected result")
+            if matches:
+                matched_hash = str(matches[0].get("hash") or "").lower()
+                if not added_hash:
+                    added_hash = matched_hash
+                elif matched_hash != added_hash:
+                    raise ValueError("qBittorrent returned a different hash than the selected magnet")
+                if not re.fullmatch(r"[0-9a-f]{40,64}", added_hash):
+                    raise ValueError("qBittorrent returned an invalid hash for the added result")
+                if not sorter.qbt_title_matches(matches, name):
+                    raise ValueError("newly added torrent title does not match the selected search result")
+                break
+            sleep(0.25)
+        if not added_hash or not matches:
+            raise TimeoutError("qBittorrent did not expose the newly added torrent")
+        deadline = time.monotonic() + timeout
+        files: list[dict[str, Any]] = []
+        while time.monotonic() < deadline:
+            files = client.files(added_hash)
+            if files and all("index" in row and "name" in row for row in files):
+                break
+            sleep(0.5)
+        if not files or not all("index" in row and "name" in row for row in files):
+            raise TimeoutError("qBittorrent did not expose a complete torrent file list")
+
+        token = keep_token.casefold()
+
+        def is_selected(row: dict[str, Any]) -> bool:
+            parts = Path(str(row.get("name") or "")).parts
+            relative_parts = parts[1:] if len(parts) > 1 else parts
+            return token in "/".join(relative_parts).casefold()
+
+        selected = [row for row in files if is_selected(row)]
+        if len(selected) != expected_count:
+            raise ValueError(
+                f"file selection matched {len(selected)} entries, expected exactly {expected_count}; "
+                "torrent left without selecting files"
+            )
+        all_ids = [int(row["index"]) for row in files]
+        if len(set(all_ids)) != len(all_ids):
+            raise ValueError("qBittorrent returned duplicate file indexes")
+        selected_ids = {int(row["index"]) for row in selected}
+        excluded_ids = sorted(set(all_ids) - selected_ids)
+        excluded_id_set = set(excluded_ids)
+        if excluded_ids:
+            client.request("POST", "/api/v2/torrents/filePrio", {
+                "hash": added_hash,
+                "id": "|".join(str(value) for value in excluded_ids),
+                "priority": "0",
+            })
+        verified = client.files(added_hash)
+        by_id = {int(row["index"]): row for row in verified if "index" in row}
+        if set(by_id) != set(all_ids):
+            raise sorter.QbtError("qBittorrent file list changed while applying file selection")
+        if any(int(by_id[value].get("priority", 1)) != 0 for value in excluded_ids):
+            raise sorter.QbtError("qBittorrent did not confirm all excluded files at priority zero")
+        if any(int(by_id[value].get("priority", 1)) <= 0 for value in selected_ids):
+            raise sorter.QbtError("qBittorrent did not confirm every selected file remains enabled")
+        client.request("POST", "/api/v2/torrents/setDownloadLimit", {
+            "hashes": added_hash,
+            "limit": "0",
+        })
+        current = client.info(added_hash)
+        if not current:
+            raise sorter.QbtError("newly added torrent disappeared after file selection")
+        if current[0].get("state") in {"pausedDL", "pausedUP", "stoppedDL", "stoppedUP"}:
+            client.request("POST", "/api/v2/torrents/resume", {"hashes": added_hash})
+            current = client.info(added_hash)
+        if not current or current[0].get("state") in {"pausedDL", "pausedUP", "stoppedDL", "stoppedUP"}:
+            raise sorter.QbtError("qBittorrent did not leave the selected torrent running")
+        return {
+            "added": True,
+            "hash": added_hash,
+            "destination": str(destination),
+            "selected_count": len(selected_ids),
+            "excluded_count": len(excluded_ids),
+            "excluded_bytes": sum(int(row.get("size") or 0) for row in files
+                                  if int(row["index"]) in excluded_id_set),
+            "selected_files": [str(row["name"]) for row in selected],
+            "qbt": [{key: current[0].get(key)
+                     for key in ("hash", "name", "state", "progress", "save_path")}],
+        }
+    except Exception as exc:
+        if added_hash:
+            try:
+                client.delete(added_hash, delete_files=True)
+            except Exception as cleanup_exc:
+                raise sorter.QbtError(
+                    f"selected-file queue failed ({exc}); exact-hash cleanup also failed ({cleanup_exc})"
+                ) from cleanup_exc
+        raise
+
+
 def move_selected(client: Any, torrent_hashes: list[str], source: Path,
                   destination: Path, *, timeout: float = 30,
                   sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
@@ -247,6 +405,17 @@ def main(argv: list[str]) -> int:
         except (sorter.QbtError, OSError, ValueError, KeyError) as exc:
             print(str(exc), file=sys.stderr)
             return 1
+    if len(argv) == 7 and argv[1] == "queue-selected":
+        try:
+            client = sorter.QbtClient()
+            result = queue_result_selected(
+                client, int(argv[2]), int(argv[3]), Path(argv[4]), argv[5], int(argv[6]),
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0 if result["added"] else 1
+        except (sorter.QbtError, OSError, ValueError, TimeoutError, KeyError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
     if len(argv) == 5 and argv[1] == "move-selected":
         try:
             client = sorter.QbtClient()
@@ -257,6 +426,7 @@ def main(argv: list[str]) -> int:
             print(str(exc), file=sys.stderr)
             return 1
     print("usage: qbt_search_queue.py search TITLE | queue SEARCH_ID RESULT_INDEX DESTINATION | "
+          "queue-selected SEARCH_ID RESULT_INDEX DESTINATION KEEP_TOKEN EXPECTED_COUNT | "
           "move-selected HASH[,HASH...] SOURCE DESTINATION", file=sys.stderr)
     return 2
 
