@@ -45,7 +45,7 @@ func mediaLibrarySnapshotHandler(d *domain.Domain) fiber.Handler {
 
 func mediaOpsProgressHandler(d *domain.Domain) fiber.Handler {
 	return func(c *fiber.Ctx) error {
-		out, err := d.MediaOpsStatus()
+		out, err := d.MediaOpsProgress()
 		if err != nil {
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}

@@ -5,12 +5,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"indexer/conf"
 	"indexer/domain"
+	"indexer/mediaops"
 	"indexer/model"
 )
 
@@ -28,6 +30,70 @@ func TestMediaOpsProgressRouteReturnsEmptySnapshot(t *testing.T) {
 	}
 	if res.StatusCode != 200 || !strings.Contains(string(body), `"items":[]`) || !strings.Contains(string(body), `"pendingIndexSync":0`) {
 		t.Fatalf("status=%d body=%s", res.StatusCode, body)
+	}
+}
+
+func TestMediaOpsProgressRouteDrainsClickHouseMoveReceipts(t *testing.T) {
+	root := t.TempDir()
+	scope := filepath.Join(root, "Example S01 [1of_w0]")
+	if err := os.MkdirAll(scope, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	video := filepath.Join(scope, "Example S01E01.mkv")
+	if err := os.WriteFile(video, []byte("fixture video payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if strings.HasPrefix(string(body), "SELECT ancestor,") {
+			_, _ = io.WriteString(w, `{"ancestor":"`+root+`","subtreeSize":21,"subtreeFiles":1,"subtreeDirs":1}`)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer clickhouse.Close()
+
+	dbPath := filepath.Join(t.TempDir(), "progress.sqlite")
+	ops, err := mediaops.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const runID = "run-progress-sync"
+	const itemID = "0123456789abcdef0123456789abcdef01234567"
+	if err := ops.UpsertPlan(mediaops.Run{ID: runID, Task: "qbt-sort", Status: "completed"}, []mediaops.PlanItem{{
+		ID: itemID, Title: "Example S01E01", State: "pending", SourcePath: "/incoming/Example S01E01.mkv",
+		DestinationPath: video, DestinationScope: scope,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ops.RecordMoveScoped(runID, itemID, "/incoming/Example S01E01.mkv", video, scope); err != nil {
+		t.Fatal(err)
+	}
+	if err := ops.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	dom := domain.New(conf.Config{MediaOpsDB: dbPath, SortedRoots: []string{root}, MoviesExts: []string{"mkv"}})
+	dom.Store = model.NewStore(conf.Config{ClickHouseURL: clickhouse.URL, ClickHouseDB: "indexer"}, clickhouse.Client())
+	app := (&WebServer{Domain: dom}).App()
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/media-ops/progress", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var snapshot struct {
+		PendingIndexSync int    `json:"pendingIndexSync"`
+		SyncError        string `json:"syncError"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK || snapshot.PendingIndexSync != 0 || snapshot.SyncError != "" {
+		t.Fatalf("status=%d snapshot=%+v", res.StatusCode, snapshot)
 	}
 }
 
