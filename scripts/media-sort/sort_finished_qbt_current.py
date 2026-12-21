@@ -16,6 +16,7 @@ import http.cookiejar
 import json
 import os
 import re
+import sqlite3
 import sys
 import time
 from dataclasses import dataclass, replace
@@ -27,7 +28,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO = SCRIPT_DIR.parents[1]
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
-from media_integrity_gate import verify as verify_media_integrity
+from media_integrity_gate import inspect_cached_receipt, verify as verify_media_integrity
 from media_library_roots import EASTERN_MOVIE_ROOT, validate_qbt_destination
 
 
@@ -2134,8 +2135,22 @@ def version_candidate(
     return winner
 
 
+def english_subtitle_status(path: Path) -> bool | None:
+    for suffix in (".eng.srt", ".en.srt"):
+        sidecar = path.with_name(path.stem + suffix)
+        if sidecar.is_file() and sidecar.stat().st_size > 0:
+            return True
+    try:
+        receipt = inspect_cached_receipt(path)
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+        return None
+    streams = receipt.get("english_subtitle_streams")
+    return bool(streams) if isinstance(streams, list) else None
+
+
 def choose_episode_keeper(
-    source_group: str, source_size: int, existing: list[Path], source_name: str = ""
+    source_group: str, source_size: int, existing: list[Path], source_name: str = "",
+    source_path: Path | None = None,
 ) -> tuple[str, Path | None, list[Path]]:
     """Choose a canonical copy and return all existing files that should lose."""
     source_edition = release_edition_status(source_name)
@@ -2154,6 +2169,19 @@ def choose_episode_keeper(
         pool = preferred_uncensored or explicitly_uncensored
         keeper = min(pool, key=lambda path: (path.stat().st_size, str(path).casefold()))
         return "existing", keeper, []
+
+    original_existing = list(existing)
+    source_subtitles = english_subtitle_status(source_path) if source_path is not None else None
+    existing_subtitles = {path: english_subtitle_status(path) for path in existing}
+    english_existing = [path for path in existing if existing_subtitles[path] is True]
+    if source_subtitles is True:
+        if not english_existing and all(status is False for status in existing_subtitles.values()):
+            return "source", None, original_existing
+        if english_existing:
+            existing = english_existing
+    elif source_subtitles is False and english_existing:
+        keeper, _ = choose_existing_episode_keeper(english_existing)
+        return "existing", keeper, [path for path in original_existing if path != keeper]
 
     by_group: dict[str, list[Path]] = {}
     for path in existing:
@@ -2186,25 +2214,25 @@ def choose_episode_keeper(
     if source_compared and not source_wins_group:
         comparison = preferred if preferred else list(group_winners.values())
         if not comparison:
-            return "source", None, list(existing)
+            return "source", None, original_existing
         keeper = min(comparison, key=lambda path: path.stat().st_size)
-        return "existing", keeper, [path for path in existing if path != keeper]
+        return "existing", keeper, [path for path in original_existing if path != keeper]
 
     source_is_preferred = source_group in PREFERRED_GROUPS
     if source_is_preferred:
         comparison = [path for path in preferred if group_of(path.name) != source_group]
     elif preferred:
         keeper = min(preferred, key=lambda path: path.stat().st_size)
-        return "existing", keeper, [path for path in existing if path != keeper]
+        return "existing", keeper, [path for path in original_existing if path != keeper]
     else:
         comparison = list(group_winners.values())
 
     if not comparison:
-        return "source", None, list(existing)
+        return "source", None, original_existing
     winner, keeper = choose_preferred(source_group, source_size, comparison)
     if winner == "source":
-        return "source", None, list(existing)
-    return "existing", keeper, [path for path in existing if path != keeper]
+        return "source", None, original_existing
+    return "existing", keeper, [path for path in original_existing if path != keeper]
 
 
 def plan_anime_movie_duplicate(
@@ -3321,7 +3349,7 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
                 ]
                 source_group = group_of(source.name)
                 winner, winner_path, losers = choose_episode_keeper(
-                    source_group, source.stat().st_size, existing, source.name
+                    source_group, source.stat().st_size, existing, source.name, source_path=source
                 )
                 managed_losers = [path for path in losers if path in managed_paths]
                 cleanup_extras = [path for path in losers if path not in managed_paths]

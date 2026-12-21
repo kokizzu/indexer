@@ -1942,6 +1942,31 @@ def main() -> None:
         winner, keeper, _ = MODULE.choose_episode_keeper("Judas", 200, [trix])
         assert (winner, keeper) == ("existing", trix)
 
+        english_candidate = Path(temp) / "[Erai-raws] Marronnier E08 MultiSub.mkv"
+        no_english_keeper = Path(temp) / "Marronnier E08 720p x265-MeGusta.mkv"
+        english_candidate.write_bytes(bytes(182))
+        no_english_keeper.write_bytes(bytes(175))
+        original_inspect_receipt = MODULE.inspect_cached_receipt
+
+        def subtitle_receipt(path: Path) -> dict[str, object]:
+            return {
+                "english_subtitle_streams": ([{"language": "eng"}]
+                    if path == english_candidate else []),
+            }
+
+        MODULE.inspect_cached_receipt = subtitle_receipt
+        try:
+            assert MODULE.choose_episode_keeper(
+                "Other", english_candidate.stat().st_size, [no_english_keeper],
+                english_candidate.name, source_path=english_candidate,
+            ) == ("source", None, [no_english_keeper])
+            assert MODULE.choose_episode_keeper(
+                "Other", no_english_keeper.stat().st_size, [english_candidate],
+                no_english_keeper.name, source_path=no_english_keeper,
+            ) == ("existing", english_candidate, [])
+        finally:
+            MODULE.inspect_cached_receipt = original_inspect_receipt
+
         unlabeled_judas = Path(temp) / "[Judas] Kanotomo - S01E01.mkv"
         unlabeled_judas.write_bytes(bytes(71))
         assert MODULE.choose_episode_keeper(
