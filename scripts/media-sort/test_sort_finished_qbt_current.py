@@ -226,6 +226,7 @@ def main() -> None:
         ("[Judas] Vlad Love Season 01", "Vlad Love"),
         ("[Judas] Youjo Senki Season 02", "The Saga of Tanya the Evil"),
         ("[Judas] Ranma (2024) S03E12", "Ranma 1-2 2024"),
+        ("[Judas] Beerus - S01E11.mkv", "Beerus"),
     ):
         display, aliases = MODULE.known_anime_aliases(query)
         assert expected_alias in aliases, (query, display, aliases)
@@ -256,6 +257,41 @@ def main() -> None:
             assert merge_sources == []
         finally:
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        anime_final, anime_staging = base / "_as", base / "_as-new"
+        anime_final.mkdir()
+        anime_staging.mkdir()
+        existing = anime_staging / "Dragon Ball Super: Beerus S01 2026 [11of_w0]=check"
+        existing.mkdir()
+        for episode in range(1, 12):
+            path = existing / f"[SubsPlease] Dragon Ball Super - Beerus - {episode:02d} (480p).mkv"
+            path.write_bytes(b"keeper" * (36 if episode == 11 else 1))
+        keeper = existing / "[SubsPlease] Dragon Ball Super - Beerus - 11 (480p).mkv"
+        source = anime_staging / "[Judas] Beerus - S01E11.mkv"
+        source.write_bytes(b"source" * 108)
+
+        original_roots = {"ANIME_FINAL": MODULE.ANIME_FINAL, "ANIME_STAGING": MODULE.ANIME_STAGING}
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = anime_final, anime_staging
+        MODULE.existing_season_folders.cache_clear()
+        try:
+            rule = MODULE.rule_for(None, {"name": source.name}, source)
+            assert rule is not None and rule.display == "Dragon Ball Super: Beerus", rule
+            rule = MODULE.expand_manual_rule_aliases(rule)
+            assert rule.display == "Dragon Ball Super: Beerus", rule
+            assert "Beerus" in rule.aliases and "Dragon Ball Super: Beerus" in rule.aliases, rule
+            target, _, rename_from, episodes, merge_sources = MODULE.destination_for(rule, source)
+            assert target == existing and rename_from is None, (target, rename_from)
+            assert episodes == set(range(1, 12)) and merge_sources == []
+            decision, selected, cleanup = MODULE.choose_episode_keeper(
+                MODULE.group_of(source.name), source.stat().st_size,
+                MODULE.episode_files(existing, 1, 11, rule.aliases), source.name,
+            )
+            assert decision == "existing" and selected == keeper and cleanup == []
+        finally:
+            MODULE.existing_season_folders.cache_clear()
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = original_roots["ANIME_FINAL"], original_roots["ANIME_STAGING"]
 
     class SingleVideoManifestQbt:
         def __init__(self, files: list[dict[str, object]]) -> None:

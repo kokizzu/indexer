@@ -518,6 +518,9 @@ def display_title(name: str) -> str:
 
 def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     lower = title.casefold()
+    if "beerus" in lower:
+        aliases = ("Dragon Ball Super: Beerus", "Beerus")
+        return aliases[0], aliases
     known = (
         ("dan da dan", "Dan Da Dan, Dandadan"),
         (
