@@ -31,6 +31,13 @@ func TestApplyResultStateRecognizesBatchDuplicateDeletion(t *testing.T) {
 	}
 }
 
+func TestApplyResultStateRecognizesMergedDuplicateDeletion(t *testing.T) {
+	got := applyResultState(mediaops.ApplyResult{Result: "deleted_qbt_duplicate_and_merged"})
+	if got != "deleted" {
+		t.Fatalf("merged duplicate result state = %q, want deleted", got)
+	}
+}
+
 func TestStartMediaOpsSortRunsWorkflowAndPersistsReceipts(t *testing.T) {
 	root := t.TempDir()
 	planDir := filepath.Join(root, "state", "media-sort", "sorter")
@@ -88,6 +95,59 @@ func TestStartMediaOpsSortRunsWorkflowAndPersistsReceipts(t *testing.T) {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("sort worker did not finish within the test deadline")
+}
+
+func TestStartMediaOpsSortPersistsMergedDuplicateAndAllIndexChanges(t *testing.T) {
+	root := t.TempDir()
+	planDir := filepath.Join(root, "state", "media-sort", "sorter")
+	if err := os.MkdirAll(planDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sorterDir := filepath.Join(root, "scripts", "media-sort")
+	if err := os.MkdirAll(sorterDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sorterDir, "sort_finished_qbt_current.py"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hash := "0123456789abcdef0123456789abcdef01234567"
+	plan := "action\tstatus\thash\tqbt_name\tsource\tdestination_dir\tdestination\tmerge_plan\tmerge_sources\treason\n" +
+		"delete_qbt_duplicate\tapply\t" + hash + "\tExample S01E12\t/incoming/duplicate.mkv\t/library/Example S01\t/library/Example S01/E12.mkv\tmove=>/library/Old/E01.mkv=>/library/Example S01/E01.mkv|delete=>/library/Old/E02.mkv=>/library/Example S01/E02.mkv\t/library/Old\tmerge aliases\n"
+	if err := os.WriteFile(filepath.Join(planDir, "sort_finished_qbt_current_plan.tsv"), []byte(plan), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resultsPath := filepath.Join(planDir, "sort_finished_qbt_current_results.tsv")
+	makefile := "plan-sort-finished-qbt-current:\n\t@printf 'plan refreshed\\n'\n" +
+		"apply-sort-finished-qbt-current-selected:\n" +
+		"\t@printf 'hash\\tresult\\tdetail\\n%s\\tdeleted_qbt_duplicate_and_merged\\tverified merge\\n' \"$$QBT_SORT_HASHES\" > '" + resultsPath + "'\n" +
+		"verify-sort-finished-qbt-current-selected:\n\t@printf 'verify PASS Example S01E12\\n'\n"
+	if err := os.WriteFile(filepath.Join(root, "Makefile"), []byte(makefile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	d := New(conf.Config{MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite"), MediaOpsWorkflowDir: root})
+	if _, err := d.StartMediaOpsSort(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		snapshot, err := d.MediaOpsStatus()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snapshot.Run.Status == "running" {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		if snapshot.Run.Status != "completed" || snapshot.Run.Deleted != 1 || snapshot.Run.Failed != 0 || snapshot.PendingSync != 4 {
+			t.Fatalf("unexpected merged-delete completion: %+v", snapshot)
+		}
+		if len(snapshot.Items) != 1 || snapshot.Items[0].State != "deleted" {
+			t.Fatalf("merged delete was not marked deleted: %+v", snapshot.Items)
+		}
+		return
 	}
 	t.Fatal("sort worker did not finish within the test deadline")
 }

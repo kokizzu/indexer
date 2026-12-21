@@ -27,6 +27,32 @@ func TestReadPlanPreservesOnlyApplyRowsAsPending(t *testing.T) {
 	}
 }
 
+func TestReadPlanCapturesSuccessfulSeasonMergeIndexChanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plan.tsv")
+	data := "action\tstatus\thash\tqbt_name\tsource\tdestination_dir\tdestination\tmerge_plan\tmerge_sources\treason\n" +
+		"delete_qbt_duplicate\tapply\thash-1\tExample S01E12\t/incoming/duplicate.mkv\t/library/Example S01\t/library/Example S01/E12.mkv\tmove=>/library/Old/E01.mkv=>/library/Example S01/E01.mkv|delete=>/library/Old/E02.mkv=>/library/Example S01/E02.mkv\t/library/Old\tmerge aliases\n"
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	items, err := ReadPlan(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || len(items[0].PathChanges) != 3 {
+		t.Fatalf("plan merge changes = %+v, want two file changes and one removed alias root", items)
+	}
+	want := []PathChange{
+		{SourcePath: "/library/Old/E01.mkv", DestinationPath: "/library/Example S01/E01.mkv", DestinationScope: "/library/Example S01"},
+		{SourcePath: "/library/Old/E02.mkv", DestinationPath: "", DestinationScope: "/library/Example S01"},
+		{SourcePath: "/library/Old", DestinationPath: "/library/Example S01", DestinationScope: "/library/Example S01"},
+	}
+	for i := range want {
+		if items[0].PathChanges[i] != want[i] {
+			t.Fatalf("merge change %d = %+v, want %+v", i, items[0].PathChanges[i], want[i])
+		}
+	}
+}
+
 func TestWorkflowStreamsActualMakeTargetOutput(t *testing.T) {
 	dir := t.TempDir()
 	sorterDir := filepath.Join(dir, "scripts", "media-sort")

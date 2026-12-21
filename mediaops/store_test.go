@@ -143,6 +143,51 @@ func TestRecordMoveKeepsDestinationScopeForIncrementalIndexRefresh(t *testing.T)
 	}
 }
 
+func TestRecordMergedDuplicateQueuesEveryChangedPathForIndexSync(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	const runID = "run-merge"
+	const itemID = "hash-merge"
+	if err := store.UpsertPlan(Run{ID: runID, Task: "qbt-sort", Status: "running"}, []PlanItem{{
+		ID: itemID, Title: "Example S01E12", State: "pending", SourcePath: "/incoming/duplicate.mkv",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	changes := []PathChange{
+		{SourcePath: "/library/Old/E01.mkv", DestinationPath: "/library/Example S01/E01.mkv", DestinationScope: "/library/Example S01"},
+		{SourcePath: "/library/Old/E02.mkv", DestinationScope: "/library/Example S01"},
+		{SourcePath: "/library/Old", DestinationPath: "/library/Example S01", DestinationScope: "/library/Example S01"},
+	}
+	if err := store.RecordDeleteAndPathChanges(runID, itemID, "/incoming/duplicate.mkv", changes); err != nil {
+		t.Fatal(err)
+	}
+	moves, err := store.PendingMoves(10)
+	if err != nil || len(moves) != len(changes) {
+		t.Fatalf("pending path changes=%+v err=%v", moves, err)
+	}
+	deletes, err := store.PendingDeletes(10)
+	if err != nil || len(deletes) != 1 || deletes[0].SourcePath != "/incoming/duplicate.mkv" {
+		t.Fatalf("pending delete=%+v err=%v", deletes, err)
+	}
+	snapshot, err := store.Snapshot()
+	if err != nil || snapshot.Run.Deleted != 1 || snapshot.PendingSync != 4 {
+		t.Fatalf("snapshot=%+v err=%v", snapshot, err)
+	}
+	if err := store.MarkMovesIndexed(moves); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkDeletesIndexed(deletes); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err = store.Snapshot()
+	if err != nil || snapshot.PendingSync != 0 {
+		t.Fatalf("after sync snapshot=%+v err=%v", snapshot, err)
+	}
+}
+
 func TestOpenMigratesDestinationScopeColumns(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.sqlite")
 	db, err := sql.Open("sqlite", path)

@@ -54,3 +54,18 @@ CREATE TABLE IF NOT EXISTS media_ops_deletes (
 );
 
 CREATE INDEX IF NOT EXISTS media_ops_deletes_pending ON media_ops_deletes(indexed, created_at);
+
+CREATE TABLE IF NOT EXISTS media_ops_path_changes (
+  run_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  change_index INTEGER NOT NULL,
+  source_path TEXT NOT NULL,
+  destination_path TEXT NOT NULL DEFAULT '',
+  destination_scope TEXT NOT NULL,
+  indexed INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (run_id, item_id, change_index),
+  FOREIGN KEY (run_id, item_id) REFERENCES media_ops_items(run_id, item_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS media_ops_path_changes_pending ON media_ops_path_changes(indexed, created_at);

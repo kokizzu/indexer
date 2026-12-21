@@ -42,19 +42,26 @@ type Run struct {
 }
 
 type PlanItem struct {
-	ID               string    `json:"id"`
-	Title            string    `json:"title"`
-	State            string    `json:"state"`
-	SourcePath       string    `json:"sourcePath"`
-	DestinationPath  string    `json:"destinationPath"`
-	DestinationScope string    `json:"destinationScope"`
-	Category         string    `json:"category"`
-	SizeBytes        int64     `json:"sizeBytes"`
-	Reason           string    `json:"reason"`
-	Error            string    `json:"error,omitempty"`
-	CleanupPaths     []string  `json:"-"`
-	MergeCount       int       `json:"-"`
-	UpdatedAt        time.Time `json:"updatedAt"`
+	ID               string       `json:"id"`
+	Title            string       `json:"title"`
+	State            string       `json:"state"`
+	SourcePath       string       `json:"sourcePath"`
+	DestinationPath  string       `json:"destinationPath"`
+	DestinationScope string       `json:"destinationScope"`
+	Category         string       `json:"category"`
+	SizeBytes        int64        `json:"sizeBytes"`
+	Reason           string       `json:"reason"`
+	Error            string       `json:"error,omitempty"`
+	CleanupPaths     []string     `json:"-"`
+	PathChanges      []PathChange `json:"-"`
+	MergeCount       int          `json:"-"`
+	UpdatedAt        time.Time    `json:"updatedAt"`
+}
+
+type PathChange struct {
+	SourcePath       string
+	DestinationPath  string
+	DestinationScope string
 }
 
 type Move struct {
@@ -63,6 +70,7 @@ type Move struct {
 	SourcePath       string `json:"sourcePath"`
 	DestinationPath  string `json:"destinationPath"`
 	DestinationScope string `json:"destinationScope"`
+	ChangeIndex      int    `json:"-"`
 }
 
 type Delete struct {
@@ -328,8 +336,28 @@ func cleanDestinationScope(path string) string {
 }
 
 func (s *Store) RecordDelete(runID, itemID, source string) error {
+	return s.RecordDeleteAndPathChanges(runID, itemID, source, nil)
+}
+
+func (s *Store) RecordDeleteAndPathChanges(runID, itemID, source string, changes []PathChange) error {
 	if source == "" {
 		return errors.New("delete source is required")
+	}
+	for _, change := range changes {
+		if strings.TrimSpace(change.SourcePath) == "" {
+			return errors.New("path change source is required")
+		}
+		scope := strings.TrimSpace(change.DestinationScope)
+		if scope == "" {
+			if strings.TrimSpace(change.DestinationPath) == "" {
+				scope = filepath.Dir(filepath.Clean(change.SourcePath))
+			} else {
+				scope = filepath.Dir(filepath.Clean(change.DestinationPath))
+			}
+		}
+		if !filepath.IsAbs(scope) || filepath.Clean(scope) == string(filepath.Separator) {
+			return errors.New("path change destination scope must be a non-root absolute path")
+		}
 	}
 	now := time.Now().UTC().Format(timeLayout)
 	tx, err := s.db.Begin()
@@ -352,6 +380,29 @@ func (s *Store) RecordDelete(runID, itemID, source string) error {
 ON CONFLICT(run_id, item_id) DO UPDATE SET source_path=excluded.source_path, indexed=0`, runID, itemID, source, now); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM media_ops_path_changes WHERE run_id=? AND item_id=?`, runID, itemID); err != nil {
+		return err
+	}
+	for index, change := range changes {
+		scope := strings.TrimSpace(change.DestinationScope)
+		if scope == "" {
+			if strings.TrimSpace(change.DestinationPath) == "" {
+				scope = filepath.Dir(filepath.Clean(change.SourcePath))
+			} else {
+				scope = filepath.Dir(filepath.Clean(change.DestinationPath))
+			}
+		}
+		destination := strings.TrimSpace(change.DestinationPath)
+		if destination != "" {
+			destination = filepath.Clean(destination)
+		}
+		if _, err := tx.Exec(`INSERT INTO media_ops_path_changes(run_id, item_id, change_index, source_path, destination_path, destination_scope, indexed, created_at)
+VALUES(?, ?, ?, ?, ?, ?, 0, ?) ON CONFLICT(run_id, item_id, change_index) DO UPDATE SET
+ source_path=excluded.source_path, destination_path=excluded.destination_path, destination_scope=excluded.destination_scope,
+ indexed=0, created_at=excluded.created_at`, runID, itemID, index+1, filepath.Clean(change.SourcePath), destination, filepath.Clean(scope), now); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.Exec(`UPDATE media_ops_runs SET updated_at=? WHERE id=?`, now, runID); err != nil {
 		return err
 	}
@@ -366,11 +417,33 @@ func (s *Store) PendingMoves(limit int) ([]Move, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	moves := make([]Move, 0)
 	for rows.Next() {
 		var move Move
 		if err := rows.Scan(&move.RunID, &move.ItemID, &move.SourcePath, &move.DestinationPath, &move.DestinationScope); err != nil {
+			return nil, err
+		}
+		moves = append(moves, move)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	remaining := limit - len(moves)
+	if remaining < 1 {
+		return moves, nil
+	}
+	rows, err = s.db.Query(`SELECT run_id, item_id, change_index, source_path, destination_path, destination_scope FROM media_ops_path_changes WHERE indexed=0 ORDER BY created_at, change_index LIMIT ?`, remaining)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var move Move
+		if err := rows.Scan(&move.RunID, &move.ItemID, &move.ChangeIndex, &move.SourcePath, &move.DestinationPath, &move.DestinationScope); err != nil {
 			return nil, err
 		}
 		moves = append(moves, move)
@@ -385,7 +458,13 @@ func (s *Store) MarkMovesIndexed(moves []Move) error {
 	}
 	defer tx.Rollback()
 	for _, move := range moves {
-		if _, err := tx.Exec(`UPDATE media_ops_moves SET indexed=1 WHERE run_id=? AND item_id=?`, move.RunID, move.ItemID); err != nil {
+		var err error
+		if move.ChangeIndex > 0 {
+			_, err = tx.Exec(`UPDATE media_ops_path_changes SET indexed=1 WHERE run_id=? AND item_id=? AND change_index=?`, move.RunID, move.ItemID, move.ChangeIndex)
+		} else {
+			_, err = tx.Exec(`UPDATE media_ops_moves SET indexed=1 WHERE run_id=? AND item_id=?`, move.RunID, move.ItemID)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -442,7 +521,7 @@ func (s *Store) Snapshot() (Snapshot, error) {
 	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(state='pending'),0), COALESCE(SUM(state='running'),0), COALESCE(SUM(state='moved'),0), COALESCE(SUM(state='deleted'),0), COALESCE(SUM(state='held'),0), COALESCE(SUM(state='failed'),0) FROM media_ops_items WHERE run_id=?`, out.Run.ID).Scan(&out.Run.Total, &out.Run.Pending, &out.Run.Running, &out.Run.Moved, &out.Run.Deleted, &out.Run.Held, &out.Run.Failed); err != nil {
 		return out, err
 	}
-	if err := s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM media_ops_moves WHERE indexed=0) + (SELECT COUNT(*) FROM media_ops_deletes WHERE indexed=0)`).Scan(&out.PendingSync); err != nil {
+	if err := s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM media_ops_moves WHERE indexed=0) + (SELECT COUNT(*) FROM media_ops_path_changes WHERE indexed=0) + (SELECT COUNT(*) FROM media_ops_deletes WHERE indexed=0)`).Scan(&out.PendingSync); err != nil {
 		return out, err
 	}
 	rows, err := s.db.Query(`SELECT item_id, title, state, source_path, destination_path, destination_scope, category, size_bytes, reason, error, updated_at

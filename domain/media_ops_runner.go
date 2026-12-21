@@ -139,7 +139,11 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 			case "moved":
 				receiptErr = store.RecordMoveScoped(runID, item.ID, item.SourcePath, item.DestinationPath, item.DestinationScope)
 			case "deleted":
-				receiptErr = store.RecordDelete(runID, item.ID, item.SourcePath)
+				if result.Result == "deleted_qbt_duplicate_and_merged" {
+					receiptErr = store.RecordDeleteAndPathChanges(runID, item.ID, item.SourcePath, item.PathChanges)
+				} else {
+					receiptErr = store.RecordDelete(runID, item.ID, item.SourcePath)
+				}
 			default:
 				receiptErr = store.UpdateItem(runID, item.ID, state, reason, "")
 			}
@@ -320,7 +324,7 @@ func applyResultState(result mediaops.ApplyResult) string {
 	switch result.Result {
 	case "moved_and_qbt_removed", "merged_qbt_collision":
 		return "moved"
-	case "deleted_qbt_and_file", "deleted_qbt_batch_duplicate":
+	case "deleted_qbt_and_file", "deleted_qbt_batch_duplicate", "deleted_qbt_duplicate_and_merged":
 		return "deleted"
 	case "already_absent":
 		return "held"

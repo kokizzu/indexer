@@ -176,6 +176,15 @@ func ReadPlan(path string) ([]PlanItem, error) {
 			SourcePath: strings.TrimSpace(row["source"]), DestinationPath: destination, DestinationScope: destinationScope,
 			Category: categoryFrom(destination), SizeBytes: size, Reason: reason, MergeCount: mergeCount,
 		}
+		if strings.TrimSpace(row["merge_plan"]) != "" || strings.TrimSpace(row["merge_sources"]) != "" {
+			changes, changeErr := readPlanPathChanges(row["merge_plan"], row["merge_sources"], destinationScope)
+			if changeErr != nil {
+				item.State = "held"
+				item.Reason = strings.TrimSpace(item.Reason + "; safety hold: " + changeErr.Error())
+			} else {
+				item.PathChanges = changes
+			}
+		}
 		if raw := strings.TrimSpace(row["cleanup_extras"]); raw != "" {
 			var entries []struct {
 				Path string `json:"path"`
@@ -194,6 +203,51 @@ func ReadPlan(path string) ([]PlanItem, error) {
 		items = append(items, item)
 	}
 	return items, nil
+}
+
+func readPlanPathChanges(mergePlan, mergeSources, destinationScope string) ([]PathChange, error) {
+	changes := make([]PathChange, 0)
+	for _, serialized := range strings.Split(strings.TrimSpace(mergePlan), "|") {
+		if serialized == "" {
+			continue
+		}
+		parts := strings.SplitN(serialized, "=>", 3)
+		if len(parts) != 3 {
+			return nil, errors.New("invalid merge path change")
+		}
+		mode := strings.TrimSpace(parts[0])
+		source := filepath.Clean(strings.TrimSpace(parts[1]))
+		destination := filepath.Clean(strings.TrimSpace(parts[2]))
+		if !filepath.IsAbs(source) || source == string(filepath.Separator) || !filepath.IsAbs(destination) || destination == string(filepath.Separator) {
+			return nil, errors.New("merge paths must be non-root absolute paths")
+		}
+		switch mode {
+		case "move":
+			changes = append(changes, PathChange{SourcePath: source, DestinationPath: destination, DestinationScope: filepath.Dir(destination)})
+		case "delete":
+			if !filepath.IsAbs(destinationScope) || filepath.Clean(destinationScope) == string(filepath.Separator) {
+				return nil, errors.New("merge destination scope must be a non-root absolute path")
+			}
+			changes = append(changes, PathChange{SourcePath: source, DestinationScope: filepath.Clean(destinationScope)})
+		default:
+			return nil, errors.New("unknown merge path operation")
+		}
+	}
+	for _, rawSource := range strings.Split(mergeSources, ";") {
+		source := strings.TrimSpace(rawSource)
+		if source == "" {
+			continue
+		}
+		source = filepath.Clean(source)
+		if !filepath.IsAbs(source) || source == string(filepath.Separator) {
+			return nil, errors.New("merge source roots must be non-root absolute paths")
+		}
+		if !filepath.IsAbs(destinationScope) || filepath.Clean(destinationScope) == string(filepath.Separator) {
+			return nil, errors.New("merge destination scope must be a non-root absolute path")
+		}
+		changes = append(changes, PathChange{SourcePath: source, DestinationPath: filepath.Clean(destinationScope), DestinationScope: filepath.Clean(destinationScope)})
+	}
+	return changes, nil
 }
 
 func isTorrentHash(hash string) bool {
