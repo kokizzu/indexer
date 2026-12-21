@@ -1181,6 +1181,69 @@ def main() -> None:
             MODULE.verify_media_integrity = reject_smallest
             assert MODULE.qbt_episode_duplicate_losers(duplicate_infos) == {"small": large}
 
+            physical_keeper = root / "[SubsPlease] Shared Story - 14 (480p).mkv"
+            qbt_alias = root / "All.New.Traffic.Cops.S13E14.HDTV.x264-TORRENTGALAXY.mkv"
+            physical_keeper.write_bytes(bytes(100))
+            qbt_alias.symlink_to(physical_keeper)
+            same_file_infos = [
+                ({"hash": "qbt-symlink", "name": qbt_alias.name}, qbt_alias),
+                ({"hash": "library-keeper", "name": physical_keeper.name}, physical_keeper),
+            ]
+            MODULE.verify_media_integrity = lambda _path: "playable"
+            same_file_rule_for = MODULE.rule_for
+            try:
+                MODULE.rule_for = lambda _client, _info, _path: MODULE.Rule(
+                    "same-episode", "live_action_episode", root,
+                    "All New Traffic Cops", ("All New Traffic Cops",), 13, 14,
+                )
+                assert MODULE.qbt_episode_duplicate_losers(same_file_infos) == {}
+            finally:
+                MODULE.rule_for = same_file_rule_for
+
+            apply_source = root / "All.New.Traffic.Cops.S13E14.HDTV.x264-TORRENTGALAXY.mkv"
+            apply_keeper = root / "[SubsPlease] All New Traffic Cops - 14 (480p).mkv"
+            apply_source.write_bytes(bytes(100))
+            apply_keeper.symlink_to(apply_source)
+
+            class SameFileQbt:
+                def __init__(self) -> None:
+                    self.info_row: dict[str, object] | None = {
+                        "hash": "same-physical-file",
+                        "name": apply_source.name,
+                        "progress": 1,
+                        "amount_left": 0,
+                        "content_path": str(apply_source),
+                        "save_path": str(root),
+                    }
+
+                def info(self) -> list[dict[str, object]]:
+                    return [self.info_row] if self.info_row else []
+
+                @staticmethod
+                def files(_torrent_hash: str) -> list[dict[str, object]]:
+                    return [{"name": apply_source.name, "size": 100, "priority": 1}]
+
+                def delete(self, _torrent_hash: str, delete_files: bool) -> None:
+                    assert delete_files is False
+                    self.info_row = None
+
+            same_file_row = {
+                "hash": "same-physical-file",
+                "status": "apply",
+                "action": "delete_qbt_duplicate",
+                "qbt_name": apply_source.name,
+                "source": str(apply_source),
+                "source_size": "100",
+                "cleanup_path": str(apply_keeper),
+                "cleanup_size": "100",
+                "cleanup_extras": "[]",
+            }
+            same_file_client = SameFileQbt()
+            same_file_results = MODULE.apply_rows(same_file_client, [same_file_row])
+            assert same_file_results[0]["result"] == "removed_qbt_record_retained_file", same_file_results
+            assert apply_source.is_file() and apply_keeper.is_file()
+            assert MODULE.verify_rows(same_file_client, [same_file_row], same_file_results) == 0
+
             standard = root / "My.Girlfriends.Friend.S01E01.1080p.UNCENSORED.ToonsHub.mkv"
             repack = root / "My.Girlfriends.Friend.S01E01.REPACK.1080p.UNCENSORED.ToonsHub.mkv"
             standard.write_bytes(bytes(100))

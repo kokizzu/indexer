@@ -909,6 +909,13 @@ def same_file(left: Path, right: Path) -> bool:
         return False
 
 
+def same_file_identity(left: Path, right: Path) -> bool:
+    try:
+        return left.is_file() and right.is_file() and os.path.samefile(left, right)
+    except OSError:
+        return False
+
+
 def batch_episode_end(client: QbtClient, info: dict[str, Any], season: int) -> int | None:
     name = str(info.get("name") or "")
     match = re.search(r"\(\s*\d{1,3}\s*[-–—]\s*(\d{1,3})\s*\)", name)
@@ -2541,7 +2548,7 @@ def qbt_episode_duplicate_losers(
         if keeper_path is None:
             continue
         for info, source, _, _, _, _ in members:
-            if source != keeper_path:
+            if source != keeper_path and not same_file_identity(source, keeper_path):
                 torrent_hash = str(info.get("hash") or "").lower()
                 if torrent_hash:
                     losers[torrent_hash] = keeper_path
@@ -4333,6 +4340,25 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                     result["detail"] = f"keeper playability check failed; duplicate retained: {exc}"
                     results.append(result)
                     continue
+                if same_file_identity(current_source, keeper):
+                    client.delete(torrent_hash, False)
+                    deadline = time.monotonic() + 30
+                    while time.monotonic() < deadline and qbt_has_hash(client, torrent_hash):
+                        time.sleep(1)
+                    if qbt_has_hash(client, torrent_hash) or not same_file_identity(current_source, keeper):
+                        result["detail"] = (
+                            "same-file qB record cleanup did not verify; retained media was not deleted"
+                        )
+                        results.append(result)
+                        continue
+                    deleted_extras = delete_cleanup_entries(row.get("cleanup_extras", "[]"), client)
+                    result["result"] = "removed_qbt_record_retained_file"
+                    result["detail"] = (
+                        "qB source and preferred keeper are the same physical file; removed only the qB record "
+                        f"with deleteFiles=false and verified {len(deleted_extras)} separate duplicate(s)"
+                    )
+                    results.append(result)
+                    continue
                 merge_plan = row.get("merge_plan", "")
                 merge_sources = row.get("merge_sources", "")
                 if merge_plan:
@@ -4904,7 +4930,17 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
                 keeper_ok = keeper.is_file() and verify_media_integrity(keeper) is not None
             except Exception:
                 keeper_ok = False
-            ok = bool(source) and not source.exists() and not qbt_has_hash(client, row["hash"]) and keeper_ok
+            retained_same_file = bool(
+                result.get("result") == "removed_qbt_record_retained_file"
+                and source is not None
+                and same_file_identity(source, keeper)
+            )
+            ok = (
+                bool(source)
+                and (not source.exists() or retained_same_file)
+                and not qbt_has_hash(client, row["hash"])
+                and keeper_ok
+            )
             try:
                 ok = ok and all(
                     not Path(str(entry["path"])).exists()
