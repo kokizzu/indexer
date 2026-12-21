@@ -4,11 +4,44 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"strings"
 
 	"indexer/domain"
 
 	"github.com/gofiber/fiber/v2"
 )
+
+type mediaLibrarySnapshotRequest struct {
+	Roots []string `json:"roots"`
+}
+
+func mediaLibrarySnapshotHandler(d *domain.Domain) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		if !mediaOpsLoopbackPeer(c) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "loopback access required"})
+		}
+		var request mediaLibrarySnapshotRequest
+		if err := c.BodyParser(&request); err != nil {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid library snapshot request"})
+		}
+		if len(request.Roots) == 0 || len(request.Roots) > 64 {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "provide between 1 and 64 library roots"})
+		}
+		for _, root := range request.Roots {
+			if strings.TrimSpace(root) == "" {
+				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "library roots must not be empty"})
+			}
+		}
+		entries, err := d.MediaLibrarySnapshot(request.Roots)
+		if errors.Is(err, domain.ErrMediaLibraryIndexRebuilding) {
+			return c.Status(http.StatusConflict).JSON(fiber.Map{"error": err.Error()})
+		}
+		if err != nil {
+			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.JSON(fiber.Map{"entries": entries})
+	}
+}
 
 func mediaOpsProgressHandler(d *domain.Domain) fiber.Handler {
 	return func(c *fiber.Ctx) error {

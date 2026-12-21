@@ -1,0 +1,119 @@
+package domain
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"indexer/conf"
+	"indexer/mediaops"
+	"indexer/model"
+)
+
+func TestMediaOpsMoveRefreshesDestinationSubtreeIncrementally(t *testing.T) {
+	root := t.TempDir()
+	scope := filepath.Join(root, "Example S01 [1of_w0]")
+	if err := os.MkdirAll(scope, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	video := filepath.Join(scope, "Example S01E01.mkv")
+	if err := os.WriteFile(video, []byte("fixture video payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var requests []string
+	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		requests = append(requests, string(query))
+		if strings.HasPrefix(string(query), "SELECT ancestor,") {
+			_, _ = io.WriteString(w, `{"ancestor":"`+root+`","subtreeSize":21,"subtreeFiles":1,"subtreeDirs":1}`)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer clickhouse.Close()
+
+	ops, err := mediaops.Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ops.Close()
+	const runID = "run-scoped-refresh"
+	const itemID = "0123456789abcdef0123456789abcdef01234567"
+	if err := ops.UpsertPlan(mediaops.Run{ID: runID, Task: "qbt-sort", Status: "running"}, []mediaops.PlanItem{{
+		ID: itemID, Title: "Example S01E01", State: "pending", SourcePath: "/incoming/Example S01E01.mkv",
+		DestinationPath: video, DestinationScope: scope,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ops.RecordMoveScoped(runID, itemID, "/incoming/Example S01E01.mkv", video, scope); err != nil {
+		t.Fatal(err)
+	}
+
+	d := New(conf.Config{SortedRoots: []string{root}, MoviesExts: []string{"mkv"}})
+	d.Store = model.NewStore(conf.Config{ClickHouseURL: clickhouse.URL, ClickHouseDB: "indexer"}, clickhouse.Client())
+	if err := d.syncMediaOpsMoves(ops); err != nil {
+		t.Fatal(err)
+	}
+	moves, err := ops.PendingMoves(10)
+	if err != nil || len(moves) != 0 {
+		t.Fatalf("pending moves=%+v err=%v", moves, err)
+	}
+	if len(requests) != 6 {
+		t.Fatalf("expected path mutation, scoped load/delete/insert, and ancestor stats query/update; got %d requests: %#v", len(requests), requests)
+	}
+	if !strings.Contains(requests[0], "ALTER TABLE entries UPDATE") {
+		t.Fatalf("first request did not update moved paths: %s", requests[0])
+	}
+	if !strings.Contains(requests[1], "WHERE path = "+modelSQLQuote(scope)+" OR startsWith(path, concat("+modelSQLQuote(scope)+", '/'))") {
+		t.Fatalf("existing-entry read was not scoped to the destination: %s", requests[1])
+	}
+	if !strings.Contains(requests[2], "ALTER TABLE entries DELETE WHERE") || !strings.Contains(requests[2], modelSQLQuote(scope)) {
+		t.Fatalf("replacement delete was not scoped: %s", requests[2])
+	}
+	if !strings.Contains(requests[3], `"path":"`+video+`"`) || !strings.Contains(requests[3], `"rootKind":"sorted"`) {
+		t.Fatalf("moved video was not reinserted under its final root: %s", requests[3])
+	}
+	if !strings.HasPrefix(requests[4], "SELECT ancestor,") || !strings.Contains(requests[5], "UPDATE subtree_size") {
+		t.Fatalf("ancestor directory summaries not refreshed: %#v", requests[4:])
+	}
+}
+
+func TestMediaLibrarySnapshotCachesOnePlanSnapshotUntilInvalidated(t *testing.T) {
+	queries := 0
+	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries++
+		_, _ = io.WriteString(w, `{"path":"/library/Show S01 [1of_w0]","dir":"/library","base":"Show S01 [1of_w0]","ext":"","root":"/library","rootKind":"sorted","is_dir":1,"size":0,"modifiedAt":1787229296789}`)
+	}))
+	defer clickhouse.Close()
+	d := New(conf.Config{MoviesExts: []string{"mkv"}})
+	d.Store = model.NewStore(conf.Config{ClickHouseURL: clickhouse.URL, ClickHouseDB: "indexer"}, clickhouse.Client())
+	for attempt := 0; attempt < 2; attempt++ {
+		entries, err := d.MediaLibrarySnapshot([]string{"/library"})
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("snapshot %d entries=%+v err=%v", attempt, entries, err)
+		}
+	}
+	if queries != 1 {
+		t.Fatalf("identical planning snapshot made %d ClickHouse reads, want one", queries)
+	}
+	d.invalidateMediaLibrarySnapshot()
+	if _, err := d.MediaLibrarySnapshot([]string{"/library"}); err != nil {
+		t.Fatal(err)
+	}
+	if queries != 2 {
+		t.Fatalf("invalidated snapshot made %d ClickHouse reads, want two", queries)
+	}
+}
+
+func modelSQLQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+}

@@ -20,6 +20,41 @@ def input_options(path):
 
 def content_hash(path):
     with Path(path).open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+
+def stat_identity(path, stat_result):
+    return (str(path), stat_result.st_dev, stat_result.st_ino, stat_result.st_size,
+            stat_result.st_mtime_ns, stat_result.st_ctime_ns)
+
+def ensure_receipt_schema(connection):
+    connection.execute('CREATE TABLE IF NOT EXISTS receipts(hash TEXT PRIMARY KEY,size INTEGER,result TEXT)')
+    connection.execute('''CREATE TABLE IF NOT EXISTS file_receipt_identities (
+        path TEXT NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL,
+        size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        PRIMARY KEY(path, device, inode, size, mtime_ns, ctime_ns)
+    )''')
+
+def remember_file_identity(connection, path, stat_result, digest):
+    identity=stat_identity(path,stat_result)
+    connection.execute('INSERT OR REPLACE INTO file_receipt_identities VALUES (?,?,?,?,?,?,?)',
+                       (*identity,digest))
+
+def cached_digest_for_identity(path, stat_result):
+    database=ROOT/'receipts.sqlite'
+    if not database.is_file():return None
+    with sqlite3.connect(database,timeout=60) as connection:
+        ensure_receipt_schema(connection)
+        identity=stat_identity(path,stat_result)
+        hit=connection.execute('''SELECT i.sha256,r.size,r.result
+            FROM file_receipt_identities i LEFT JOIN receipts r ON r.hash=i.sha256
+            WHERE i.path=? AND i.device=? AND i.inode=? AND i.size=?
+              AND i.mtime_ns=? AND i.ctime_ns=?''',identity).fetchone()
+    if not hit or hit[0] is None or hit[1]!=stat_result.st_size:
+        return None
+    if not valid_cached_receipt(hit[2],hit[0],stat_result.st_size):
+        return None
+    return hit[0]
+
 def valid_cached_receipt(raw,digest,size):
     try:
         receipt=json.loads(raw)
@@ -224,31 +259,52 @@ def duplicate_mpeg4_raw_clock_only(lines, metadata):
 
 def verify(path):
     p=Path(path);before=p.stat();ROOT.mkdir(parents=True,exist_ok=True)
-    digest=content_hash(p)
     locks=ROOT/'inflight';locks.mkdir(exist_ok=True)
-    # Bounded stripes protect shared hash receipts/logs without serializing all media.
-    with (locks/(digest[:2]+'.lock')).open('a') as lock:
-        waited=False
+    identity=stat_identity(p,before)
+    identity_key=hashlib.sha256('\0'.join(map(str,identity)).encode()).hexdigest()
+    with (locks/('file-'+identity_key[:32]+'.lock')).open('a') as identity_lock:
         try:
-            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            fcntl.flock(identity_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:
-            waited=True
             print('FULL DECODE WAIT',p,flush=True)
-            fcntl.flock(lock,fcntl.LOCK_EX)
+            fcntl.flock(identity_lock,fcntl.LOCK_EX)
         after=p.stat()
-        identity=lambda st:(st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
-        if identity(before)!=identity(after):
-            raise ValueError('File changed while waiting for decode: '+str(p))
-        if waited and (content_hash(p)!=digest or identity(before)!=identity(p.stat())):
-            raise ValueError('File content changed while waiting for decode: '+str(p))
-        return _verify_locked(p,before,digest)
+        if identity!=stat_identity(p,after):
+            raise ValueError('File changed while waiting for cached receipt: '+str(p))
+        digest=cached_digest_for_identity(p,before)
+        after=p.stat()
+        if identity!=stat_identity(p,after):
+            raise ValueError('File changed while checking cached receipt: '+str(p))
+        if digest is not None:
+            print('FULL DECODE CACHED',p,flush=True)
+            return digest
+        digest=content_hash(p)
+        if identity!=stat_identity(p,p.stat()):
+            raise ValueError('File content changed while hashing: '+str(p))
+        content_lock=locks/(digest[:2]+'.lock')
+        with content_lock.open('a') as lock:
+            waited=False
+            try:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:
+                waited=True
+                print('FULL DECODE WAIT',p,flush=True)
+                fcntl.flock(lock,fcntl.LOCK_EX)
+            after=p.stat()
+            if identity!=stat_identity(p,after):
+                raise ValueError('File changed while waiting for decode: '+str(p))
+            if waited and (content_hash(p)!=digest or identity!=stat_identity(p,p.stat())):
+                raise ValueError('File content changed while waiting for decode: '+str(p))
+            return _verify_locked(p,before,digest)
 
 
 def _verify_locked(p,before,digest):
     c=sqlite3.connect(ROOT/'receipts.sqlite',timeout=60)
-    c.execute('CREATE TABLE IF NOT EXISTS receipts(hash TEXT PRIMARY KEY,size INTEGER,result TEXT)')
+    ensure_receipt_schema(c)
     hit=c.execute('SELECT size,result FROM receipts WHERE hash=?',(digest,)).fetchone()
     if hit and hit[0]==before.st_size and valid_cached_receipt(hit[1],digest,before.st_size):
+        remember_file_identity(c,p,before,digest)
+        c.commit()
         c.close()
         print('FULL DECODE CACHED',p,flush=True);return digest
     options=input_options(p)
@@ -361,6 +417,10 @@ def _verify_locked(p,before,digest):
                  legacy_ogm_demux_compatibility=legacy_ogm,
                  decode_exit=result.returncode,decode_log=str(log))
     c.execute('INSERT OR REPLACE INTO receipts VALUES (?,?,?)',(digest,before.st_size,json.dumps(receipt)));c.commit();c.close()
+    with sqlite3.connect(ROOT/'receipts.sqlite',timeout=60) as identities:
+        ensure_receipt_schema(identities)
+        remember_file_identity(identities,p,before,digest)
+        identities.commit()
     print('FULL DECODE PASS',p,flush=True);return digest
 
 def main(argv):

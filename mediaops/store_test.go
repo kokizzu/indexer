@@ -1,6 +1,7 @@
 package mediaops
 
 import (
+	"database/sql"
 	"path/filepath"
 	"testing"
 )
@@ -119,5 +120,70 @@ func TestRecordDeleteQueuesPathIndexRemoval(t *testing.T) {
 	snapshot, err = store.Snapshot()
 	if err != nil || snapshot.PendingSync != 0 {
 		t.Fatalf("after sync snapshot=%+v err=%v", snapshot, err)
+	}
+}
+
+func TestRecordMoveKeepsDestinationScopeForIncrementalIndexRefresh(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.UpsertPlan(Run{ID: "run-move", Task: "qbt-sort", Status: "running"}, []PlanItem{
+		{ID: "hash-move", Title: "Example", State: "pending", SourcePath: "/incoming/e01.mkv", DestinationPath: "/library/Example/e01.mkv", DestinationScope: "/library/Example"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordMove("run-move", "hash-move", "/incoming/e01.mkv", "/library/Example/e01.mkv"); err != nil {
+		t.Fatal(err)
+	}
+	moves, err := store.PendingMoves(10)
+	if err != nil || len(moves) != 1 || moves[0].DestinationScope != "/library/Example" {
+		t.Fatalf("pending moves=%+v err=%v", moves, err)
+	}
+}
+
+func TestOpenMigratesDestinationScopeColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE media_ops_runs (id TEXT PRIMARY KEY, task TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE media_ops_items (run_id TEXT NOT NULL, item_id TEXT NOT NULL, title TEXT NOT NULL, state TEXT NOT NULL, source_path TEXT NOT NULL DEFAULT '', destination_path TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT '', size_bytes INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (run_id, item_id));
+CREATE TABLE media_ops_moves (run_id TEXT NOT NULL, item_id TEXT NOT NULL, source_path TEXT NOT NULL, destination_path TEXT NOT NULL, indexed INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, PRIMARY KEY (run_id, item_id));`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for table := range map[string]struct{}{"media_ops_items": {}, "media_ops_moves": {}} {
+		rows, err := store.db.Query(`PRAGMA table_info(` + table + `)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for rows.Next() {
+			var cid, notNull, primaryKey int
+			var name, dataType string
+			var defaultValue any
+			if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil {
+				_ = rows.Close()
+				t.Fatal(err)
+			}
+			found = found || name == "destination_scope"
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if !found {
+			t.Fatalf("%s missing migrated destination_scope", table)
+		}
 	}
 }

@@ -171,17 +171,21 @@ type Domain struct {
 	backupMu      sync.Mutex
 	backupRunning bool
 
-	manageMu        sync.RWMutex
-	manageCond      *sync.Cond
-	manageQueue     []*ManageTask
-	manageRunning   map[string]*ManageTask
-	manageMounts    map[string]int
-	openLauncher    func(string) error
-	mediaOpsMu      sync.Mutex
-	mediaOpsSyncMu  sync.Mutex
-	mediaOps        *mediaops.Store
-	mediaOpsRunMu   sync.Mutex
-	mediaOpsRunning bool
+	manageMu                 sync.RWMutex
+	manageCond               *sync.Cond
+	manageQueue              []*ManageTask
+	manageRunning            map[string]*ManageTask
+	manageMounts             map[string]int
+	openLauncher             func(string) error
+	mediaOpsMu               sync.Mutex
+	mediaOpsSyncMu           sync.Mutex
+	mediaOps                 *mediaops.Store
+	mediaOpsRunMu            sync.Mutex
+	mediaOpsRunning          bool
+	mediaLibrarySnapshotMu   sync.Mutex
+	mediaLibrarySnapshotKey  string
+	mediaLibrarySnapshotRows []model.LibraryIndexEntry
+	mediaLibrarySnapshotAt   time.Time
 }
 
 type ReindexCheckpoint struct {
@@ -771,7 +775,11 @@ func (d *Domain) doMove(srcPath, dstDir, dstPath string) error {
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
 		return err
 	}
-	return os.Rename(srcPath, dstPath)
+	if err := os.Rename(srcPath, dstPath); err != nil {
+		return err
+	}
+	d.invalidateMediaLibrarySnapshot()
+	return nil
 }
 
 func (d *Domain) doRename(oldPath, newPath string) error {
@@ -779,6 +787,7 @@ func (d *Domain) doRename(oldPath, newPath string) error {
 		return err
 	}
 	if d.Store == nil || strings.TrimSpace(d.Cfg.ClickHouseURL) == "" {
+		d.invalidateMediaLibrarySnapshot()
 		return nil
 	}
 	if err := d.Store.RenameEntries(oldPath, newPath); err != nil {
@@ -787,6 +796,7 @@ func (d *Domain) doRename(oldPath, newPath string) error {
 		}
 		return fmt.Errorf("update index after rename: %w", err)
 	}
+	d.invalidateMediaLibrarySnapshot()
 	return nil
 }
 
@@ -1038,7 +1048,11 @@ func (d *Domain) DeleteNowFromRequest(req RequestCommon, password, path, confirm
 }
 
 func (d *Domain) doDelete(path string) error {
-	return os.RemoveAll(path)
+	if err := os.RemoveAll(path); err != nil {
+		return err
+	}
+	d.invalidateMediaLibrarySnapshot()
+	return nil
 }
 
 func actionStatusForErr(err error) int {
@@ -1267,6 +1281,7 @@ func (d *Domain) executeManageTask(task *ManageTask) error {
 }
 
 func (d *Domain) StartReindex(priority string) (model.ActionResponse, bool) {
+	d.invalidateMediaLibrarySnapshot()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.status.Running {
@@ -1296,6 +1311,7 @@ func (d *Domain) StartReindexResult(priority string) (model.ActionResponse, Resp
 }
 
 func (d *Domain) Reindex(priority string) model.ActionResponse {
+	d.invalidateMediaLibrarySnapshot()
 	roots := d.Roots(priority)
 	if len(roots) == 0 {
 		d.mu.Lock()

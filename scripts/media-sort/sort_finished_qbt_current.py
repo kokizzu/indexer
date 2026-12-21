@@ -22,7 +22,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable
 from urllib.parse import urlencode
-from urllib.request import Request, build_opener, HTTPCookieProcessor, HTTPError, URLError
+from urllib.request import Request, build_opener, HTTPCookieProcessor, HTTPError, URLError, urlopen
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO = SCRIPT_DIR.parents[1]
 if str(SCRIPT_DIR) not in sys.path:
@@ -51,6 +51,12 @@ VIDEO_EXTENSIONS = {".mkv", ".mp4", ".avi", ".webm", ".m4v", ".mov", ".ts"}
 SUBTITLE_EXTENSIONS = {".srt", ".ass", ".ssa", ".vtt", ".sub"}
 PREFERRED_GROUPS = {"ASW", "SubsPlease", "Trix", "Judas"}
 NON_JUDAS_PREFERRED = {"ASW", "SubsPlease", "Trix"}
+_LIBRARY_INDEX: tuple[dict[str, Any], ...] | None = None
+_LIBRARY_INDEX_BY_PATH: dict[str, dict[str, Any]] = {}
+_LIBRARY_INDEX_CHILDREN: dict[str, tuple[dict[str, Any], ...]] = {}
+_LIBRARY_INDEX_VIDEOS: dict[str, tuple[dict[str, Any], ...]] = {}
+_LIBRARY_INDEX_FRESHNESS: dict[str, bool] = {}
+_EPISODE_SET_CACHE: dict[tuple[str, int, tuple[str, ...]], frozenset[int]] = {}
 GLOBAL_ANIME_EPISODE_NUMBERING = (
     (
         "black clover",
@@ -158,6 +164,114 @@ def iter_library_files(path: Path) -> list[Path]:
         return []
 
 
+def install_library_index(entries: Iterable[dict[str, Any]]) -> int:
+    global _LIBRARY_INDEX, _LIBRARY_INDEX_BY_PATH, _LIBRARY_INDEX_CHILDREN, _LIBRARY_INDEX_VIDEOS, _LIBRARY_INDEX_FRESHNESS, _EPISODE_SET_CACHE
+    rows = tuple(
+        row for row in entries
+        if str(row.get("path") or "") and str(row.get("dir") or "")
+    )
+    if not rows:
+        _LIBRARY_INDEX = None
+        _LIBRARY_INDEX_BY_PATH = {}
+        _LIBRARY_INDEX_CHILDREN = {}
+        _LIBRARY_INDEX_VIDEOS = {}
+        _LIBRARY_INDEX_FRESHNESS = {}
+        _EPISODE_SET_CACHE = {}
+        return 0
+    children: dict[str, list[dict[str, Any]]] = {}
+    videos: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        parent = str(row["dir"])
+        children.setdefault(parent, []).append(row)
+        if int(row.get("is_dir") or 0) != 1 and str(row.get("ext") or "").lower() in VIDEO_EXTENSIONS:
+            current = Path(str(row["path"])).parent
+            root = Path(str(row.get("root") or "/"))
+            while True:
+                videos.setdefault(str(current), []).append(row)
+                if current == root or current.parent == current:
+                    break
+                current = current.parent
+    for values in children.values():
+        values.sort(key=lambda row: str(row.get("base") or "").casefold())
+    _LIBRARY_INDEX = rows
+    _LIBRARY_INDEX_BY_PATH = {str(row["path"]): row for row in rows}
+    _LIBRARY_INDEX_CHILDREN = {key: tuple(value) for key, value in children.items()}
+    _LIBRARY_INDEX_VIDEOS = {key: tuple(value) for key, value in videos.items()}
+    _LIBRARY_INDEX_FRESHNESS = {}
+    _EPISODE_SET_CACHE = {}
+    return len(rows)
+
+
+def reset_library_index() -> None:
+    install_library_index(())
+
+
+def load_library_index(infos: Iterable[dict[str, Any]]) -> int:
+    api_url = os.environ.get("MEDIA_OPS_URL", "").strip().rstrip("/")
+    reset_library_index()
+    if not api_url:
+        return 0
+    roots = {
+        str(root)
+        for root in (
+            ANIME_FINAL, ANIME_STAGING, EASTERN_FINAL, EASTERN_STAGING,
+            WESTERN_FINAL, WESTERN_FINAL.parent / "_ws2sort", WESTERN_FINAL.parent / "_w2sort",
+        )
+    }
+    for info in infos:
+        anchor = Path(str(info.get("content_path") or info.get("save_path") or ""))
+        for parent in (anchor, *anchor.parents):
+            if parent.name.casefold() == "downloads":
+                roots.update(str(parent / name) for name in ("_ws2sort", "_w2sort"))
+                break
+    payload = json.dumps({"roots": sorted(roots)}).encode("utf-8")
+    request = Request(
+        api_url + "/api/media-ops/library-snapshot",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=60) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        count = install_library_index(result.get("entries") or [])
+        if count:
+            print(f"LIBRARY_INDEX mode=clickhouse entries={count} roots={len(roots)}")
+            return count
+        print("LIBRARY_INDEX mode=filesystem fallback=empty ClickHouse snapshot")
+    except (HTTPError, URLError, OSError, ValueError, TypeError) as exc:
+        print(f"LIBRARY_INDEX mode=filesystem fallback={type(exc).__name__}: {exc}")
+    return 0
+
+
+def indexed_children(path: Path) -> tuple[dict[str, Any], ...]:
+    return _LIBRARY_INDEX_CHILDREN.get(str(path), ())
+
+
+def indexed_entry(path: Path) -> dict[str, Any] | None:
+    return _LIBRARY_INDEX_BY_PATH.get(str(path))
+
+
+def indexed_path_is_fresh(path: Path) -> bool:
+    key = str(path)
+    if key in _LIBRARY_INDEX_FRESHNESS:
+        return _LIBRARY_INDEX_FRESHNESS[key]
+    row = indexed_entry(path)
+    if row is None:
+        _LIBRARY_INDEX_FRESHNESS[key] = False
+        return False
+    try:
+        fresh = int(path.stat().st_mtime_ns // 1_000_000) == int(row.get("modifiedAt") or 0)
+    except (OSError, TypeError, ValueError):
+        fresh = False
+    _LIBRARY_INDEX_FRESHNESS[key] = fresh
+    return fresh
+
+
+def indexed_videos(path: Path) -> tuple[dict[str, Any], ...]:
+    return _LIBRARY_INDEX_VIDEOS.get(str(path), ())
+
+
 def parse_episode(name: str, season: int | None = None) -> int | None:
     japanese_episode = re.search(r"第\s*0*(\d{1,3})\s*(?:話|回)", name)
     if japanese_episode:
@@ -257,15 +371,25 @@ def parse_marker(name: str) -> set[int]:
 
 
 def episode_set(folder: Path, season: int, aliases: Iterable[str] = ()) -> set[int]:
+    aliases = tuple(aliases)
+    cache_key = (str(folder), season, aliases)
+    cached = _EPISODE_SET_CACHE.get(cache_key)
+    if cached is not None:
+        return set(cached)
     values: set[int] = set()
-    for path in iter_videos(folder):
-        episode = parse_episode(path.name, season)
+    if _LIBRARY_INDEX is not None and indexed_path_is_fresh(folder):
+        episode_names = [str(row.get("base") or "") for row in indexed_videos(folder)]
+    else:
+        episode_names = [path.name for path in iter_videos(folder)]
+    for name in episode_names:
+        episode = parse_episode(name, season)
         if episode is None:
-            episode = parse_compact_episode(path.name, aliases)
+            episode = parse_compact_episode(name, aliases)
         if episode is not None:
             values.add(episode)
     if not values:
         values.update(parse_marker(folder.name))
+    _EPISODE_SET_CACHE[cache_key] = frozenset(values)
     return values
 
 
@@ -901,12 +1025,22 @@ def existing_season_folders(
 
     for root_value, family, _ in roots:
         root = Path(root_value)
-        try:
-            children = list(root.iterdir())
-        except OSError:
-            continue
+        if _LIBRARY_INDEX is not None and indexed_path_is_fresh(root):
+            children = [
+                Path(str(row["path"])) for row in indexed_children(root)
+                if int(row.get("is_dir") or 0) == 1 and not Path(str(row["path"])).name.startswith(".")
+            ]
+        else:
+            try:
+                children = list(root.iterdir())
+            except OSError:
+                continue
         for child in children:
-            if not child.is_dir():
+            if _LIBRARY_INDEX is not None and indexed_path_is_fresh(root):
+                child_row = indexed_entry(child)
+                if child_row is None or int(child_row.get("is_dir") or 0) != 1:
+                    continue
+            elif not child.is_dir():
                 continue
             child_season = season_number(child.name)
             if child_season is not None:
@@ -915,12 +1049,22 @@ def existing_season_folders(
                     total, _, _ = folder_marker_metadata(child.name)
                     result.append((family, root_value, child_season, title, str(child), total))
                 continue
-            try:
-                nested = list(child.iterdir())
-            except OSError:
-                continue
+            if _LIBRARY_INDEX is not None and indexed_path_is_fresh(child):
+                nested = [
+                    Path(str(row["path"])) for row in indexed_children(child)
+                    if int(row.get("is_dir") or 0) == 1
+                ]
+            else:
+                try:
+                    nested = list(child.iterdir())
+                except OSError:
+                    continue
             for season_dir in nested:
-                if not season_dir.is_dir():
+                if _LIBRARY_INDEX is not None and indexed_path_is_fresh(child):
+                    season_row = indexed_entry(season_dir)
+                    if season_row is None or int(season_row.get("is_dir") or 0) != 1:
+                        continue
+                elif not season_dir.is_dir():
                     continue
                 season = season_number(season_dir.name)
                 if season is None:
@@ -1767,14 +1911,20 @@ def qbt_single_video_matches(
 
 
 def matching_dirs(root: Path, aliases: tuple[str, ...], season: int | None) -> list[Path]:
-    if not root.is_dir():
-        return []
     alias_keys = {norm(alias) for alias in aliases if norm(alias)}
     matches: list[Path] = []
-    try:
-        children = [path for path in root.iterdir() if path.is_dir() and not path.name.startswith(".")]
-    except OSError:
-        return []
+    if _LIBRARY_INDEX is not None and indexed_path_is_fresh(root):
+        children = [
+            Path(str(row["path"])) for row in indexed_children(root)
+            if int(row.get("is_dir") or 0) == 1 and not Path(str(row["path"])).name.startswith(".")
+        ]
+    else:
+        if not root.is_dir():
+            return []
+        try:
+            children = [path for path in root.iterdir() if path.is_dir() and not path.name.startswith(".")]
+        except OSError:
+            return []
     for child in children:
         title_text = folder_base(child.name)
         season_match = re.search(r"\bS\s*0*\d{1,3}\b", title_text, flags=re.IGNORECASE)
@@ -1808,9 +1958,15 @@ def matching_dirs(root: Path, aliases: tuple[str, ...], season: int | None) -> l
 
 def matching_brothers_2026_dirs(root: Path) -> list[Path]:
     """Avoid matching unrelated shows whose titles merely contain 'Brothers'."""
+    prefix = re.compile(r"^Brothers S01 2026(?=\s|\[|=|$)", re.IGNORECASE)
+    if _LIBRARY_INDEX is not None and indexed_path_is_fresh(root):
+        children = [
+            Path(str(row["path"])) for row in indexed_children(root)
+            if int(row.get("is_dir") or 0) == 1 and prefix.search(Path(str(row["path"])).name)
+        ]
+        return sorted(children, key=lambda path: path.name)
     if not root.is_dir():
         return []
-    prefix = re.compile(r"^Brothers S01 2026(?=\s|\[|=|$)", re.IGNORECASE)
     try:
         return sorted(
             (path for path in root.iterdir() if path.is_dir() and prefix.search(path.name)),
@@ -1820,20 +1976,49 @@ def matching_brothers_2026_dirs(root: Path) -> list[Path]:
         return []
 
 
+def library_video_count(folder: Path) -> int:
+    if _LIBRARY_INDEX is not None and indexed_path_is_fresh(folder):
+        return len(indexed_videos(folder))
+    return len(iter_videos(folder))
+
+
+def library_file_size(path: Path) -> int:
+    row = indexed_entry(path)
+    if _LIBRARY_INDEX is not None and row is not None and indexed_path_is_fresh(path.parent):
+        try:
+            current = path.stat()
+            if (
+                current.st_size == int(row.get("size") or 0)
+                and current.st_mtime_ns // 1_000_000 == int(row.get("modifiedAt") or 0)
+            ):
+                return current.st_size
+        except (OSError, TypeError, ValueError):
+            return 1 << 62
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 1 << 62
+
+
 def episode_files(folder: Path, season: int, episode: int, aliases: Iterable[str] = ()) -> list[Path]:
     result: list[Path] = []
-    for path in iter_videos(folder):
-        parsed = parse_season_episode(path.name)
+    if _LIBRARY_INDEX is not None and indexed_path_is_fresh(folder):
+        files = [Path(str(row["path"])) for row in indexed_videos(folder)]
+    else:
+        files = iter_videos(folder)
+    for path in files:
+        name = path.name
+        parsed = parse_season_episode(name)
         if parsed == (season, episode):
             result.append(path)
             continue
-        if parse_episode(path.name, season) == episode:
+        if parse_episode(name, season) == episode:
             result.append(path)
             continue
-        if parse_compact_episode(path.name, aliases) == episode:
+        if parse_compact_episode(name, aliases) == episode:
             result.append(path)
             continue
-        if re.search(rf"s0*{season}\D{{1,8}}0*{episode}(?:\D|$)", path.name, flags=re.IGNORECASE):
+        if re.search(rf"s0*{season}\D{{1,8}}0*{episode}(?:\D|$)", name, flags=re.IGNORECASE):
             result.append(path)
     return result
 
@@ -2457,7 +2642,7 @@ def destination_for(
         merge_sources: list[Path] = []
         if matches:
             scored = [
-                (episode_set(path, rule.season or 1, rule.aliases), len(iter_videos(path)), path)
+                (episode_set(path, rule.season or 1, rule.aliases), library_video_count(path), path)
                 for path in matches
             ]
             scored.sort(key=lambda item: (len(item[0]), item[1], item[2].name), reverse=True)
@@ -2495,7 +2680,7 @@ def destination_for(
     all_existing_eps: set[int] = set()
     if matches:
         scored = [
-            (episode_set(path, rule.season, rule.aliases), len(iter_videos(path)), path)
+            (episode_set(path, rule.season, rule.aliases), library_video_count(path), path)
             for path in matches
         ]
         union = set().union(*(item[0] for item in scored))
@@ -2775,6 +2960,8 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     planned_episode_rows: list[tuple[dict[str, str], Rule, Path]] = []
     infos = client.info()
+    load_library_index(infos)
+    existing_season_folders.cache_clear()
     managed_paths = current_qbt_paths(client)
     complete_infos = [info for info in infos if complete(info)]
     duplicate_candidates = [

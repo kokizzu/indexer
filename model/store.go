@@ -109,6 +109,10 @@ func (s *Store) LoadEntries() ([]FileEntry, error) {
 		}
 		return nil, err
 	}
+	return fileEntriesFromRows(rows), nil
+}
+
+func fileEntriesFromRows(rows []map[string]any) []FileEntry {
 	out := make([]FileEntry, 0, len(rows))
 	for _, row := range rows {
 		modifiedAt, _ := time.Parse(clickHouseTimeLayout, X.ToS(row["modifiedAt"]))
@@ -129,13 +133,17 @@ func (s *Store) LoadEntries() ([]FileEntry, error) {
 			Content:      X.ToS(row["content"]),
 		})
 	}
-	return out, nil
+	return out
 }
 
 func (s *Store) ReplaceEntries(entries []FileEntry) error {
 	if err := s.Exec("TRUNCATE TABLE entries"); err != nil {
 		return err
 	}
+	return s.insertEntries(entries)
+}
+
+func (s *Store) insertEntries(entries []FileEntry) error {
 	if len(entries) == 0 {
 		return nil
 	}
@@ -161,58 +169,202 @@ func (s *Store) ReplaceEntries(entries []FileEntry) error {
 	return nil
 }
 
+func (s *Store) LoadEntriesUnder(path string) ([]FileEntry, error) {
+	path = filepath.Clean(strings.TrimSpace(path))
+	if path == "." || path == string(filepath.Separator) || path == "" {
+		return nil, fmt.Errorf("index scope must be a non-root absolute path")
+	}
+	query := "SELECT path, dir, base, ext, root, rootKind, is_dir, size, subtree_size, subtree_files, subtree_dirs, toString(modified_at) AS modifiedAt, fingerprint, content FROM entries WHERE path = " + quoteSQL(path) + " OR startsWith(path, concat(" + quoteSQL(path) + ", '/')) ORDER BY path FORMAT JSONEachRow"
+	rows, err := s.Query(query)
+	if err != nil {
+		return nil, err
+	}
+	return fileEntriesFromRows(rows), nil
+}
+
+func (s *Store) ReplaceSubtree(path string, entries []FileEntry) error {
+	path = filepath.Clean(strings.TrimSpace(path))
+	if path == "." || path == string(filepath.Separator) || path == "" {
+		return fmt.Errorf("index scope must be a non-root absolute path")
+	}
+	query := "ALTER TABLE entries DELETE WHERE path = " + quoteSQL(path) + " OR startsWith(path, concat(" + quoteSQL(path) + ", '/')) SETTINGS mutations_sync=2"
+	if err := s.Exec(query); err != nil {
+		return err
+	}
+	return s.insertEntries(entries)
+}
+
+func (s *Store) RefreshDirectoryStats(paths []string) error {
+	ancestors := make(map[string]struct{})
+	for _, path := range paths {
+		path = filepath.Clean(strings.TrimSpace(path))
+		if !filepath.IsAbs(path) || path == string(filepath.Separator) || path == "." {
+			continue
+		}
+		for parent := filepath.Dir(path); parent != "." && parent != string(filepath.Separator); parent = filepath.Dir(parent) {
+			ancestors[parent] = struct{}{}
+		}
+	}
+	if len(ancestors) == 0 {
+		return nil
+	}
+	ordered := make([]string, 0, len(ancestors))
+	for path := range ancestors {
+		ordered = append(ordered, path)
+	}
+	sort.Strings(ordered)
+	quoted := make([]string, 0, len(ordered))
+	for _, path := range ordered {
+		quoted = append(quoted, quoteSQL(path))
+	}
+	query := "SELECT ancestor, sumIf(size, is_dir = 0) AS subtreeSize, countIf(is_dir = 0) AS subtreeFiles, greatest(toInt64(countIf(is_dir = 1)) - 1, 0) AS subtreeDirs FROM entries ARRAY JOIN [" + strings.Join(quoted, ", ") + "] AS ancestor WHERE path = ancestor OR startsWith(path, concat(ancestor, '/')) GROUP BY ancestor FORMAT JSONEachRow"
+	rows, err := s.Query(query)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	sizeCases := make([]string, 0, len(rows)*2)
+	fileCases := make([]string, 0, len(rows)*2)
+	dirCases := make([]string, 0, len(rows)*2)
+	pathsInQuery := make([]string, 0, len(rows))
+	for _, row := range rows {
+		path := X.ToS(row["ancestor"])
+		pathsInQuery = append(pathsInQuery, quoteSQL(path))
+		condition := "path = " + quoteSQL(path)
+		sizeCases = append(sizeCases, condition, strconv.FormatInt(X.ToI(row["subtreeSize"]), 10))
+		fileCases = append(fileCases, condition, strconv.FormatInt(X.ToI(row["subtreeFiles"]), 10))
+		dirCases = append(dirCases, condition, strconv.FormatInt(X.ToI(row["subtreeDirs"]), 10))
+	}
+	return s.Exec("ALTER TABLE entries UPDATE subtree_size = multiIf(" + strings.Join(sizeCases, ", ") + ", subtree_size), subtree_files = multiIf(" + strings.Join(fileCases, ", ") + ", subtree_files), subtree_dirs = multiIf(" + strings.Join(dirCases, ", ") + ", subtree_dirs) WHERE is_dir = 1 AND path IN (" + strings.Join(pathsInQuery, ", ") + ") SETTINGS mutations_sync=2")
+}
+
+func (s *Store) LibrarySnapshot(roots, mediaExtensions []string) ([]LibraryIndexEntry, error) {
+	cleanRoots := make([]string, 0, len(roots))
+	seen := make(map[string]struct{}, len(roots))
+	for _, root := range roots {
+		root = filepath.Clean(strings.TrimSpace(root))
+		if root == "." || root == string(filepath.Separator) || root == "" {
+			continue
+		}
+		if _, ok := seen[root]; ok {
+			continue
+		}
+		seen[root] = struct{}{}
+		cleanRoots = append(cleanRoots, root)
+	}
+	if len(cleanRoots) == 0 {
+		return []LibraryIndexEntry{}, nil
+	}
+	sort.Strings(cleanRoots)
+	cleanExtensions := make([]string, 0, len(mediaExtensions))
+	seenExtensions := make(map[string]struct{}, len(mediaExtensions))
+	for _, extension := range mediaExtensions {
+		extension = strings.ToLower(strings.TrimSpace(extension))
+		if extension == "" {
+			continue
+		}
+		if !strings.HasPrefix(extension, ".") {
+			extension = "." + extension
+		}
+		if _, ok := seenExtensions[extension]; ok {
+			continue
+		}
+		seenExtensions[extension] = struct{}{}
+		cleanExtensions = append(cleanExtensions, quoteSQL(extension))
+	}
+	sort.Strings(cleanExtensions)
+	paths := make([]string, 0, len(cleanRoots)*2)
+	for _, root := range cleanRoots {
+		paths = append(paths, "path = "+quoteSQL(root), "startsWith(path, concat("+quoteSQL(root)+", '/'))")
+	}
+	mediaClause := "0"
+	if len(cleanExtensions) > 0 {
+		mediaClause = "ext IN (" + strings.Join(cleanExtensions, ", ") + ")"
+	}
+	query := "SELECT path, dir, base, ext, root, rootKind, is_dir, size, toUnixTimestamp64Milli(modified_at) AS modifiedAt FROM entries WHERE (is_dir = 1 OR " + mediaClause + ") AND (" + strings.Join(paths, " OR ") + ") ORDER BY path FORMAT JSONEachRow"
+	rows, err := s.Query(query)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]LibraryIndexEntry, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, LibraryIndexEntry{
+			Path:       X.ToS(row["path"]),
+			Dir:        X.ToS(row["dir"]),
+			Base:       X.ToS(row["base"]),
+			Ext:        X.ToS(row["ext"]),
+			Root:       X.ToS(row["root"]),
+			RootKind:   X.ToS(row["rootKind"]),
+			IsDir:      uint8(X.ToI(row["is_dir"])),
+			Size:       X.ToI(row["size"]),
+			ModifiedAt: X.ToI(row["modifiedAt"]),
+		})
+	}
+	return out, nil
+}
+
 func (s *Store) RenameEntries(oldPath, newPath string) error {
 	return s.RenameEntriesMany([]PathMove{{SourcePath: oldPath, DestinationPath: newPath}})
 }
 
 type PathMove struct {
-	SourcePath      string
-	DestinationPath string
+	SourcePath          string
+	DestinationPath     string
+	DestinationRoot     string
+	DestinationRootKind string
 }
 
 func (s *Store) RenameEntriesMany(moves []PathMove) error {
-	entries, err := s.LoadEntries()
-	if err != nil {
-		return err
-	}
-	if len(entries) == 0 {
-		return nil
-	}
 	valid := make([]PathMove, 0, len(moves))
 	for _, move := range moves {
 		move.SourcePath = filepath.Clean(move.SourcePath)
 		move.DestinationPath = filepath.Clean(move.DestinationPath)
+		move.DestinationRoot = filepath.Clean(move.DestinationRoot)
 		if move.SourcePath != "." && move.DestinationPath != "." && move.SourcePath != move.DestinationPath {
 			valid = append(valid, move)
 		}
 	}
-	sort.Slice(valid, func(i, j int) bool { return len(valid[i].SourcePath) > len(valid[j].SourcePath) })
-	changed := false
-	for i := range entries {
-		entry := &entries[i]
-		for _, move := range valid {
-			oldPrefix := move.SourcePath + string(os.PathSeparator)
-			var rewrite string
-			switch {
-			case entry.Path == move.SourcePath:
-				rewrite = move.DestinationPath
-			case strings.HasPrefix(entry.Path, oldPrefix):
-				rewrite = move.DestinationPath + strings.TrimPrefix(entry.Path, move.SourcePath)
-			default:
-				continue
-			}
-			changed = true
-			entry.Path = rewrite
-			entry.Dir = filepath.Dir(rewrite)
-			entry.Base = filepath.Base(rewrite)
-			entry.Ext = filepath.Ext(rewrite)
-			break
-		}
-	}
-	if !changed {
+	if len(valid) == 0 {
 		return nil
 	}
-	return s.ReplaceEntries(entries)
+	sort.Slice(valid, func(i, j int) bool { return len(valid[i].SourcePath) > len(valid[j].SourcePath) })
+	conditions := make([]string, 0, len(valid)*2)
+	pathCases := make([]string, 0, len(valid)*2+1)
+	rootCases := make([]string, 0, len(valid)+1)
+	rootKindCases := make([]string, 0, len(valid)+1)
+	for _, move := range valid {
+		pathEq := "path = " + quoteSQL(move.SourcePath)
+		pathChild := "startsWith(path, concat(" + quoteSQL(move.SourcePath) + ", '/'))"
+		conditions = append(conditions, pathEq, pathChild)
+		pathCases = append(pathCases,
+			pathEq, quoteSQL(move.DestinationPath),
+			pathChild, "concat("+quoteSQL(move.DestinationPath)+", substring(path, "+strconv.Itoa(len(move.SourcePath)+1)+"))",
+		)
+		if move.DestinationRoot != "." && move.DestinationRoot != "" {
+			rootCases = append(rootCases, "("+pathEq+" OR "+pathChild+")", quoteSQL(move.DestinationRoot))
+			if move.DestinationRootKind != "" {
+				rootKindCases = append(rootKindCases, "("+pathEq+" OR "+pathChild+")", quoteSQL(move.DestinationRootKind))
+			}
+		}
+	}
+	pathExpr := "multiIf(" + strings.Join(pathCases, ", ") + ", path)"
+	rootExpr := "root"
+	if len(rootCases) > 0 {
+		rootExpr = "multiIf(" + strings.Join(rootCases, ", ") + ", root)"
+	}
+	rootKindExpr := "rootKind"
+	if len(rootKindCases) > 0 {
+		rootKindExpr = "multiIf(" + strings.Join(rootKindCases, ", ") + ", rootKind)"
+	}
+	baseExpr := "arrayElement(splitByChar('/', " + pathExpr + "), -1)"
+	dirExpr := "if(replaceRegexpOne(" + pathExpr + ", '/[^/]*$', '') = '', '/', replaceRegexpOne(" + pathExpr + ", '/[^/]*$', ''))"
+	extExpr := "lowerUTF8(extract(" + baseExpr + ", '\\\\.[^.]+$'))"
+	contentValue := "if(is_dir = 1, " + baseExpr + ", if(" + rootExpr + " = '/', substring(" + pathExpr + ", 2), substring(" + pathExpr + ", length(" + rootExpr + ") + 2)))"
+	contentExpr := clickHouseIndexableText(contentValue)
+	query := "ALTER TABLE entries UPDATE path = " + pathExpr + ", dir = " + dirExpr + ", base = " + baseExpr + ", ext = " + extExpr + ", root = " + rootExpr + ", rootKind = " + rootKindExpr + ", content = " + contentExpr + " WHERE " + strings.Join(conditions, " OR ") + " SETTINGS mutations_sync=2"
+	return s.Exec(query)
 }
 
 func (s *Store) RemoveEntries(paths []string) error {
@@ -226,27 +378,22 @@ func (s *Store) RemoveEntries(paths []string) error {
 	if len(roots) == 0 {
 		return nil
 	}
-	entries, err := s.LoadEntries()
-	if err != nil || len(entries) == 0 {
-		return err
+	sort.Strings(roots)
+	conditions := make([]string, 0, len(roots)*2)
+	for _, root := range roots {
+		conditions = append(conditions,
+			"path = "+quoteSQL(root),
+			"startsWith(path, concat("+quoteSQL(root)+", '/'))",
+		)
 	}
-	kept := make([]FileEntry, 0, len(entries))
-	for _, entry := range entries {
-		remove := false
-		for _, root := range roots {
-			if entry.Path == root || strings.HasPrefix(entry.Path, root+string(filepath.Separator)) {
-				remove = true
-				break
-			}
-		}
-		if !remove {
-			kept = append(kept, entry)
-		}
+	return s.Exec("ALTER TABLE entries DELETE WHERE " + strings.Join(conditions, " OR ") + " SETTINGS mutations_sync=2")
+}
+
+func clickHouseIndexableText(value string) string {
+	for _, char := range []string{"_", ".", "/", "[", "]", "(", ")", "-", "="} {
+		value = "replaceAll(" + value + ", " + quoteSQL(char) + ", ' ')"
 	}
-	if len(kept) == len(entries) {
-		return nil
-	}
-	return s.ReplaceEntries(kept)
+	return "lowerUTF8(" + value + ")"
 }
 
 func (s *Store) BackupEntries(path string) error {

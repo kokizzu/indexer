@@ -19,7 +19,7 @@ func TestReadPlanPreservesOnlyApplyRowsAsPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 2 || items[0].State != "pending" || items[0].Category != "_as-new" || items[0].SizeBytes != 123 {
+	if len(items) != 2 || items[0].State != "pending" || items[0].Category != "_as-new" || items[0].SizeBytes != 123 || items[0].DestinationScope != "/media/_as-new/Example" {
 		t.Fatalf("unexpected apply row: %+v", items)
 	}
 	if items[1].State != "held" || items[1].Reason != "hold: ambiguous title" {

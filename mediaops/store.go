@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -41,25 +42,27 @@ type Run struct {
 }
 
 type PlanItem struct {
-	ID              string    `json:"id"`
-	Title           string    `json:"title"`
-	State           string    `json:"state"`
-	SourcePath      string    `json:"sourcePath"`
-	DestinationPath string    `json:"destinationPath"`
-	Category        string    `json:"category"`
-	SizeBytes       int64     `json:"sizeBytes"`
-	Reason          string    `json:"reason"`
-	Error           string    `json:"error,omitempty"`
-	CleanupPaths    []string  `json:"-"`
-	MergeCount      int       `json:"-"`
-	UpdatedAt       time.Time `json:"updatedAt"`
+	ID               string    `json:"id"`
+	Title            string    `json:"title"`
+	State            string    `json:"state"`
+	SourcePath       string    `json:"sourcePath"`
+	DestinationPath  string    `json:"destinationPath"`
+	DestinationScope string    `json:"destinationScope"`
+	Category         string    `json:"category"`
+	SizeBytes        int64     `json:"sizeBytes"`
+	Reason           string    `json:"reason"`
+	Error            string    `json:"error,omitempty"`
+	CleanupPaths     []string  `json:"-"`
+	MergeCount       int       `json:"-"`
+	UpdatedAt        time.Time `json:"updatedAt"`
 }
 
 type Move struct {
-	RunID           string `json:"runId"`
-	ItemID          string `json:"itemId"`
-	SourcePath      string `json:"sourcePath"`
-	DestinationPath string `json:"destinationPath"`
+	RunID            string `json:"runId"`
+	ItemID           string `json:"itemId"`
+	SourcePath       string `json:"sourcePath"`
+	DestinationPath  string `json:"destinationPath"`
+	DestinationScope string `json:"destinationScope"`
 }
 
 type Delete struct {
@@ -97,6 +100,10 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("migrate media ops database: %w", err)
 	}
+	if err := ensureDestinationScopeColumns(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate media ops destination scopes: %w", err)
+	}
 	if _, err := db.Exec(`UPDATE media_ops_runs SET status='interrupted', phase='interrupted', current_item='', activity='Indexer restarted during this run', last_error='Run interrupted by Indexer restart', updated_at=? WHERE status='running'`, time.Now().UTC().Format(timeLayout)); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("recover interrupted media ops run: %w", err)
@@ -106,6 +113,36 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("recover interrupted media ops items: %w", err)
 	}
 	return &Store{db: db}, nil
+}
+
+func ensureDestinationScopeColumns(db *sql.DB) error {
+	for _, table := range []string{"media_ops_items", "media_ops_moves"} {
+		rows, err := db.Query(`PRAGMA table_info(` + table + `)`)
+		if err != nil {
+			return err
+		}
+		found := false
+		for rows.Next() {
+			var cid, notNull, primaryKey int
+			var name, dataType string
+			var defaultValue any
+			if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			found = found || name == "destination_scope"
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if found {
+			continue
+		}
+		if _, err := db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN destination_scope TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func ensureRunColumns(db *sql.DB) error {
@@ -169,13 +206,14 @@ ON CONFLICT(id) DO UPDATE SET task=excluded.task, status=excluded.status, phase=
 		if item.ID == "" || item.State == "" {
 			return errors.New("plan item id and state are required")
 		}
-		if _, err := tx.Exec(`INSERT INTO media_ops_items(run_id, item_id, title, state, source_path, destination_path, category, size_bytes, reason, error, created_at, updated_at)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		if _, err := tx.Exec(`INSERT INTO media_ops_items(run_id, item_id, title, state, source_path, destination_path, destination_scope, category, size_bytes, reason, error, created_at, updated_at)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(run_id, item_id) DO UPDATE SET
  title=excluded.title, source_path=excluded.source_path, destination_path=excluded.destination_path,
+ destination_scope=excluded.destination_scope,
  category=excluded.category, size_bytes=excluded.size_bytes, reason=excluded.reason,
  state=CASE WHEN media_ops_items.state IN ('moved','deleted','done') THEN media_ops_items.state ELSE excluded.state END,
- updated_at=excluded.updated_at`, run.ID, item.ID, item.Title, item.State, item.SourcePath, item.DestinationPath, item.Category, item.SizeBytes, item.Reason, item.Error, now, now); err != nil {
+ updated_at=excluded.updated_at`, run.ID, item.ID, item.Title, item.State, item.SourcePath, item.DestinationPath, item.DestinationScope, item.Category, item.SizeBytes, item.Reason, item.Error, now, now); err != nil {
 			return err
 		}
 	}
@@ -234,15 +272,25 @@ error=?, updated_at=? WHERE run_id=? AND item_id=?`, state, reason, reason, item
 }
 
 func (s *Store) RecordMove(runID, itemID, source, destination string) error {
+	return s.RecordMoveScoped(runID, itemID, source, destination, "")
+}
+
+func (s *Store) RecordMoveScoped(runID, itemID, source, destination, destinationScope string) error {
 	if source == "" || destination == "" {
 		return errors.New("source and destination are required")
 	}
+	destinationScope = cleanDestinationScope(destinationScope)
 	now := time.Now().UTC().Format(timeLayout)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if destinationScope == "" {
+		if err := tx.QueryRow(`SELECT destination_scope FROM media_ops_items WHERE run_id=? AND item_id=?`, runID, itemID).Scan(&destinationScope); err != nil {
+			return err
+		}
+	}
 	result, err := tx.Exec(`UPDATE media_ops_items SET state='moved', source_path=?, destination_path=?, error='', updated_at=? WHERE run_id=? AND item_id=?`, source, destination, now, runID, itemID)
 	if err != nil {
 		return err
@@ -254,8 +302,11 @@ func (s *Store) RecordMove(runID, itemID, source, destination string) error {
 	if count == 0 {
 		return fmt.Errorf("media ops item not found: %s/%s", runID, itemID)
 	}
-	if _, err := tx.Exec(`INSERT INTO media_ops_moves(run_id, item_id, source_path, destination_path, indexed, created_at)
-VALUES(?, ?, ?, ?, 0, ?) ON CONFLICT(run_id, item_id) DO UPDATE SET source_path=excluded.source_path, destination_path=excluded.destination_path, indexed=0`, runID, itemID, source, destination, now); err != nil {
+	if _, err := tx.Exec(`UPDATE media_ops_items SET destination_scope=? WHERE run_id=? AND item_id=?`, destinationScope, runID, itemID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO media_ops_moves(run_id, item_id, source_path, destination_path, destination_scope, indexed, created_at)
+VALUES(?, ?, ?, ?, ?, 0, ?) ON CONFLICT(run_id, item_id) DO UPDATE SET source_path=excluded.source_path, destination_path=excluded.destination_path, destination_scope=excluded.destination_scope, indexed=0`, runID, itemID, source, destination, destinationScope, now); err != nil {
 		return err
 	}
 	_, err = tx.Exec(`UPDATE media_ops_runs SET updated_at=? WHERE id=?`, now, runID)
@@ -263,6 +314,17 @@ VALUES(?, ?, ?, ?, 0, ?) ON CONFLICT(run_id, item_id) DO UPDATE SET source_path=
 		return err
 	}
 	return tx.Commit()
+}
+
+func cleanDestinationScope(path string) string {
+	if strings.TrimSpace(path) == "" {
+		return ""
+	}
+	path = filepath.Clean(path)
+	if path == "." || path == string(filepath.Separator) {
+		return ""
+	}
+	return path
 }
 
 func (s *Store) RecordDelete(runID, itemID, source string) error {
@@ -300,7 +362,7 @@ func (s *Store) PendingMoves(limit int) ([]Move, error) {
 	if limit < 1 || limit > 10000 {
 		limit = 500
 	}
-	rows, err := s.db.Query(`SELECT run_id, item_id, source_path, destination_path FROM media_ops_moves WHERE indexed=0 ORDER BY created_at LIMIT ?`, limit)
+	rows, err := s.db.Query(`SELECT run_id, item_id, source_path, destination_path, destination_scope FROM media_ops_moves WHERE indexed=0 ORDER BY created_at LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -308,7 +370,7 @@ func (s *Store) PendingMoves(limit int) ([]Move, error) {
 	moves := make([]Move, 0)
 	for rows.Next() {
 		var move Move
-		if err := rows.Scan(&move.RunID, &move.ItemID, &move.SourcePath, &move.DestinationPath); err != nil {
+		if err := rows.Scan(&move.RunID, &move.ItemID, &move.SourcePath, &move.DestinationPath, &move.DestinationScope); err != nil {
 			return nil, err
 		}
 		moves = append(moves, move)
@@ -383,7 +445,7 @@ func (s *Store) Snapshot() (Snapshot, error) {
 	if err := s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM media_ops_moves WHERE indexed=0) + (SELECT COUNT(*) FROM media_ops_deletes WHERE indexed=0)`).Scan(&out.PendingSync); err != nil {
 		return out, err
 	}
-	rows, err := s.db.Query(`SELECT item_id, title, state, source_path, destination_path, category, size_bytes, reason, error, updated_at
+	rows, err := s.db.Query(`SELECT item_id, title, state, source_path, destination_path, destination_scope, category, size_bytes, reason, error, updated_at
 FROM media_ops_items WHERE run_id=? ORDER BY CASE state WHEN 'running' THEN 0 WHEN 'pending' THEN 1 WHEN 'failed' THEN 2 WHEN 'held' THEN 3 ELSE 4 END, updated_at DESC LIMIT 250`, out.Run.ID)
 	if err != nil {
 		return out, err
@@ -393,7 +455,7 @@ FROM media_ops_items WHERE run_id=? ORDER BY CASE state WHEN 'running' THEN 0 WH
 	for rows.Next() {
 		var item PlanItem
 		var itemUpdated string
-		if err := rows.Scan(&item.ID, &item.Title, &item.State, &item.SourcePath, &item.DestinationPath, &item.Category, &item.SizeBytes, &item.Reason, &item.Error, &itemUpdated); err != nil {
+		if err := rows.Scan(&item.ID, &item.Title, &item.State, &item.SourcePath, &item.DestinationPath, &item.DestinationScope, &item.Category, &item.SizeBytes, &item.Reason, &item.Error, &itemUpdated); err != nil {
 			return out, err
 		}
 		item.UpdatedAt, _ = time.Parse(timeLayout, itemUpdated)

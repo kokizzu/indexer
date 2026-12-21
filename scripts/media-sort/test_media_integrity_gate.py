@@ -4,7 +4,10 @@
 import contextlib
 import importlib.util
 import io
+import json
+import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 
@@ -88,6 +91,92 @@ def main() -> None:
         assert result == 0
         assert "FULL DECODE VERIFIED" in output.getvalue()
         assert str(source) in output.getvalue()
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        source = root / "cached.mkv"
+        source.write_bytes(b"verified media bytes")
+        cache = root / "cache"
+        cache.mkdir()
+        old_root = MODULE.ROOT
+        MODULE.ROOT = cache
+        stat = source.stat()
+        digest = "a" * 64
+        log = cache / f"{digest}.log"
+        log.touch()
+        receipt = {
+            "path": str(source),
+            "size": stat.st_size,
+            "mtime_ns": stat.st_mtime_ns,
+            "sha256": digest,
+            "decode_exit": 0,
+            "decode_log": str(log),
+            "probe": {"streams": [{"codec_type": "video"}]},
+        }
+        db = cache / "receipts.sqlite"
+        with sqlite3.connect(db) as connection:
+            connection.execute("CREATE TABLE receipts(hash TEXT PRIMARY KEY,size INTEGER,result TEXT)")
+            connection.execute(
+                "INSERT INTO receipts VALUES (?,?,?)", (digest, stat.st_size, json.dumps(receipt))
+            )
+            connection.execute(
+                """CREATE TABLE file_receipt_identities (
+                    path TEXT NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL,
+                    size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    PRIMARY KEY(path, device, inode, size, mtime_ns, ctime_ns)
+                )"""
+            )
+            connection.execute(
+                "INSERT INTO file_receipt_identities VALUES (?,?,?,?,?,?,?)",
+                (str(source), stat.st_dev, stat.st_ino, stat.st_size,
+                 stat.st_mtime_ns, stat.st_ctime_ns, digest),
+            )
+        old_hash = MODULE.content_hash
+        MODULE.content_hash = lambda _: (_ for _ in ()).throw(AssertionError("cached media was read"))
+        try:
+            assert MODULE.verify(source) == digest
+        finally:
+            MODULE.content_hash = old_hash
+            MODULE.ROOT = old_root
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        source = root / "changed.mkv"
+        source.write_bytes(b"old media bytes")
+        cache = root / "cache"
+        cache.mkdir()
+        old_root = MODULE.ROOT
+        MODULE.ROOT = cache
+        stat = source.stat()
+        db = cache / "receipts.sqlite"
+        with sqlite3.connect(db) as connection:
+            connection.execute(
+                """CREATE TABLE file_receipt_identities (
+                    path TEXT NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL,
+                    size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    PRIMARY KEY(path, device, inode, size, mtime_ns, ctime_ns)
+                )"""
+            )
+            connection.execute(
+                "INSERT INTO file_receipt_identities VALUES (?,?,?,?,?,?,?)",
+                (str(source), stat.st_dev, stat.st_ino, stat.st_size,
+                 stat.st_mtime_ns, stat.st_ctime_ns, "b" * 64),
+            )
+        source.write_bytes(b"new media bytes with changed identity")
+        calls: list[Path] = []
+        old_hash = MODULE.content_hash
+        old_locked = MODULE._verify_locked
+        MODULE.content_hash = lambda path: calls.append(Path(path)) or "c" * 64
+        MODULE._verify_locked = lambda path, before, digest: digest
+        try:
+            assert MODULE.verify(source) == "c" * 64
+            assert calls == [source]
+        finally:
+            MODULE.content_hash = old_hash
+            MODULE._verify_locked = old_locked
+            MODULE.ROOT = old_root
 
 
 if __name__ == "__main__":

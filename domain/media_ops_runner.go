@@ -137,7 +137,7 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 			var receiptErr error
 			switch state {
 			case "moved":
-				receiptErr = store.RecordMove(runID, item.ID, item.SourcePath, item.DestinationPath)
+				receiptErr = store.RecordMoveScoped(runID, item.ID, item.SourcePath, item.DestinationPath, item.DestinationScope)
 			case "deleted":
 				receiptErr = store.RecordDelete(runID, item.ID, item.SourcePath)
 			default:

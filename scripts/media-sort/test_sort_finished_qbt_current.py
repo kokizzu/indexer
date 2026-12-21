@@ -19,6 +19,114 @@ SPEC.loader.exec_module(MODULE)
 
 
 def main() -> None:
+    indexed_root = Path("/not-mounted/_as")
+    indexed_folder = indexed_root / "Indexed Show S01 [2of_w0]"
+    MODULE.install_library_index([
+        {
+            "path": str(indexed_root), "dir": str(indexed_root.parent),
+            "base": indexed_root.name, "ext": "", "root": str(indexed_root),
+            "rootKind": "sorted", "is_dir": 1, "size": 0, "modifiedAt": 0,
+        },
+        {
+            "path": str(indexed_folder), "dir": str(indexed_root),
+            "base": indexed_folder.name, "ext": "", "root": str(indexed_root),
+            "rootKind": "sorted", "is_dir": 1, "size": 0, "modifiedAt": 0,
+        },
+        {
+            "path": str(indexed_folder / "Indexed.Show.S01E01.mkv"),
+            "dir": str(indexed_folder), "base": "Indexed.Show.S01E01.mkv",
+            "ext": ".mkv", "root": str(indexed_root), "rootKind": "sorted",
+            "is_dir": 0, "size": 100, "modifiedAt": 0,
+        },
+        {
+            "path": str(indexed_folder / "Indexed.Show.S01E02.mkv"),
+            "dir": str(indexed_folder), "base": "Indexed.Show.S01E02.mkv",
+            "ext": ".mkv", "root": str(indexed_root), "rootKind": "sorted",
+            "is_dir": 0, "size": 110, "modifiedAt": 0,
+        },
+    ])
+    original_indexed_path_is_fresh = MODULE.indexed_path_is_fresh
+    MODULE.indexed_path_is_fresh = lambda _path: True
+    try:
+        assert MODULE.matching_dirs(indexed_root, ("Indexed Show",), 1) == [indexed_folder]
+        assert MODULE.episode_set(indexed_folder, 1, ("Indexed Show",)) == {1, 2}
+        assert MODULE.library_video_count(indexed_folder) == 2
+    finally:
+        MODULE.indexed_path_is_fresh = original_indexed_path_is_fresh
+        MODULE.reset_library_index()
+
+    original_urlopen = MODULE.urlopen
+    original_media_ops_url = os.environ.get("MEDIA_OPS_URL")
+    request_seen = []
+
+    class SnapshotResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self):
+            return json.dumps({"entries": [{
+                "path": "/indexed/Show S01 [2of_w0]",
+                "dir": "/indexed",
+                "base": "Show S01 [2of_w0]",
+                "ext": "",
+                "root": "/indexed",
+                "rootKind": "sorted",
+                "is_dir": 1,
+                "modifiedAt": 0,
+            }]}).encode("utf-8")
+
+    def fake_urlopen(request, timeout):
+        request_seen.append((request.full_url, request.method, timeout, json.loads(request.data)))
+        return SnapshotResponse()
+
+    try:
+        os.environ["MEDIA_OPS_URL"] = "http://127.0.0.1:18080"
+        MODULE.urlopen = fake_urlopen
+        assert MODULE.load_library_index([]) == 1
+        assert request_seen and request_seen[0][0] == "http://127.0.0.1:18080/api/media-ops/library-snapshot"
+        assert request_seen[0][1] == "POST" and request_seen[0][2] == 60
+        assert "/media/kyz/sshflashtor/_as" in request_seen[0][3]["roots"]
+        assert MODULE.indexed_entry(Path("/indexed/Show S01 [2of_w0]")) is not None
+    finally:
+        MODULE.urlopen = original_urlopen
+        if original_media_ops_url is None:
+            os.environ.pop("MEDIA_OPS_URL", None)
+        else:
+            os.environ["MEDIA_OPS_URL"] = original_media_ops_url
+        MODULE.reset_library_index()
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        folder = root / "Show S01 [1of_w0]"
+        folder.mkdir()
+        video = folder / "Show S01E01.mkv"
+        video.write_bytes(b"x")
+        stat = video.stat()
+        MODULE.install_library_index([
+            {
+                "path": str(folder), "dir": str(root), "base": folder.name,
+                "ext": "", "root": str(root), "rootKind": "sorted",
+                "is_dir": 1, "size": 0, "modifiedAt": folder.stat().st_mtime_ns // 1_000_000,
+            },
+            {
+                "path": str(video), "dir": str(folder), "base": video.name,
+                "ext": ".mkv", "root": str(root), "rootKind": "sorted",
+                "is_dir": 0, "size": stat.st_size, "modifiedAt": stat.st_mtime_ns // 1_000_000,
+            },
+        ])
+        original_indexed_path_is_fresh = MODULE.indexed_path_is_fresh
+        MODULE.indexed_path_is_fresh = lambda _path: True
+        try:
+            assert MODULE.library_file_size(video) == 1
+            video.write_bytes(b"replaced in place")
+            assert MODULE.library_file_size(video) == len(b"replaced in place")
+        finally:
+            MODULE.indexed_path_is_fresh = original_indexed_path_is_fresh
+            MODULE.reset_library_index()
+
     keeper_move = {
         "action": "move_remove_qbt",
         "hash": "keeper",

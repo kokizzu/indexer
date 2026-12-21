@@ -135,154 +135,166 @@ func TestMarshalEntryForClickHouseUsesClickHouseTimeFormat(t *testing.T) {
 	}
 }
 
-func TestRenameEntriesRewritesPaths(t *testing.T) {
-	var insertBody string
-	client := &http.Client{
-		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			raw, err := io.ReadAll(req.Body)
-			if err != nil {
-				t.Fatal(err)
-			}
-			sql := string(raw)
-			switch {
-			case strings.HasPrefix(sql, "SELECT path, dir, base, ext, root, rootKind, is_dir, size, subtree_size, subtree_files, subtree_dirs, toString(modified_at) AS modifiedAt, fingerprint, content FROM entries FORMAT JSONEachRow"):
-				body := strings.Join([]string{
-					`{"path":"/root/old","dir":"/root","base":"old","ext":"","root":"/root","rootKind":"unsorted","is_dir":1,"size":0,"subtree_size":10,"subtree_files":1,"subtree_dirs":1,"modifiedAt":"2026-05-20 12:34:56.789","fingerprint":"","content":"old"}`,
-					`{"path":"/root/old/movie.mkv","dir":"/root/old","base":"movie.mkv","ext":".mkv","root":"/root","rootKind":"unsorted","is_dir":0,"size":10,"subtree_size":0,"subtree_files":0,"subtree_dirs":0,"modifiedAt":"2026-05-20 12:34:56.789","fingerprint":"fp","content":"movie"}`,
-					"",
-				}, "\n")
-				return &http.Response{
-					StatusCode: http.StatusOK,
-					Status:     "200 OK",
-					Header:     make(http.Header),
-					Body:       io.NopCloser(strings.NewReader(body)),
-					Request:    req,
-				}, nil
-			case strings.HasPrefix(sql, "TRUNCATE TABLE entries"):
-				return &http.Response{
-					StatusCode: http.StatusOK,
-					Status:     "200 OK",
-					Header:     make(http.Header),
-					Body:       io.NopCloser(strings.NewReader("")),
-					Request:    req,
-				}, nil
-			case strings.HasPrefix(sql, "INSERT INTO entries FORMAT JSONEachRow"):
-				insertBody = sql
-				return &http.Response{
-					StatusCode: http.StatusOK,
-					Status:     "200 OK",
-					Header:     make(http.Header),
-					Body:       io.NopCloser(strings.NewReader("")),
-					Request:    req,
-				}, nil
-			default:
-				t.Fatalf("unexpected sql: %s", sql)
-			}
-			return nil, nil
-		}),
-	}
-	store := NewStore(conf.Config{
-		ClickHouseURL:  "http://127.0.0.1:8127",
-		ClickHouseDB:   "indexer",
-		ClickHouseUser: "userC",
-		ClickHousePass: "passC",
-	}, client)
-	if err := store.RenameEntries("/root/old", "/root/new"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(insertBody, `"/root/new"`) || !strings.Contains(insertBody, `"/root/new/movie.mkv"`) {
-		t.Fatalf("expected renamed paths in insert body, got %s", insertBody)
-	}
-	if !strings.Contains(insertBody, `"dir":"/root/new"`) || !strings.Contains(insertBody, `"dir":"/root"`) {
-		t.Fatalf("expected updated dirs in insert body, got %s", insertBody)
-	}
-}
-
-func TestRenameEntriesManyRewritesAllMovesInOneReplace(t *testing.T) {
-	var selectCount, truncateCount, insertCount int
-	var insertBody string
+func TestLibrarySnapshotQueriesOnlyRequestedRootsAndMediaEntries(t *testing.T) {
+	var query string
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		raw, err := io.ReadAll(req.Body)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sql := string(raw)
-		switch {
-		case strings.HasPrefix(sql, "SELECT path, dir, base, ext, root, rootKind, is_dir, size, subtree_size, subtree_files, subtree_dirs, toString(modified_at) AS modifiedAt, fingerprint, content FROM entries FORMAT JSONEachRow"):
-			selectCount++
-			body := strings.Join([]string{
-				`{"path":"/root/a/e01.mkv","dir":"/root/a","base":"e01.mkv","ext":".mkv","root":"/root","rootKind":"unsorted","is_dir":0,"size":10,"subtree_size":0,"subtree_files":0,"subtree_dirs":0,"modifiedAt":"2026-05-20 12:34:56.789","fingerprint":"a","content":"a"}`,
-				`{"path":"/root/b/e02.mkv","dir":"/root/b","base":"e02.mkv","ext":".mkv","root":"/root","rootKind":"unsorted","is_dir":0,"size":20,"subtree_size":0,"subtree_files":0,"subtree_dirs":0,"modifiedAt":"2026-05-20 12:34:56.789","fingerprint":"b","content":"b"}`,
-				"",
-			}, "\n")
-			return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
-		case strings.HasPrefix(sql, "TRUNCATE TABLE entries"):
-			truncateCount++
-			return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
-		case strings.HasPrefix(sql, "INSERT INTO entries FORMAT JSONEachRow"):
-			insertCount++
-			insertBody = sql
-			return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
-		default:
-			t.Fatalf("unexpected sql: %s", sql)
-			return nil, nil
-		}
+		query = string(raw)
+		body := `{"path":"/library/Show S01 [2of_w0]","dir":"/library","base":"Show S01 [2of_w0]","ext":"","root":"/library","rootKind":"sorted","is_dir":1,"size":0,"modifiedAt":1787229296789}` + "\n" +
+			`{"path":"/library/Show S01 [2of_w0]/Show S01E01.mkv","dir":"/library/Show S01 [2of_w0]","base":"Show S01E01.mkv","ext":".mkv","root":"/library","rootKind":"sorted","is_dir":0,"size":10,"modifiedAt":1787229296789}`
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 	})}
 	store := NewStore(conf.Config{ClickHouseURL: "http://127.0.0.1:8127", ClickHouseDB: "indexer", ClickHouseUser: "userC", ClickHousePass: "passC"}, client)
-	err := store.RenameEntriesMany([]PathMove{
-		{SourcePath: "/root/a", DestinationPath: "/root/a-new"},
-		{SourcePath: "/root/b", DestinationPath: "/root/b-new"},
-	})
+	entries, err := store.LibrarySnapshot([]string{"/library", "/staging"}, []string{"mkv", ".mp4", "MKV"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if selectCount != 1 || truncateCount != 1 || insertCount != 1 {
-		t.Fatalf("expected one read and one replacement; got select=%d truncate=%d insert=%d", selectCount, truncateCount, insertCount)
+	if len(entries) != 2 || entries[0].Path != "/library/Show S01 [2of_w0]" || entries[1].Base != "Show S01E01.mkv" {
+		t.Fatalf("unexpected indexed library entries: %#v", entries)
 	}
-	if !strings.Contains(insertBody, `"/root/a-new/e01.mkv"`) || !strings.Contains(insertBody, `"/root/b-new/e02.mkv"`) {
-		t.Fatalf("both path updates should be in one insert: %s", insertBody)
+	if entries[0].ModifiedAt != 1787229296789 {
+		t.Fatalf("unexpected indexed modification time: %+v", entries[0])
+	}
+	for _, expected := range []string{"path = '/library'", "startsWith(path, concat('/library', '/'))", "path = '/staging'", "startsWith(path, concat('/staging', '/'))", "is_dir = 1", "ext IN ('.mkv', '.mp4')"} {
+		if !strings.Contains(query, expected) {
+			t.Fatalf("snapshot query missing %q: %s", expected, query)
+		}
+	}
+	if strings.Contains(query, "SELECT *") || strings.Contains(query, "FORMAT JSONEachRow") == false {
+		t.Fatalf("expected a narrow JSONEachRow query, got %q", query)
 	}
 }
 
-func TestRemoveEntriesDropsExactPathAndDescendantsInOneReplace(t *testing.T) {
-	var truncateCount, insertCount int
-	var insertBody string
+func TestLoadEntriesUnderUsesPathScopedQuery(t *testing.T) {
+	var query string
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		raw, err := io.ReadAll(req.Body)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sql := string(raw)
-		switch {
-		case strings.HasPrefix(sql, "SELECT path, dir, base, ext, root, rootKind, is_dir, size, subtree_size, subtree_files, subtree_dirs, toString(modified_at) AS modifiedAt, fingerprint, content FROM entries FORMAT JSONEachRow"):
-			body := strings.Join([]string{
-				`{"path":"/root/a","dir":"/root","base":"a","ext":"","root":"/root","rootKind":"unsorted","is_dir":1,"size":0,"subtree_size":10,"subtree_files":1,"subtree_dirs":0,"modifiedAt":"2026-05-20 12:34:56.789","fingerprint":"a","content":"a"}`,
-				`{"path":"/root/a/e01.mkv","dir":"/root/a","base":"e01.mkv","ext":".mkv","root":"/root","rootKind":"unsorted","is_dir":0,"size":10,"subtree_size":0,"subtree_files":0,"subtree_dirs":0,"modifiedAt":"2026-05-20 12:34:56.789","fingerprint":"b","content":"b"}`,
-				`{"path":"/root/ab/e02.mkv","dir":"/root/ab","base":"e02.mkv","ext":".mkv","root":"/root","rootKind":"unsorted","is_dir":0,"size":20,"subtree_size":0,"subtree_files":0,"subtree_dirs":0,"modifiedAt":"2026-05-20 12:34:56.789","fingerprint":"c","content":"c"}`,
-				"",
-			}, "\n")
-			return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
-		case strings.HasPrefix(sql, "TRUNCATE TABLE entries"):
-			truncateCount++
-			return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
-		case strings.HasPrefix(sql, "INSERT INTO entries FORMAT JSONEachRow"):
-			insertCount++
-			insertBody = sql
-			return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
-		default:
-			t.Fatalf("unexpected sql: %s", sql)
-			return nil, nil
-		}
+		query = string(raw)
+		body := `{"path":"/library/Show/e01.mkv","dir":"/library/Show","base":"e01.mkv","ext":".mkv","root":"/library","rootKind":"sorted","is_dir":0,"size":10,"modifiedAt":"2026-05-20 12:34:56.789","fingerprint":"cached","content":"show e01 mkv"}`
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 	})}
-	store := NewStore(conf.Config{ClickHouseURL: "http://127.0.0.1:8127", ClickHouseDB: "indexer", ClickHouseUser: "userC", ClickHousePass: "passC"}, client)
-	if err := store.RemoveEntries([]string{"/root/a"}); err != nil {
+	store := NewStore(conf.Config{ClickHouseURL: "http://127.0.0.1:8127", ClickHouseDB: "indexer"}, client)
+	entries, err := store.LoadEntriesUnder("/library/Show")
+	if err != nil || len(entries) != 1 || entries[0].Fingerprint != "cached" {
+		t.Fatalf("entries=%+v err=%v", entries, err)
+	}
+	if !strings.Contains(query, "WHERE path = '/library/Show' OR startsWith(path, concat('/library/Show', '/'))") || strings.Contains(query, "SELECT *") {
+		t.Fatalf("expected subtree-scoped query, got %q", query)
+	}
+}
+
+func TestReplaceSubtreeDeletesOnlyScopeThenInsertsRefreshedEntries(t *testing.T) {
+	var seen []string
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen = append(seen, string(raw))
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+	})}
+	store := NewStore(conf.Config{ClickHouseURL: "http://127.0.0.1:8127", ClickHouseDB: "indexer"}, client)
+	entry := FileEntry{Path: "/library/Show/e01.mkv", Dir: "/library/Show", Base: "e01.mkv", Ext: ".mkv", Root: "/library", RootKind: "sorted", Size: 10, Fingerprint: "fp", Content: "show e01 mkv"}
+	if err := store.ReplaceSubtree("/library/Show", []FileEntry{entry}); err != nil {
 		t.Fatal(err)
 	}
-	if truncateCount != 1 || insertCount != 1 {
-		t.Fatalf("expected one full index replacement; truncate=%d insert=%d", truncateCount, insertCount)
+	if len(seen) != 2 {
+		t.Fatalf("expected scoped delete and one insert, got %d requests: %#v", len(seen), seen)
 	}
-	if strings.Contains(insertBody, `"/root/a/e01.mkv"`) || strings.Contains(insertBody, `"/root/a"`) || !strings.Contains(insertBody, `"/root/ab/e02.mkv"`) {
-		t.Fatalf("deletion should remove only the exact path subtree: %s", insertBody)
+	if !strings.Contains(seen[0], "ALTER TABLE entries DELETE WHERE path = '/library/Show' OR startsWith(path, concat('/library/Show', '/'))") {
+		t.Fatalf("subtree replacement delete was not scoped: %s", seen[0])
+	}
+	if !strings.Contains(seen[1], "INSERT INTO entries FORMAT JSONEachRow") || !strings.Contains(seen[1], `"path":"/library/Show/e01.mkv"`) {
+		t.Fatalf("refreshed entries not inserted: %s", seen[1])
+	}
+}
+
+func TestRefreshDirectoryStatsAggregatesOnlyChangedAncestorPaths(t *testing.T) {
+	var seen []string
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		query := string(raw)
+		seen = append(seen, query)
+		body := ""
+		if strings.HasPrefix(query, "SELECT ancestor,") {
+			body = `{"ancestor":"/library","subtreeSize":12,"subtreeFiles":2,"subtreeDirs":1}`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	})}
+	store := NewStore(conf.Config{ClickHouseURL: "http://127.0.0.1:8127", ClickHouseDB: "indexer"}, client)
+	if err := store.RefreshDirectoryStats([]string{"/library/Show/S01/e01.mkv", "/library/Show/S01"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 2 || !strings.Contains(seen[0], "ARRAY JOIN ['/library', '/library/Show', '/library/Show/S01'] AS ancestor") {
+		t.Fatalf("ancestor aggregate query was not deduplicated/scoped: %#v", seen)
+	}
+	for _, expected := range []string{"ALTER TABLE entries UPDATE subtree_size = multiIf", "subtree_files = multiIf", "subtree_dirs = multiIf", "WHERE is_dir = 1 AND path IN ('/library')", "SETTINGS mutations_sync=2"} {
+		if !strings.Contains(seen[1], expected) {
+			t.Fatalf("ancestor stats mutation missing %q: %s", expected, seen[1])
+		}
+	}
+}
+
+func TestRenameEntriesManyUsesScopedClickHouseMutation(t *testing.T) {
+	var seen []string
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen = append(seen, string(raw))
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+	})}
+	store := NewStore(conf.Config{ClickHouseURL: "http://127.0.0.1:8127", ClickHouseDB: "indexer", ClickHouseUser: "userC", ClickHousePass: "passC"}, client)
+	if err := store.RenameEntriesMany([]PathMove{{SourcePath: "/incoming/Show", DestinationPath: "/library/Show"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 1 {
+		t.Fatalf("expected one scoped mutation request, got %d", len(seen))
+	}
+	for _, expected := range []string{"ALTER TABLE entries UPDATE", "path = multiIf", "dir =", "base =", "ext =", "startsWith(path, concat('/incoming/Show', '/'))", "SETTINGS mutations_sync=2"} {
+		if !strings.Contains(seen[0], expected) {
+			t.Fatalf("rename mutation missing %q: %s", expected, seen[0])
+		}
+	}
+	if strings.Contains(seen[0], "SELECT") || strings.Contains(seen[0], "TRUNCATE") {
+		t.Fatalf("rename must not load or replace the full index: %s", seen[0])
+	}
+}
+
+func TestRemoveEntriesUsesScopedClickHouseMutation(t *testing.T) {
+	var seen []string
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen = append(seen, string(raw))
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+	})}
+	store := NewStore(conf.Config{ClickHouseURL: "http://127.0.0.1:8127", ClickHouseDB: "indexer", ClickHouseUser: "userC", ClickHousePass: "passC"}, client)
+	if err := store.RemoveEntries([]string{"/library/Show"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 1 {
+		t.Fatalf("expected one scoped delete request, got %d", len(seen))
+	}
+	for _, expected := range []string{"ALTER TABLE entries DELETE WHERE", "path = '/library/Show'", "startsWith(path, concat('/library/Show', '/'))", "SETTINGS mutations_sync=2"} {
+		if !strings.Contains(seen[0], expected) {
+			t.Fatalf("delete mutation missing %q: %s", expected, seen[0])
+		}
+	}
+	if strings.Contains(seen[0], "SELECT") || strings.Contains(seen[0], "TRUNCATE") {
+		t.Fatalf("delete must not load or replace the full index: %s", seen[0])
 	}
 }
 

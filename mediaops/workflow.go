@@ -157,6 +157,10 @@ func ReadPlan(path string) ([]PlanItem, error) {
 		if destination == "" {
 			destination = strings.TrimSpace(row["destination_dir"])
 		}
+		destinationScope := cleanDestinationScope(row["destination_dir"])
+		if destinationScope == "" && strings.TrimSpace(row["destination"]) != "" {
+			destinationScope = filepath.Dir(filepath.Clean(destination))
+		}
 		state := "held"
 		if strings.EqualFold(strings.TrimSpace(row["status"]), "apply") {
 			state = "pending"
@@ -169,7 +173,7 @@ func ReadPlan(path string) ([]PlanItem, error) {
 		}
 		item := PlanItem{
 			ID: id, Title: firstNonEmpty(row["qbt_name"], id), State: state,
-			SourcePath: strings.TrimSpace(row["source"]), DestinationPath: destination,
+			SourcePath: strings.TrimSpace(row["source"]), DestinationPath: destination, DestinationScope: destinationScope,
 			Category: categoryFrom(destination), SizeBytes: size, Reason: reason, MergeCount: mergeCount,
 		}
 		if raw := strings.TrimSpace(row["cleanup_extras"]); raw != "" {

@@ -19,6 +19,18 @@ type FileEntry struct {
 	Content      string    `json:"content"`
 }
 
+type LibraryIndexEntry struct {
+	Path       string `json:"path"`
+	Dir        string `json:"dir"`
+	Base       string `json:"base"`
+	Ext        string `json:"ext"`
+	Root       string `json:"root"`
+	RootKind   string `json:"rootKind"`
+	IsDir      uint8  `json:"is_dir"`
+	Size       int64  `json:"size"`
+	ModifiedAt int64  `json:"modifiedAt"`
+}
+
 type SearchResult struct {
 	Path        string `json:"path"`
 	DisplayPath string `json:"displayPath"`

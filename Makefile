@@ -2,7 +2,7 @@ APP=indexer
 BACKUP_HELPER_BUILD=build/bin/indexer-backup-helper
 GO_FILES=$(shell rg --files -g '*.go')
 
-.PHONY: web web-dev install-backup-sudoers check-backup-endpoint air migrate cli-reindex cli-search svelte-watch svelte-build test build clickhouse gen-views verify-dependency-security
+.PHONY: web web-dev install-backup-sudoers check-backup-endpoint air migrate cli-reindex cli-search svelte-watch svelte-build test build format-go clickhouse gen-views verify-dependency-security
 
 web:
 	go run main.go web
@@ -47,6 +47,10 @@ test:
 
 build:
 	go build ./...
+
+GOFMT_FILES ?= $(GO_FILES)
+format-go:
+	gofmt -w $(GOFMT_FILES)
 
 clickhouse:
 	clickhouse client --port 9006 --user userC --password passC --database indexer
