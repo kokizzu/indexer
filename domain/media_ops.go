@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -99,6 +101,72 @@ func (d *Domain) RecordMediaOpsMove(move mediaops.Move) (mediaops.Snapshot, erro
 		return mediaops.Snapshot{}, err
 	}
 	if err := store.RecordMoveScoped(move.RunID, move.ItemID, move.SourcePath, move.DestinationPath, move.DestinationScope); err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	return d.StartMediaOpsIndexSync()
+}
+
+func (d *Domain) RecordExternalMediaOpsMove(sourcePath, destinationPath, destinationScope string) (mediaops.Snapshot, error) {
+	sourcePath = filepath.Clean(strings.TrimSpace(sourcePath))
+	destinationPath = filepath.Clean(strings.TrimSpace(destinationPath))
+	destinationScope = filepath.Clean(strings.TrimSpace(destinationScope))
+	if !filepath.IsAbs(sourcePath) || !filepath.IsAbs(destinationPath) || !filepath.IsAbs(destinationScope) ||
+		sourcePath == string(os.PathSeparator) || destinationPath == string(os.PathSeparator) || destinationScope == string(os.PathSeparator) {
+		return mediaops.Snapshot{}, fmt.Errorf("source, destination, and destination scope must be non-root absolute paths")
+	}
+	if sourcePath == destinationPath {
+		return mediaops.Snapshot{}, fmt.Errorf("source and destination paths must differ")
+	}
+	if destinationPath != destinationScope && !strings.HasPrefix(destinationPath, destinationScope+string(os.PathSeparator)) {
+		return mediaops.Snapshot{}, fmt.Errorf("destination scope must contain the destination path")
+	}
+	if _, ok := d.mediaIndexRootFor(sourcePath); !ok {
+		return mediaops.Snapshot{}, fmt.Errorf("source path is outside configured index roots: %s", sourcePath)
+	}
+	if _, ok := d.mediaIndexRootFor(destinationScope); !ok {
+		return mediaops.Snapshot{}, fmt.Errorf("destination scope is outside configured index roots: %s", destinationScope)
+	}
+	info, err := os.Stat(destinationScope)
+	if err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	if !info.IsDir() {
+		return mediaops.Snapshot{}, fmt.Errorf("destination scope is not a directory: %s", destinationScope)
+	}
+	if d.Store == nil || strings.TrimSpace(d.Cfg.ClickHouseURL) == "" {
+		return mediaops.Snapshot{}, fmt.Errorf("ClickHouse index store is unavailable")
+	}
+
+	digest := sha256.Sum256([]byte(sourcePath + "\x00" + destinationPath + "\x00" + destinationScope))
+	changeID := hex.EncodeToString(digest[:16])
+	runID, itemID := "external-path-"+changeID, "reconcile"
+	store, err := d.mediaOpsStore()
+	if err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	found, indexed, err := store.MoveStatus(runID, itemID)
+	if err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	if found {
+		if indexed {
+			return d.MediaOpsStatus()
+		}
+		return d.StartMediaOpsIndexSync()
+	}
+	run := mediaops.Run{
+		ID: runID, Task: "external-path-change", QueueName: "index-sync", Status: "completed",
+		Phase: "completed", Activity: "Recorded an external filesystem path change",
+	}
+	item := mediaops.PlanItem{
+		ID: itemID, Title: filepath.Base(destinationPath), State: "pending", SourcePath: sourcePath,
+		DestinationPath: destinationPath, DestinationScope: destinationScope,
+		Category: "path-change", Reason: "External filesystem reconciliation",
+	}
+	if err := store.UpsertPlan(run, []mediaops.PlanItem{item}); err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	if err := store.RecordMoveScoped(runID, itemID, sourcePath, destinationPath, destinationScope); err != nil {
 		return mediaops.Snapshot{}, err
 	}
 	return d.StartMediaOpsIndexSync()

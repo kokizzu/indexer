@@ -43,6 +43,7 @@ func (w *WebServer) App() *fiber.App {
 	app.Post("/api/media-ops/start", mediaOpsStartHandler(w.Domain))
 	app.Post("/api/media-ops/sync", mediaOpsSyncHandler(w.Domain))
 	app.Post("/api/media-ops/library-snapshot", mediaLibrarySnapshotHandler(w.Domain))
+	app.Post("/api/media-ops/record-external-move", mediaOpsExternalMoveHandler(w.Domain))
 	return app
 }
 

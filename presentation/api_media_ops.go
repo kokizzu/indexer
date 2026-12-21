@@ -15,6 +15,12 @@ type mediaLibrarySnapshotRequest struct {
 	Roots []string `json:"roots"`
 }
 
+type mediaOpsExternalMoveRequest struct {
+	SourcePath       string `json:"sourcePath"`
+	DestinationPath  string `json:"destinationPath"`
+	DestinationScope string `json:"destinationScope"`
+}
+
 func mediaLibrarySnapshotHandler(d *domain.Domain) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		if !mediaOpsLoopbackPeer(c) {
@@ -40,6 +46,23 @@ func mediaLibrarySnapshotHandler(d *domain.Domain) fiber.Handler {
 			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": err.Error()})
 		}
 		return c.JSON(fiber.Map{"entries": entries})
+	}
+}
+
+func mediaOpsExternalMoveHandler(d *domain.Domain) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		if !mediaOpsLoopbackPeer(c) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "loopback access required"})
+		}
+		var request mediaOpsExternalMoveRequest
+		if err := c.BodyParser(&request); err != nil {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid external path-change request"})
+		}
+		out, err := d.RecordExternalMediaOpsMove(request.SourcePath, request.DestinationPath, request.DestinationScope)
+		if err != nil {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.Status(http.StatusAccepted).JSON(out)
 	}
 }
 

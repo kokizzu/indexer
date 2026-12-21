@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"indexer/conf"
 	"indexer/mediaops"
@@ -88,6 +90,66 @@ func TestMediaOpsMoveRefreshesDestinationSubtreeIncrementally(t *testing.T) {
 	}
 	if !strings.HasPrefix(requests[4], "SELECT ancestor,") || !strings.Contains(requests[5], "UPDATE subtree_size") {
 		t.Fatalf("ancestor directory summaries not refreshed: %#v", requests[4:])
+	}
+}
+
+func TestRecordExternalMediaOpsMoveRefreshesOneScopeAndIsIdempotent(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "Example S01 [old]")
+	scope := filepath.Join(root, "Example S01 [1of_w0]")
+	if err := os.MkdirAll(scope, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	video := filepath.Join(scope, "Example S01E01.mkv")
+	if err := os.WriteFile(video, []byte("fixture video payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var requests []string
+	var requestsMu sync.Mutex
+	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		requestsMu.Lock()
+		requests = append(requests, string(query))
+		requestsMu.Unlock()
+		if strings.HasPrefix(string(query), "SELECT ancestor,") {
+			_, _ = io.WriteString(w, `{"ancestor":"`+root+`","subtreeSize":21,"subtreeFiles":1,"subtreeDirs":1}`)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer clickhouse.Close()
+
+	d := New(conf.Config{
+		MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite"), ClickHouseURL: clickhouse.URL,
+		SortedRoots: []string{root}, MoviesExts: []string{"mkv"},
+	})
+	d.Store = model.NewStore(conf.Config{ClickHouseURL: clickhouse.URL, ClickHouseDB: "indexer"}, clickhouse.Client())
+	deadline := time.Now().Add(2 * time.Second)
+	for attempt := 0; attempt < 2; attempt++ {
+		if _, err := d.RecordExternalMediaOpsMove(source, scope, scope); err != nil {
+			t.Fatal(err)
+		}
+		for time.Now().Before(deadline) {
+			snapshot, err := d.MediaOpsStatus()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snapshot.PendingSync == 0 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	requestsMu.Lock()
+	requestCount := len(requests)
+	requestsMu.Unlock()
+	if requestCount != 6 {
+		t.Fatalf("same external move should refresh only its destination scope once; requests=%d", requestCount)
 	}
 }
 

@@ -2,8 +2,10 @@
 """Regression coverage for duplicate singleton anime season aliases."""
 
 import importlib.util
+import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 
@@ -154,6 +156,89 @@ def main() -> None:
         )
         assert marker_plan["destination"].endswith("Sample S01 2026 [3Ew0]=check")
         assert marker_plan["focus"]["episode"] == 3
+
+        duplicate_marker = root / "Sample Duplicate S01 2026 [1-1of_w0]=check"
+        write(duplicate_marker / "[ASW] Sample Duplicate - 01 [1080p].mkv", 120)
+        write(duplicate_marker / "[ASW] Sample Duplicate - 02 [1080p].mkv", 500)
+        write(duplicate_marker / "[SubsPlease] Sample Duplicate - 02 (480p).mkv", 90)
+        write(duplicate_marker / "[Judas] Sample Duplicate - S01E02.mkv", 600)
+        duplicate_plan = MODULE.build_marker_plan(
+            duplicate_marker, season=1, total=12, focus_episode=2, qbt_infos=[],
+        )
+        assert [item["episode"] for item in duplicate_plan["keepers"]] == [1, 2]
+        assert Path(duplicate_plan["focus"]["path"]).name.startswith("[SubsPlease]")
+        assert len(duplicate_plan["losers"]) == 2
+        assert {Path(item["path"]).name for item in duplicate_plan["losers"]} == {
+            "[ASW] Sample Duplicate - 02 [1080p].mkv",
+            "[Judas] Sample Duplicate - S01E02.mkv",
+        }
+        assert duplicate_plan["destination"].endswith("Sample Duplicate S01 2026 [2of12Ew0]=check")
+
+        marker_plan_path = root / "marker-plan.json"
+        receipts_dir = root / "receipts"
+        receipts_dir.mkdir()
+        with sqlite3.connect(receipts_dir / "receipts.sqlite") as connection:
+            connection.execute("CREATE TABLE receipts (hash TEXT PRIMARY KEY, result TEXT NOT NULL)")
+            for item in duplicate_plan["keepers"]:
+                result = {"probe": {"streams": [{"codec_type": "subtitle", "tags": {"language": "eng"}}]}}
+                connection.execute(
+                    "INSERT INTO receipts (hash, result) VALUES (?, ?)",
+                    (item["sha256"], json.dumps(result)),
+                )
+        old_marker_plan = MODULE.MARKER_PLAN
+        old_verify_media_integrity = MODULE.verify_media_integrity
+        old_qbt_client = MODULE.sorter.QbtClient
+        old_integrity_root = os.environ.get("MEDIA_INTEGRITY_ROOT")
+
+        class EmptyQbt:
+            def info(self):
+                return []
+
+        try:
+            MODULE.MARKER_PLAN = marker_plan_path
+            MODULE.verify_media_integrity = lambda path: MODULE.file_hash(path)
+            MODULE.sorter.QbtClient = EmptyQbt
+            os.environ["MEDIA_INTEGRITY_ROOT"] = str(receipts_dir)
+            MODULE.atomic_json(marker_plan_path, duplicate_plan)
+            MODULE.verify_marker()
+            MODULE.apply_marker()
+            applied_plan = json.loads(marker_plan_path.read_text(encoding="utf-8"))
+            MODULE.current_marker_matches(applied_plan)
+            final_folder = Path(applied_plan["destination"])
+            assert final_folder.is_dir()
+            assert len(MODULE.sorter.iter_videos(final_folder)) == 2
+            assert not duplicate_marker.exists()
+        finally:
+            MODULE.MARKER_PLAN = old_marker_plan
+            MODULE.verify_media_integrity = old_verify_media_integrity
+            MODULE.sorter.QbtClient = old_qbt_client
+            if old_integrity_root is None:
+                os.environ.pop("MEDIA_INTEGRITY_ROOT", None)
+            else:
+                os.environ["MEDIA_INTEGRITY_ROOT"] = old_integrity_root
+
+        psyren = root / "PSYREN S01 2026 [6-6,9of_w0]=check=raw"
+        for episode in range(1, 9):
+            write(psyren / f"[ASW] PSYREN - {episode:02d} [1080p].mkv", 100 + episode)
+        write(psyren / "[ASW] PSYREN - 09 [1080p].mkv", 717)
+        write(psyren / "[SubsPlease] PSYREN - 09 (480p).mkv", 205)
+        write(psyren / "[Judas] PSYREN - S01E09.mkv", 755)
+        unknown_args = MODULE.parse_marker_plan_args(
+            ["reconcile_anime_alias_folders.py", "marker-plan", str(psyren), "1", "unknown", "9"]
+        )
+        old_clear_status = os.environ.get("MEDIA_SORT_MARKER_CLEAR_STATUS_SUFFIX")
+        try:
+            os.environ["MEDIA_SORT_MARKER_CLEAR_STATUS_SUFFIX"] = "1"
+            psyren_plan = MODULE.build_marker_plan(*unknown_args, qbt_infos=[])
+        finally:
+            if old_clear_status is None:
+                os.environ.pop("MEDIA_SORT_MARKER_CLEAR_STATUS_SUFFIX", None)
+            else:
+                os.environ["MEDIA_SORT_MARKER_CLEAR_STATUS_SUFFIX"] = old_clear_status
+        assert psyren_plan["total"] is None
+        assert Path(psyren_plan["destination"]).name == "PSYREN S01 2026 [9of_w0]"
+        assert Path(psyren_plan["focus"]["path"]).name.startswith("[SubsPlease]")
+        assert len(psyren_plan["losers"]) == 2
 
         partial_marker = root / "Sample Partial S01 2026 [-11of12Ew0]=check"
         for episode in range(1, 12):

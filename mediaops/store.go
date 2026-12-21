@@ -487,6 +487,18 @@ func (s *Store) RecordMove(runID, itemID, source, destination string) error {
 	return s.RecordMoveScoped(runID, itemID, source, destination, "")
 }
 
+func (s *Store) MoveStatus(runID, itemID string) (bool, bool, error) {
+	var indexed int
+	err := s.db.QueryRow(`SELECT indexed FROM media_ops_moves WHERE run_id=? AND item_id=?`, runID, itemID).Scan(&indexed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	return true, indexed != 0, nil
+}
+
 func (s *Store) RecordMoveScoped(runID, itemID, source, destination, destinationScope string) error {
 	if source == "" || destination == "" {
 		return errors.New("source and destination are required")

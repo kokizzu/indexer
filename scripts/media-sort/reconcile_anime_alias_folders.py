@@ -425,7 +425,7 @@ def apply() -> None:
 def build_marker_plan(
     folder: Path = MARKER_FOLDER,
     season: int = 1,
-    total: int = 24,
+    total: int | None = 24,
     focus_episode: int = 24,
     qbt_infos: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -436,22 +436,33 @@ def build_marker_plan(
     if not folder.is_dir():
         raise FileNotFoundError(folder)
     files = sorter.iter_videos(folder)
-    by_episode: dict[int, Path] = {}
+    by_episode: dict[int, list[Path]] = {}
     inventory = []
     for path in files:
         episode = episode_for(path, season)
-        if episode is None or episode in by_episode:
-            raise ValueError(f"missing or duplicate episode identity in {folder}: {path}")
-        by_episode[episode] = path
+        if episode is None:
+            raise ValueError(f"missing episode identity in {folder}: {path}")
+        by_episode.setdefault(episode, []).append(path)
         if any(qbt_owns_path(info, path, qbt_client) for info in qbt_infos):
             raise ValueError(f"qB manages marker-reconciliation file: {path}")
         inventory.append(snapshot(path, episode, sorter.group_of(path.name)))
-    if not by_episode or min(by_episode) < 1 or max(by_episode) > total:
+    if not by_episode or min(by_episode) < 1 or (total is not None and max(by_episode) > total):
         raise ValueError(f"actual episode set is outside 1-{total}: {sorted(by_episode)}")
     if focus_episode not in by_episode:
         raise ValueError(f"focus episode {focus_episode} is not present: {sorted(by_episode)}")
-    focus = by_episode[focus_episode]
-    marker_total, watch_state, suffix = sorter.folder_marker_metadata(folder.name)
+    keepers = []
+    losers = []
+    for episode, candidates in sorted(by_episode.items()):
+        keeper, losing_paths = choose_keeper(candidates, "")
+        keepers.append(snapshot(keeper, episode, sorter.group_of(keeper.name), include_hash=True))
+        losers.extend(
+            snapshot(path, episode, sorter.group_of(path.name), include_hash=True)
+            for path in losing_paths
+        )
+    focus = next(item for item in keepers if item["episode"] == focus_episode)
+    _, watch_state, suffix = sorter.folder_marker_metadata(folder.name)
+    if os.environ.get("MEDIA_SORT_MARKER_CLEAR_STATUS_SUFFIX", "0") == "1":
+        suffix = sorter.re.sub(r"=(?:check|raw)(?==|$)", "", suffix, flags=sorter.re.I)
     marker = sorter.format_episode_marker(by_episode, watch_state=watch_state, total=total)
     base = sorter.re.sub(r"\s+\[[^\]]*\].*$", "", folder.name)
     destination = folder.with_name(f"{base} {marker}{suffix}")
@@ -465,18 +476,23 @@ def build_marker_plan(
         "total": total,
         "focus_episode": focus_episode,
         "inventory": inventory,
-        "focus": snapshot(focus, focus_episode, sorter.group_of(focus.name), include_hash=True),
+        "keepers": keepers,
+        "losers": losers,
+        "completed_deletes": [],
+        "verified_keepers": {},
+        "focus": focus,
         "verified_hash": "",
         "renamed": False,
     }
 
 
-def parse_marker_plan_args(argv: list[str]) -> tuple[Path, int, int, int]:
+def parse_marker_plan_args(argv: list[str]) -> tuple[Path, int, int | None, int]:
     if len(argv) == 2 and argv[1] == "marker-plan":
         return MARKER_FOLDER, 1, 24, 24
     if len(argv) == 6 and argv[1] == "marker-plan":
-        return Path(argv[2]), int(argv[3]), int(argv[4]), int(argv[5])
-    raise ValueError("marker-plan expects either no arguments or FOLDER SEASON TOTAL FOCUS_EPISODE")
+        total = None if argv[4].lower() in {"none", "unknown", "0"} else int(argv[4])
+        return Path(argv[2]), int(argv[3]), total, int(argv[5])
+    raise ValueError("marker-plan expects either no arguments or FOLDER SEASON TOTAL|unknown FOCUS_EPISODE")
 
 
 def current_marker_matches(plan: dict[str, Any]) -> None:
@@ -484,9 +500,12 @@ def current_marker_matches(plan: dict[str, Any]) -> None:
     new = Path(plan["destination"])
     renamed = plan.get("renamed") or (not old.exists() and new.is_dir())
     current_root = new if renamed else old
+    deleted = set(plan.get("completed_deletes", []))
     expected = set()
     for item in plan["inventory"]:
         original = Path(item["path"])
+        if str(original) in deleted:
+            continue
         path = current_root / original.relative_to(old) if renamed else original
         if not path.is_file() or path.stat().st_size != item["size"] or path.stat().st_mtime_ns != item["mtime_ns"]:
             raise ValueError(f"marker plan file changed: {path}")
@@ -499,42 +518,61 @@ def current_marker_matches(plan: dict[str, Any]) -> None:
 def verify_marker() -> None:
     plan = json.loads(MARKER_PLAN.read_text(encoding="utf-8"))
     current_marker_matches(plan)
-    focus_path = Path(plan["focus"]["path"])
-    digest = verify_media_integrity(focus_path)
-    if digest != plan["focus"]["sha256"]:
-        raise ValueError(f"focus episode content changed during decode: {focus_path}")
     receipts_db = Path(os.environ.get("MEDIA_INTEGRITY_ROOT", "state/media-sort/full_decode"))
     if not receipts_db.is_absolute():
         receipts_db = REPO / receipts_db
+    verified: dict[str, str] = {}
     with sqlite3.connect(receipts_db / "receipts.sqlite") as connection:
-        row = connection.execute("SELECT result FROM receipts WHERE hash=?", (digest,)).fetchone()
-    if row is None:
-        raise ValueError(f"full-decode receipt missing: {focus_path}")
-    receipt = json.loads(row[0])
-    subs = [stream for stream in receipt["probe"].get("streams", []) if stream.get("codec_type") == "subtitle"]
-    english = [stream for stream in subs if str(stream.get("tags", {}).get("language", "")).lower() in {"eng", "en"}
-               or "english" in str(stream.get("tags", {}).get("title", "")).lower()]
-    if not english:
-        raise ValueError(f"no explicitly tagged English subtitle stream: {focus_path}")
-    qbt_client = sorter.QbtClient()
-    qbt_infos = qbt_client.info()
-    if any(qbt_owns_path(info, focus_path, qbt_client) for info in qbt_infos):
-        raise ValueError(f"qB ownership appeared during marker verification: {focus_path}")
-    plan["verified_hash"] = digest
+        qbt_client = sorter.QbtClient()
+        qbt_infos = qbt_client.info()
+        for keeper in plan.get("keepers", [plan["focus"]]):
+            focus_path = Path(keeper["path"])
+            digest = verify_media_integrity(focus_path)
+            if digest != keeper["sha256"]:
+                raise ValueError(f"keeper content changed during decode: {focus_path}")
+            row = connection.execute("SELECT result FROM receipts WHERE hash=?", (digest,)).fetchone()
+            if row is None:
+                raise ValueError(f"full-decode receipt missing: {focus_path}")
+            receipt = json.loads(row[0])
+            subs = [stream for stream in receipt["probe"].get("streams", []) if stream.get("codec_type") == "subtitle"]
+            english = [stream for stream in subs if str(stream.get("tags", {}).get("language", "")).lower() in {"eng", "en"}
+                       or "english" in str(stream.get("tags", {}).get("title", "")).lower()]
+            if not english:
+                raise ValueError(f"no explicitly tagged English subtitle stream: {focus_path}")
+            if any(qbt_owns_path(info, focus_path, qbt_client) for info in qbt_infos):
+                raise ValueError(f"qB ownership appeared during marker verification: {focus_path}")
+            verified[keeper["path"]] = digest
+            print(f"MARKER KEEPER VERIFIED\t{focus_path}\t{keeper['size']} bytes\tEnglish subtitle streams={len(english)}", flush=True)
+    plan["verified_keepers"] = verified
+    plan["verified_hash"] = verified[plan["focus"]["path"]]
     atomic_json(MARKER_PLAN, plan)
-    print(f"MARKER FOCUS VERIFIED\t{focus_path}\t{plan['focus']['size']} bytes\tEnglish subtitle streams={len(english)}", flush=True)
+    print(f"verified_keepers={len(verified)} planned_duplicate_deletes={len(plan.get('losers', []))}")
 
 
 def apply_marker() -> None:
     plan = json.loads(MARKER_PLAN.read_text(encoding="utf-8"))
-    if plan.get("verified_hash") != plan["focus"]["sha256"]:
-        raise ValueError("verify the focused episode before changing the marker")
+    keepers = plan.get("keepers", [plan["focus"]])
+    verified = plan.get("verified_keepers", {})
+    if any(verified.get(item["path"]) != item["sha256"] for item in keepers):
+        raise ValueError("verify every episode keeper before changing the marker")
     current_marker_matches(plan)
     qbt_client = sorter.QbtClient()
     qbt_infos = qbt_client.info()
     for item in plan["inventory"]:
         if any(qbt_owns_path(info, Path(item["path"]), qbt_client) for info in qbt_infos):
             raise ValueError(f"qB ownership appeared before marker rename: {item['path']}")
+    completed_deletes = set(plan.get("completed_deletes", []))
+    for loser in plan.get("losers", []):
+        path = Path(loser["path"])
+        if str(path) in completed_deletes:
+            continue
+        if not path.is_file() or file_hash(path) != loser["sha256"]:
+            raise ValueError(f"duplicate changed since marker plan: {path}")
+        path.unlink()
+        completed_deletes.add(str(path))
+        plan["completed_deletes"] = sorted(completed_deletes)
+        atomic_json(MARKER_PLAN, plan)
+        print(f"DELETED VERIFIED DUPLICATE\t{path}\t{loser['size']} bytes\t{loser['sha256']}", flush=True)
     old, new = Path(plan["folder"]), Path(plan["destination"])
     if old != new and not plan.get("renamed"):
         if old.exists() and not new.exists():
@@ -573,6 +611,9 @@ def main(argv: list[str]) -> int:
             episodes = sorted({int(item["episode"]) for item in value["inventory"]})
             print(f"plan={MARKER_PLAN}")
             print(f"{value['folder']} -> {value['destination']} episodes={episodes} total={value['total']} focus={value['focus']['path']} size={value['focus']['size']}")
+            for loser in value.get("losers", []):
+                keeper = next(item for item in value["keepers"] if item["episode"] == loser["episode"])
+                print(f"  DELETE {loser['path']} size={loser['size']} keeper={keeper['path']} size={keeper['size']}")
             return 0
         if argv[1] == "marker-verify":
             verify_marker()
