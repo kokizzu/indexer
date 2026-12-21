@@ -135,22 +135,19 @@ func (d *Domain) syncMediaOpsMoves(store *mediaops.Store) error {
 		return fmt.Errorf("index store unavailable; %d media path changes await sync", len(moves)+len(deletes))
 	}
 	if len(moves) > 0 {
-		pathMoves := make([]model.PathMove, 0, len(moves))
+		sourcePaths := make([]string, 0, len(moves))
 		scopes := make(map[string]struct{}, len(moves))
 		for _, move := range moves {
 			scope := mediaOpsDestinationScope(move)
-			root, ok := d.mediaIndexRootFor(scope)
+			_, ok := d.mediaIndexRootFor(scope)
 			if !ok {
 				return fmt.Errorf("destination is outside configured index roots: %s", scope)
 			}
-			pathMoves = append(pathMoves, model.PathMove{
-				SourcePath: move.SourcePath, DestinationPath: move.DestinationPath,
-				DestinationRoot: root.Path, DestinationRootKind: root.Kind,
-			})
+			sourcePaths = append(sourcePaths, move.SourcePath)
 			scopes[scope] = struct{}{}
 		}
-		if err := d.Store.RenameEntriesMany(pathMoves); err != nil {
-			return fmt.Errorf("update ClickHouse media paths: %w", err)
+		if err := d.Store.RemoveEntries(sourcePaths); err != nil {
+			return fmt.Errorf("remove old ClickHouse media paths: %w", err)
 		}
 		orderedScopes := make([]string, 0, len(scopes))
 		for scope := range scopes {

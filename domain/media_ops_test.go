@@ -34,6 +34,10 @@ func TestMediaOpsMoveRefreshesDestinationSubtreeIncrementally(t *testing.T) {
 			return
 		}
 		requests = append(requests, string(query))
+		if strings.Contains(string(query), "UPDATE path =") {
+			http.Error(w, "Cannot UPDATE key column `path`", http.StatusInternalServerError)
+			return
+		}
 		if strings.HasPrefix(string(query), "SELECT ancestor,") {
 			_, _ = io.WriteString(w, `{"ancestor":"`+root+`","subtreeSize":21,"subtreeFiles":1,"subtreeDirs":1}`)
 		}
@@ -68,10 +72,10 @@ func TestMediaOpsMoveRefreshesDestinationSubtreeIncrementally(t *testing.T) {
 		t.Fatalf("pending moves=%+v err=%v", moves, err)
 	}
 	if len(requests) != 6 {
-		t.Fatalf("expected path mutation, scoped load/delete/insert, and ancestor stats query/update; got %d requests: %#v", len(requests), requests)
+		t.Fatalf("expected source delete, scoped load/delete/insert, and ancestor stats query/update; got %d requests: %#v", len(requests), requests)
 	}
-	if !strings.Contains(requests[0], "ALTER TABLE entries UPDATE") {
-		t.Fatalf("first request did not update moved paths: %s", requests[0])
+	if !strings.Contains(requests[0], "ALTER TABLE entries DELETE WHERE") || !strings.Contains(requests[0], modelSQLQuote("/incoming/Example S01E01.mkv")) {
+		t.Fatalf("source entries were not removed without updating the ClickHouse key column: %s", requests[0])
 	}
 	if !strings.Contains(requests[1], "WHERE path = "+modelSQLQuote(scope)+" OR startsWith(path, concat("+modelSQLQuote(scope)+", '/'))") {
 		t.Fatalf("existing-entry read was not scoped to the destination: %s", requests[1])
