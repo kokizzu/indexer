@@ -2299,7 +2299,11 @@ def destination_for(
         episode_set(old, rule.season, rule.aliases) if old else set()
     )
     all_eps = existing_eps | {rule.episode} | (additional_episodes or set())
-    target_root = old.parent if old else rule.root
+    target_root = (
+        ANIME_STAGING
+        if rule.kind == "anime_episode"
+        else old.parent if old else rule.root
+    )
     year = rule.year
     if old:
         existing_year = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", old.name)

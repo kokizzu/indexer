@@ -124,6 +124,29 @@ def main() -> None:
         MODULE.ANIME_STAGING = base / "_as-new"
         MODULE.ANIME_FINAL.mkdir()
         MODULE.ANIME_STAGING.mkdir()
+        existing = MODULE.ANIME_FINAL / "Sample, Sample JP S01 2026 [1of_w0]"
+        existing.mkdir()
+        (existing / "Sample.S01E01.mkv").write_bytes(b"episode one")
+        try:
+            rule = MODULE.Rule(
+                "sample_s01", "anime_episode", MODULE.ANIME_STAGING,
+                "Sample, Sample JP", ("Sample", "Sample JP"), 1, 2, year=2026,
+            )
+            target, _, rename_from, episodes, merge_sources = MODULE.destination_for(rule)
+            assert target.parent == MODULE.ANIME_STAGING, target
+            assert rename_from == existing, (rename_from, existing)
+            assert episodes == {1}, episodes
+            assert merge_sources == []
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL = base / "_as"
+        MODULE.ANIME_STAGING = base / "_as-new"
+        MODULE.ANIME_FINAL.mkdir()
+        MODULE.ANIME_STAGING.mkdir()
         existing_dir = MODULE.ANIME_STAGING / "VERTEX FORCE S01 2026 [11of_w0]=check"
         existing_dir.mkdir()
         for episode in range(1, 12):
@@ -354,7 +377,7 @@ def main() -> None:
             assert rename_from == slime
             assert episodes == set(range(1, 13))
             assert merge_sources == []
-            assert target.parent == roots["ANIME_FINAL"]
+            assert target.parent == roots["ANIME_STAGING"]
             assert target.name.startswith(
                 "That Time I Got Reincarnated as a Slime, Tensei Shitara Slime Datta Ken S01"
             )
