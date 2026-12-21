@@ -208,6 +208,33 @@ def main() -> None:
             assert final_folder.is_dir()
             assert len(MODULE.sorter.iter_videos(final_folder)) == 2
             assert not duplicate_marker.exists()
+
+            raw_marker = root / "Sample Raw S01 2026 [-2of3Ew0]=check=raw"
+            raw_e01 = write(raw_marker / "Sample.Raw.S01E01.720p-MeGusta.mkv", 130)
+            raw_e02 = write(raw_marker / "Sample.Raw.S01E02.1080p-ToonsHub.mkv", 140)
+            raw_plan = MODULE.build_marker_plan(
+                raw_marker, season=1, total=3, focus_episode=2, qbt_infos=[],
+            )
+            assert raw_plan["destination"].endswith("Sample Raw S01 2026 [2of3Ew0]=check=raw")
+            assert raw_plan["allow_missing_english_subtitles"] is True
+            assert raw_plan["losers"] == []
+            with sqlite3.connect(receipts_dir / "receipts.sqlite") as connection:
+                connection.executemany(
+                    "INSERT INTO receipts (hash, result) VALUES (?, ?)",
+                    [
+                        (MODULE.file_hash(raw_e01), json.dumps({"probe": {"streams": [
+                            {"codec_type": "subtitle", "tags": {"language": "eng"}},
+                        ]}})),
+                        (MODULE.file_hash(raw_e02), json.dumps({"probe": {"streams": []}})),
+                    ],
+                )
+            MODULE.atomic_json(marker_plan_path, raw_plan)
+            MODULE.verify_marker()
+            MODULE.apply_marker()
+            raw_applied = json.loads(marker_plan_path.read_text(encoding="utf-8"))
+            MODULE.current_marker_matches(raw_applied)
+            assert Path(raw_applied["destination"]).is_dir()
+            assert [item["episode"] for item in raw_applied["missing_english_subtitles"]] == [2]
         finally:
             MODULE.MARKER_PLAN = old_marker_plan
             MODULE.verify_media_integrity = old_verify_media_integrity

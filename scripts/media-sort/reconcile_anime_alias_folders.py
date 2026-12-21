@@ -139,7 +139,11 @@ def episode_for(path: Path, season: int) -> int | None:
     return loose[1] if loose is not None else sorter.parse_episode(path.name, season)
 
 
-def choose_keeper(paths: list[Path], display: str) -> tuple[Path, list[Path]]:
+def choose_keeper(
+    paths: list[Path], display: str, *, allow_singleton: bool = False,
+) -> tuple[Path, list[Path]]:
+    if allow_singleton and len(paths) == 1:
+        return paths[0], []
     by_group: dict[str, list[Path]] = {}
     for path in paths:
         by_group.setdefault(sorter.group_of(path.name), []).append(path)
@@ -453,7 +457,7 @@ def build_marker_plan(
     keepers = []
     losers = []
     for episode, candidates in sorted(by_episode.items()):
-        keeper, losing_paths = choose_keeper(candidates, "")
+        keeper, losing_paths = choose_keeper(candidates, "", allow_singleton=True)
         keepers.append(snapshot(keeper, episode, sorter.group_of(keeper.name), include_hash=True))
         losers.extend(
             snapshot(path, episode, sorter.group_of(path.name), include_hash=True)
@@ -463,6 +467,9 @@ def build_marker_plan(
     _, watch_state, suffix = sorter.folder_marker_metadata(folder.name)
     if os.environ.get("MEDIA_SORT_MARKER_CLEAR_STATUS_SUFFIX", "0") == "1":
         suffix = sorter.re.sub(r"=(?:check|raw)(?==|$)", "", suffix, flags=sorter.re.I)
+    allow_missing_english_subtitles = bool(
+        sorter.re.search(r"(?:^|=)raw(?:=|$)", suffix, flags=sorter.re.I)
+    )
     marker = sorter.format_episode_marker(by_episode, watch_state=watch_state, total=total)
     base = sorter.re.sub(r"\s+\[[^\]]*\].*$", "", folder.name)
     destination = folder.with_name(f"{base} {marker}{suffix}")
@@ -480,6 +487,8 @@ def build_marker_plan(
         "losers": losers,
         "completed_deletes": [],
         "verified_keepers": {},
+        "allow_missing_english_subtitles": allow_missing_english_subtitles,
+        "missing_english_subtitles": [],
         "focus": focus,
         "verified_hash": "",
         "renamed": False,
@@ -522,6 +531,7 @@ def verify_marker() -> None:
     if not receipts_db.is_absolute():
         receipts_db = REPO / receipts_db
     verified: dict[str, str] = {}
+    missing_english: list[dict[str, Any]] = []
     with sqlite3.connect(receipts_db / "receipts.sqlite") as connection:
         qbt_client = sorter.QbtClient()
         qbt_infos = qbt_client.info()
@@ -538,15 +548,25 @@ def verify_marker() -> None:
             english = [stream for stream in subs if str(stream.get("tags", {}).get("language", "")).lower() in {"eng", "en"}
                        or "english" in str(stream.get("tags", {}).get("title", "")).lower()]
             if not english:
-                raise ValueError(f"no explicitly tagged English subtitle stream: {focus_path}")
+                if not plan.get("allow_missing_english_subtitles"):
+                    raise ValueError(f"no explicitly tagged English subtitle stream: {focus_path}")
+                missing_english.append({"episode": keeper["episode"], "path": str(focus_path)})
             if any(qbt_owns_path(info, focus_path, qbt_client) for info in qbt_infos):
                 raise ValueError(f"qB ownership appeared during marker verification: {focus_path}")
             verified[keeper["path"]] = digest
-            print(f"MARKER KEEPER VERIFIED\t{focus_path}\t{keeper['size']} bytes\tEnglish subtitle streams={len(english)}", flush=True)
+            print(
+                f"MARKER KEEPER VERIFIED\t{focus_path}\t{keeper['size']} bytes\t"
+                f"English subtitle streams={len(english)}",
+                flush=True,
+            )
     plan["verified_keepers"] = verified
+    plan["missing_english_subtitles"] = missing_english
     plan["verified_hash"] = verified[plan["focus"]["path"]]
     atomic_json(MARKER_PLAN, plan)
-    print(f"verified_keepers={len(verified)} planned_duplicate_deletes={len(plan.get('losers', []))}")
+    print(
+        f"verified_keepers={len(verified)} planned_duplicate_deletes={len(plan.get('losers', []))} "
+        f"missing_english_subtitles={len(missing_english)}"
+    )
 
 
 def apply_marker() -> None:
@@ -555,6 +575,10 @@ def apply_marker() -> None:
     verified = plan.get("verified_keepers", {})
     if any(verified.get(item["path"]) != item["sha256"] for item in keepers):
         raise ValueError("verify every episode keeper before changing the marker")
+    if plan.get("missing_english_subtitles") and not sorter.re.search(
+        r"(?:^|=)raw(?:=|$)", Path(plan["destination"]).name, flags=sorter.re.I
+    ):
+        raise ValueError("keep the raw suffix while English subtitles remain missing")
     current_marker_matches(plan)
     qbt_client = sorter.QbtClient()
     qbt_infos = qbt_client.info()
