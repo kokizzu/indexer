@@ -1437,6 +1437,58 @@ def main() -> None:
     assert wicked_rule.kind == "western_movie_existing"
     assert wicked_rule.root == Path("/media/kyz/sshglashtor/_w2003/Wicked Minds 2003 [w0]")
 
+    monkey_king_source = Path(
+        "/media/kyz/sea8TB/Downloads/Monkey.King.The.Volcano.2019.720p.x264.Tv21.mkv"
+    )
+    monkey_king_rule = MODULE.rule_for(
+        None,
+        {"name": "Monkey.King.The.Volcano.2019.720p.x264.Tv21"},
+        monkey_king_source,
+    )
+    assert monkey_king_rule is not None
+    assert monkey_king_rule.kind == "eastern_movie_existing"
+    assert monkey_king_rule.root == Path(
+        "/media/kyz/sshglashtor/_em/Monkey King The Volcano, Qi Tian Da Sheng Zhi Huo Yan Shan 2019 [w0]"
+    )
+    romanized_monkey_rule = MODULE.rule_for(
+        None,
+        {"name": "Qi.Tian.Da.Sheng.Zhi.Huo.Yan.Shan.2019.720p"},
+        Path("/media/kyz/Sea8TBG/Downloads/Qi.Tian.Da.Sheng.Zhi.Huo.Yan.Shan.2019.mkv"),
+    )
+    assert romanized_monkey_rule is not None
+    assert romanized_monkey_rule.root == monkey_king_rule.root
+    MODULE.validate_qbt_destination(
+        "/api/v2/torrents/setLocation",
+        {"hash": "monkey-king", "location": str(monkey_king_rule.root)},
+    )
+    try:
+        MODULE.validate_qbt_destination(
+            "/api/v2/torrents/setLocation",
+            {"hash": "monkey-king", "location": "/tmp/_em/unsafe"},
+        )
+    except ValueError as exc:
+        assert "Eastern movie root" in str(exc)
+    else:
+        raise AssertionError("unsafe _em destination was accepted")
+
+    class MonkeyKingQbt:
+        @staticmethod
+        def files(_torrent_hash: str) -> list[dict[str, object]]:
+            return [{"name": "release/Monkey.King.The.Volcano.2019.mkv", "size": 1}]
+
+    with tempfile.TemporaryDirectory() as temp:
+        monkey_source = Path(temp) / "Monkey.King.The.Volcano.2019.mkv"
+        monkey_source.write_bytes(b"x")
+        movie_destination = MODULE.planned_destination(
+            MonkeyKingQbt(),
+            {"hash": "monkey-king"},
+            monkey_king_rule,
+            monkey_king_rule.root,
+            monkey_king_rule.root / monkey_source.name,
+            monkey_source,
+        )
+        assert movie_destination == monkey_king_rule.root / "release" / monkey_source.name
+
     class FakeQbt:
         @staticmethod
         def files(_torrent_hash: str) -> list[dict[str, object]]:

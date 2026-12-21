@@ -28,7 +28,7 @@ REPO = SCRIPT_DIR.parents[1]
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 from media_integrity_gate import verify as verify_media_integrity
-from media_library_roots import validate_qbt_destination
+from media_library_roots import EASTERN_MOVIE_ROOT, validate_qbt_destination
 
 
 STATE_DIR = Path(os.environ.get("MEDIA_SORT_STATE_DIR", "state/media-sort/sorter"))
@@ -1521,6 +1521,32 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
             big=True,
         )
 
+    normalized_name = norm(name)
+    if any(
+        alias in normalized_name
+        for alias in ("monkeykingthevolcano", "qitiandashengzhihuoyanshan")
+    ) and re.search(r"(?<!\d)2019(?!\d)", name):
+        aliases = (
+            "Monkey King The Volcano",
+            "Qi Tian Da Sheng Zhi Huo Yan Shan",
+        )
+        matches = matching_dirs(EASTERN_MOVIE_ROOT, aliases, None)
+        if len(matches) > 1:
+            raise ValueError(
+                f"multiple matching Monkey King: The Volcano movie directories: {', '.join(str(p) for p in matches)}"
+            )
+        root = matches[0] if matches else EASTERN_MOVIE_ROOT / (
+            "Monkey King The Volcano, Qi Tian Da Sheng Zhi Huo Yan Shan 2019 [w0]"
+        )
+        return Rule(
+            "monkey_king_the_volcano_2019",
+            "eastern_movie_existing",
+            root,
+            "Monkey King The Volcano, Qi Tian Da Sheng Zhi Huo Yan Shan 2019",
+            aliases,
+            year=2019,
+        )
+
     movie_year = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", name)
     if movie_year and parsed is None and parse_season_episode(source.name) is None:
         year = int(movie_year.group(1))
@@ -2408,7 +2434,7 @@ def destination_for(
     exclude_source_folder: bool = False,
 ) -> tuple[Path, Path, Path | None, set[int], list[Path]]:
     """Return destination, old primary directory, prior episodes, and merge sources."""
-    if rule.kind == "western_movie_existing":
+    if rule.kind in {"western_movie_existing", "eastern_movie_existing"}:
         return rule.root, rule.root, None, set(), []
 
     if rule.kind == "anime_movie":
@@ -2588,7 +2614,7 @@ def planned_destination(
         if len(matches) != 1:
             raise ValueError(f"could not map one qB batch member to the source: {source}")
         return Path(str(matches[0]["destination"]))
-    if rule.kind != "western_movie_existing":
+    if rule.kind not in {"western_movie_existing", "eastern_movie_existing"}:
         return destination / source.name
     matches = [
         item
@@ -3091,7 +3117,7 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
             if row.get("status") != "apply":
                 row["action"] = "move_remove_qbt"
                 row["status"] = "apply"
-            if rule.kind == "western_movie_existing":
+            if rule.kind in {"western_movie_existing", "eastern_movie_existing"}:
                 row["cleanup_extras"] = cleanup_snapshot(qbt_auxiliary_cleanup(info, client))
             if row["merge_count"] != "0":
                 row["reason"] = row["reason"] or f"qB complete; consolidate {row['merge_count']} files from duplicate season directories"
