@@ -2341,6 +2341,20 @@ def destination_for(
                 display = old.name[:season_match.start()].strip()
     marker = format_episode_marker(all_eps, watch_state=watch_state, total=total)
     target = target_root / f"{display} S{rule.season:02d}{year_suffix} {marker}{suffix}"
+    if (
+        old is not None
+        and not merge_sources
+        and target_root == old.parent
+        and all_eps == existing_eps
+    ):
+        existing_total, existing_watch_state, existing_suffix = folder_marker_metadata(old.name)
+        if (
+            existing_total == total
+            and existing_watch_state == watch_state
+            and existing_suffix == suffix
+            and parse_marker(old.name) == all_eps
+        ):
+            target = old
     if old == target:
         rename_from = None
     else:
@@ -2584,7 +2598,7 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
                 and len(qbt_video_entries(client, info)) > 1
             )
             destination_dir, destination, rename_from, _, merge_sources = destination_for(
-                rule, source, exclude_source_folder=multi_video_episode,
+                rule, source,
             )
             if (
                 multi_video_episode
@@ -2601,7 +2615,6 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
                     rule,
                     source,
                     additional_episodes={int(episode) for episode in episodes},
-                    exclude_source_folder=True,
                 )
             batch_source_wins = False
             row["destination_dir"] = str(destination_dir)
@@ -2614,6 +2627,21 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
             if episode_batch:
                 manifest = qbt_batch_manifest(client, info, destination_dir)
                 row["batch_members"] = json.dumps(manifest, separators=(",", ":"))
+                if (
+                    destination_dir == Path(str(info.get("save_path") or ""))
+                    and all(
+                        Path(str(member["source"])) == Path(str(member["destination"]))
+                        for member in manifest
+                    )
+                ):
+                    row["action"] = "move_remove_qbt"
+                    row["status"] = "apply"
+                    row["reason"] = (
+                        "qB batch already resides in its matched season folder; verify every member, "
+                        "then remove the qB record with deleteFiles=false"
+                    )
+                    rows.append(row)
+                    continue
                 # qB owns the source season directory; its native location change
                 # must carry the complete nested torrent layout into the target.
                 if rule.kind == "anime_batch":

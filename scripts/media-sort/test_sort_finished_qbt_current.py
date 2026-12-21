@@ -381,6 +381,7 @@ def main() -> None:
         MODULE.EASTERN_FINAL = eastern_final
         MODULE.EASTERN_STAGING = eastern_staging
         MODULE.REPO = base
+        MODULE.existing_season_folders.cache_clear()
         try:
             info = {"name": "Family Matters [S01] (2024) WEB-DL 1080p"}
             source = nested / "Family Matters S01E01.mkv"
@@ -389,11 +390,76 @@ def main() -> None:
             family_rule = MODULE.expand_manual_rule_aliases(family_rule)
             assert family_rule.aliases == ("Family Matters", "Gajokgyehoek"), family_rule
             target, _, rename_from, episodes, _ = MODULE.destination_for(family_rule, source)
-            assert rename_from == existing
+            assert rename_from is None
             assert episodes == set(range(1, 7))
             assert target.parent == eastern_final
-            assert target.name.startswith("Family Matters, Gajokgyehoek S01 2024 "), target
+            assert target == existing
+
+            qbt_files = [
+                {
+                    "name": f"{nested.name}/Family Matters S01E{episode:02d}.mkv",
+                    "size": (nested / f"Family Matters S01E{episode:02d}.mkv").stat().st_size,
+                    "priority": 1,
+                }
+                for episode in range(1, 7)
+            ]
+            qbt_info = {
+                "hash": "family-matters-s01",
+                "name": info["name"],
+                "progress": 1,
+                "amount_left": 0,
+                "save_path": str(existing),
+                "content_path": str(nested),
+                "size": sum(int(item["size"]) for item in qbt_files),
+            }
+
+            class FamilyMattersQbt:
+                def __init__(self) -> None:
+                    self.removed = False
+                    self.location_calls: list[Path] = []
+
+                def info(self, torrent_hash: str | None = None) -> list[dict[str, object]]:
+                    if self.removed or torrent_hash not in (None, "family-matters-s01"):
+                        return []
+                    return [qbt_info]
+
+                @staticmethod
+                def files(_torrent_hash: str) -> list[dict[str, object]]:
+                    return qbt_files
+
+                def set_location(self, _torrent_hash: str, location: Path) -> None:
+                    self.location_calls.append(location)
+
+                def delete(self, _torrent_hash: str, delete_files: bool) -> None:
+                    assert not delete_files
+                    self.removed = True
+
+            original_rule_for = MODULE.rule_for
+            original_verify = MODULE.verify_media_integrity
+            original_sleep = MODULE.time.sleep
+            MODULE.rule_for = lambda _client, _info, _source: family_rule
+            MODULE.verify_media_integrity = MODULE.sha256_file
+            MODULE.time.sleep = lambda _seconds: None
+            try:
+                client = FamilyMattersQbt()
+                planned = MODULE.build_plan(client)
+                assert len(planned) == 1, planned
+                row = planned[0]
+                assert row["status"] == "apply" and row["action"] == "move_remove_qbt", row
+                assert Path(row["destination_dir"]) == existing, row
+                members = json.loads(row["batch_members"])
+                assert all(item["source"] == item["destination"] for item in members), members
+                applied = MODULE.apply_rows(client, planned)
+                assert applied[0]["result"] == "moved_and_qbt_removed", applied[0]
+                assert client.removed and client.location_calls == [existing]
+                assert all((nested / f"Family Matters S01E{episode:02d}.mkv").is_file() for episode in range(1, 7))
+                assert MODULE.verify_rows(client, planned, applied) == 0
+            finally:
+                MODULE.rule_for = original_rule_for
+                MODULE.verify_media_integrity = original_verify
+                MODULE.time.sleep = original_sleep
         finally:
+            MODULE.existing_season_folders.cache_clear()
             for name, value in original_roots.items():
                 setattr(MODULE, name, value)
     with tempfile.TemporaryDirectory() as temp:
