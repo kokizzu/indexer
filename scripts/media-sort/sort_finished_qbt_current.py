@@ -1676,6 +1676,18 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
             total=8,
         )
 
+    if (
+        "allyouneediskill" in norm(name)
+        and re.search(r"(?<!\d)202[56](?!\d)", name)
+    ):
+        return Rule(
+            "all_you_need_is_kill_2026",
+            "anime_movie",
+            ANIME_FINAL,
+            "ALL YOU NEED IS KILL 2026",
+            ("All You Need Is Kill",),
+        )
+
     if "hotori.simply.wishing.for.hope" in lower:
         return Rule(
             "hotori",
@@ -2193,6 +2205,34 @@ def choose_episode_keeper(
     if winner == "source":
         return "source", None, list(existing)
     return "existing", keeper, [path for path in existing if path != keeper]
+
+
+def plan_anime_movie_duplicate(
+    rule: Rule, source: Path, existing_dirs: Iterable[Path], managed_paths: Iterable[Path],
+) -> tuple[str, Path | None, list[Path]] | None:
+    """Select a keeper only for the explicitly mapped All You Need Is Kill film."""
+    if rule.key != "all_you_need_is_kill_2026":
+        return None
+    existing: list[Path] = []
+    seen: set[str] = set()
+    for folder in existing_dirs:
+        for candidate in iter_videos(folder):
+            if same_file_identity(source, candidate):
+                continue
+            key = str(candidate.resolve())
+            if key not in seen:
+                seen.add(key)
+                existing.append(candidate)
+    if not existing:
+        return None
+    if len(existing) != 1:
+        raise ValueError("canonical anime movie folder has multiple candidate video files")
+    keeper = existing[0]
+    if any(same_file_identity(keeper, managed) for managed in managed_paths):
+        raise ValueError("canonical anime movie keeper is still managed by another qB torrent")
+    return choose_episode_keeper(
+        group_of(source.name), source.stat().st_size, existing, source.name,
+    )
 
 
 def release_edition_status(name: str) -> str:
@@ -3094,6 +3134,29 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
             row["rename_from"] = str(rename_from) if rename_from else ""
             if rename_from and not episode_batch:
                 merge_sources = list(dict.fromkeys([rename_from, *merge_sources]))
+            movie_duplicate = plan_anime_movie_duplicate(
+                rule, source, [destination_dir, *merge_sources], row_managed_paths,
+            )
+            if movie_duplicate is not None:
+                winner, keeper, losers = movie_duplicate
+                if winner == "existing" and keeper is not None:
+                    row["action"] = "delete_qbt_duplicate"
+                    row["status"] = "apply"
+                    row["delete_files"] = "true"
+                    row["cleanup_path"] = str(keeper)
+                    row["cleanup_size"] = str(keeper.stat().st_size)
+                    row["reason"] = (
+                        f"same mapped anime movie; keep smaller verified existing copy {keeper.name} "
+                        f"({keeper.stat().st_size} bytes)"
+                    )
+                    rows.append(row)
+                    continue
+                append_cleanup_snapshot(row, losers)
+                if losers:
+                    row["reason"] = (
+                        "same mapped anime movie; keep the smaller/preferred qB copy and remove "
+                        "the exact existing copy after verified move"
+                    )
             if episode_batch:
                 manifest = qbt_batch_manifest(client, info, destination_dir)
                 row["batch_members"] = json.dumps(manifest, separators=(",", ":"))

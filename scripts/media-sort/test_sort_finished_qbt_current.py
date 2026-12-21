@@ -1608,6 +1608,43 @@ def main() -> None:
     assert wicked_rule.kind == "western_movie_existing"
     assert wicked_rule.root == Path("/media/kyz/sshglashtor/_w2003/Wicked Minds 2003 [w0]")
 
+    all_you_need_source = Path(
+        "/media/kyz/sshflashtor/_as-new/"
+        "ALL.YOU.NEED.IS.KILL.2025.1080p.NF.WEB-DL.JPN.DDP5.1.H.264.MSubs-ToonsHub.mkv"
+    )
+    all_you_need_rule = MODULE.rule_for(
+        None,
+        {"name": all_you_need_source.name.removesuffix(".mkv")},
+        all_you_need_source,
+    )
+    assert all_you_need_rule is not None
+    assert all_you_need_rule.kind == "anime_movie"
+    assert all_you_need_rule.display == "ALL YOU NEED IS KILL 2026"
+    assert all_you_need_rule.root == Path("/media/kyz/sshflashtor/_as")
+    assert "All You Need Is Kill" in all_you_need_rule.aliases
+
+    with tempfile.TemporaryDirectory() as temp:
+        existing_movie = Path(temp) / "ALL YOU NEED IS KILL 2026 [w0]"
+        existing_movie.mkdir()
+        existing_copy = existing_movie / (
+            "ALL.YOU.NEED.IS.KILL.2026.1080p.AMZN.WEB-DL.DUAL.DDP5.1.H.264.MSubs-ToonsHub.mkv"
+        )
+        existing_copy.write_bytes(b"e" * 40)
+        source_copy = Path(temp) / all_you_need_source.name
+        source_copy.write_bytes(b"s" * 70)
+        temp_rule = MODULE.replace(all_you_need_rule, root=Path(temp))
+        destination, primary, prior_episodes, _prior, merge_sources = MODULE.destination_for(
+            temp_rule, source_copy
+        )
+        assert destination == existing_movie
+        assert primary == existing_movie
+        assert prior_episodes is None
+        assert merge_sources == []
+        decision = MODULE.plan_anime_movie_duplicate(
+            temp_rule, source_copy, [existing_movie], []
+        )
+        assert decision == ("existing", existing_copy, [])
+
     monkey_king_source = Path(
         "/media/kyz/sea8TB/Downloads/Monkey.King.The.Volcano.2019.720p.x264.Tv21.mkv"
     )
