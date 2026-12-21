@@ -1173,6 +1173,19 @@ def main() -> None:
                     "censored": edition_files[0],
                 }
 
+                retained_uncensored = root / (
+                    "[Ironclad] Dark Summoner to Dekiteiru - S01E12 [WEB.1080p.AV1].mkv"
+                )
+                retained_uncensored.write_bytes(bytes(100))
+                source_name = "[SubsPlease] Dark Summoner to Dekiteiru - 12 (480p) [A8C75215].mkv"
+                winner, winner_path, losers = MODULE.choose_episode_keeper(
+                    "SubsPlease", 90, [retained_uncensored], source_name
+                )
+                assert MODULE.release_edition_status(
+                    f"{retained_uncensored.name} {retained_uncensored.parent.name}"
+                ) == "uncensored"
+                assert (winner, winner_path, losers) == ("existing", retained_uncensored, [])
+
                 ambiguous_files = [
                     root / "[Ironclad] Sample Series S01E02.mkv",
                     root / "[ASW] Sample Series S01E02.mkv",

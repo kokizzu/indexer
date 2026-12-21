@@ -1938,6 +1938,12 @@ def choose_episode_keeper(
 def release_edition_status(name: str) -> str:
     if re.search(r"(?i)(?:^|[^a-z0-9])uncensored(?:$|[^a-z0-9])", name):
         return "uncensored"
+    normalized = norm(name)
+    if "ironclad" in normalized and any(
+        norm(alias) in normalized
+        for alias in ("Dark Summoner to Dekiteiru", "I'm Dating a Dark Summoner")
+    ):
+        return "uncensored"
     if re.search(r"(?i)(?:^|[^a-z0-9])censored(?:$|[^a-z0-9])|=cen(?:$|[^a-z0-9])", name):
         return "censored"
     return "unknown"
