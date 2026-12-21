@@ -19,6 +19,7 @@ class FakeQbt:
         self.calls = []
         self.infos = []
         self.status_reads = 0
+        self.location_response = "Ok."
 
     def json(self, endpoint, values=None):
         self.calls.append(("GET", endpoint, values))
@@ -45,6 +46,12 @@ class FakeQbt:
             return "Ok."
         if endpoint == "/api/v2/search/delete":
             return "Ok."
+        if endpoint == "/api/v2/torrents/setLocation":
+            selected = set(values["hashes"].split("|"))
+            for info in self.infos:
+                if info["hash"] in selected:
+                    info["save_path"] = values["location"]
+            return self.location_response
         raise AssertionError(endpoint)
 
     def info(self):
@@ -79,6 +86,35 @@ def main():
             assert "zero seeders" in str(exc)
         else:
             raise AssertionError("zero-seeder result was queued")
+
+    source = MODULE.sorter.EASTERN_STAGING / "wrong-title"
+    destination = MODULE.sorter.EASTERN_STAGING / "canonical-title"
+    client.infos = [
+        {"hash": "a" * 40, "name": "Episode 01", "state": "downloading", "save_path": str(source)},
+        {"hash": "b" * 40, "name": "Episode 02", "state": "metaDL", "save_path": str(source)},
+    ]
+    result = MODULE.move_selected(client, ["a" * 40, "b" * 40], source, destination)
+    assert result["moved"] == 2
+    assert all(info["save_path"] == str(destination) for info in client.infos)
+    location_call = next(call for call in client.calls if call[1] == "/api/v2/torrents/setLocation")
+    assert location_call[2] == {"hashes": "|".join(["a" * 40, "b" * 40]), "location": str(destination)}
+    client.location_response = "Fails."
+    client.infos = [
+        {"hash": "c" * 40, "name": "Episode 03", "state": "downloading", "save_path": str(source)},
+    ]
+    result = MODULE.move_selected(client, ["c" * 40], source, destination)
+    assert result["moved"] == 1
+    assert result["qbt_response"] == "Fails."
+
+    client.infos[0]["save_path"] = str(destination)
+    calls_before = len(client.calls)
+    try:
+        MODULE.move_selected(client, ["c" * 40], source, destination)
+    except ValueError as exc:
+        assert "current save path" in str(exc)
+    else:
+        raise AssertionError("changed qB save path was moved")
+    assert len(client.calls) == calls_before
 
 
 if __name__ == "__main__":

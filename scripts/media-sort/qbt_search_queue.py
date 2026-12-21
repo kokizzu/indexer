@@ -154,6 +154,67 @@ def queue_result(client: Any, plan_id: int, index: int, destination: Path) -> di
     }
 
 
+def move_selected(client: Any, torrent_hashes: list[str], source: Path,
+                  destination: Path, *, timeout: float = 30,
+                  sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
+    hashes = [value.strip().lower() for value in torrent_hashes]
+    if not hashes or any(not re.fullmatch(r"[0-9a-f]{40}", value) for value in hashes):
+        raise ValueError("provide one or more exact 40-character torrent hashes")
+    if len(set(hashes)) != len(hashes):
+        raise ValueError("duplicate torrent hashes are not allowed")
+    source = Path(source)
+    destination = Path(destination)
+    if source == destination:
+        raise ValueError("source and destination are identical")
+    sorter.validate_qbt_destination("/api/v2/torrents/setLocation", {
+        "location": str(destination),
+    })
+
+    selected = {str(row.get("hash", "")).lower(): row for row in client.info()}
+    missing = [value for value in hashes if value not in selected]
+    if missing:
+        raise ValueError("selected torrent hash is not present in qBittorrent: " + ",".join(missing))
+    mismatched = [value for value in hashes
+                  if Path(str(selected[value].get("save_path", ""))) != source]
+    if mismatched:
+        raise ValueError("selected torrent current save path does not match the reviewed source: "
+                         + ",".join(mismatched))
+    moving = [value for value in hashes if selected[value].get("state") == "moving"]
+    if moving:
+        raise ValueError("selected torrent is already moving: " + ",".join(moving))
+
+    response = client.request("POST", "/api/v2/torrents/setLocation", {
+        "hashes": "|".join(hashes),
+        "location": str(destination),
+    })
+    deadline = time.monotonic() + timeout
+    while True:
+        current = {str(row.get("hash", "")).lower(): row for row in client.info()}
+        missing = [value for value in hashes if value not in current]
+        if missing:
+            raise sorter.QbtError("selected torrent disappeared during setLocation: "
+                                  + ",".join(missing))
+        if all(Path(str(current[value].get("save_path", ""))) == destination for value in hashes):
+            return {
+                "moved": len(hashes),
+                "destination": str(destination),
+                "qbt_response": response.strip(),
+                "qbt": [{key: current[value].get(key)
+                         for key in ("hash", "name", "state", "progress", "save_path")}
+                        for value in hashes],
+            }
+        if time.monotonic() >= deadline:
+            confirmed = [value for value in hashes
+                         if Path(str(current[value].get("save_path", ""))) == destination]
+            remaining = [value for value in hashes if value not in confirmed]
+            raise TimeoutError(
+                "qBittorrent did not confirm every requested save path before timeout; "
+                f"response={response.strip()!r}, confirmed={len(confirmed)}, "
+                f"remaining={','.join(remaining)}"
+            )
+        sleep(0.25)
+
+
 def main(argv: list[str]) -> int:
     if len(argv) >= 3 and argv[1] == "search":
         try:
@@ -186,7 +247,17 @@ def main(argv: list[str]) -> int:
         except (sorter.QbtError, OSError, ValueError, KeyError) as exc:
             print(str(exc), file=sys.stderr)
             return 1
-    print("usage: qbt_search_queue.py search TITLE | queue SEARCH_ID RESULT_INDEX DESTINATION", file=sys.stderr)
+    if len(argv) == 5 and argv[1] == "move-selected":
+        try:
+            client = sorter.QbtClient()
+            result = move_selected(client, argv[2].split(","), Path(argv[3]), Path(argv[4]))
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        except (sorter.QbtError, OSError, ValueError, TimeoutError, KeyError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+    print("usage: qbt_search_queue.py search TITLE | queue SEARCH_ID RESULT_INDEX DESTINATION | "
+          "move-selected HASH[,HASH...] SOURCE DESTINATION", file=sys.stderr)
     return 2
 
 
