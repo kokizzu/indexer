@@ -1981,11 +1981,12 @@ def choose_qbt_episode_keeper(
         return None
 
     def edition_status(candidate: tuple[dict[str, Any], Path, str]) -> str:
-        source = candidate[1]
-        return release_edition_status(f"{source.stem} {source.parent.name}")
+        info, source, _group = candidate
+        qbt_title = str(info.get("name") or "")
+        return release_edition_status(f"{qbt_title} {source.stem} {source.parent.name}")
 
     statuses = {edition_status(candidate) for candidate in candidates}
-    if "uncensored" in statuses and "censored" in statuses:
+    if "uncensored" in statuses:
         pool = [candidate for candidate in candidates if edition_status(candidate) == "uncensored"]
     elif len(statuses) > 1:
         return None
@@ -2106,6 +2107,15 @@ def plan_qbt_batch_source_wins(
     return sorted(losers, key=lambda path: str(path).casefold())
 
 
+def is_numbered_batch_extra(name: str) -> bool:
+    path = Path(name)
+    return (
+        len(path.parts) > 1
+        and path.parts[0].casefold() in {"extra", "extras"}
+        and re.search(r"(?i)(?:^|[^a-z0-9])(?:ncop|nced|op|ed)\d*(?:$|[^a-z0-9])", path.stem) is not None
+    )
+
+
 def plan_qbt_batch_keepers(
     manifest: list[dict[str, Any]], rule: Rule, existing_dirs: list[Path],
     managed_paths: list[Path], destination_dir: Path,
@@ -2114,12 +2124,27 @@ def plan_qbt_batch_keepers(
     if not manifest:
         return None
     source_by_episode: dict[int, dict[str, Any]] = {}
+    extra_names: set[str] = set()
     for member in manifest:
-        episode = episode_key_for_rule(Path(str(member.get("name") or "")), rule)
+        name = str(member.get("name") or "")
+        episode = episode_key_for_rule(Path(name), rule)
         size = int(member.get("size") or 0)
-        if episode is None or size <= 0 or episode in source_by_episode:
+        if size <= 0:
+            return None
+        if episode is None:
+            if not is_numbered_batch_extra(name) or name in extra_names:
+                return None
+            relative = Path(name)
+            destination = Path(str(member.get("destination") or ""))
+            if destination.exists() or any((folder / relative).is_file() for folder in existing_dirs):
+                return None
+            extra_names.add(name)
+            continue
+        if episode in source_by_episode:
             return None
         source_by_episode[episode] = member
+    if not source_by_episode:
+        return None
 
     existing_by_episode: dict[int, list[Path]] = {}
     seen_dirs: set[Path] = set()
@@ -2775,11 +2800,17 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
                 multi_video_episode
             ):
                 provisional = qbt_batch_manifest(client, info, destination_dir)
-                episodes = [
+                episode_values = [
                     episode_key_for_rule(Path(str(member["name"])), rule)
                     for member in provisional
                 ]
-                if None in episodes or len(set(episodes)) != len(provisional):
+                unknown_members = [
+                    str(member["name"])
+                    for member, episode in zip(provisional, episode_values)
+                    if episode is None and not is_numbered_batch_extra(str(member["name"]))
+                ]
+                episodes = [episode for episode in episode_values if episode is not None]
+                if unknown_members or not episodes or len(set(episodes)) != len(episodes):
                     raise ValueError("multi-video qB torrent does not map to unique episodes in one season")
                 episode_batch = True
                 destination_dir, destination, rename_from, _, merge_sources = destination_for(
@@ -2891,11 +2922,11 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
                             )
                             rows.append(row)
                             continue
-                        keepers, existing_losers, qbt_losers = selection
+                        keepers, existing_losers, _qbt_losers = selection
                         origins = {str(item["origin"]) for item in keepers}
-                        if origins != {"qbt", "existing"} or not qbt_losers:
+                        if not origins.issubset({"qbt", "existing"}) or "qbt" not in origins:
                             row["reason"] = (
-                                "review required: batch keeper selection is not a true mixed source set"
+                                "review required: batch keeper selection has no qB episode winner"
                             )
                             rows.append(row)
                             continue
@@ -2919,7 +2950,7 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
                         )
                         batch_source_wins = True
                         row["reason"] = (
-                            f"mixed batch winners: {sum(item['origin'] == 'qbt' for item in keepers)} qB and "
+                            f"batch winners: {sum(item['origin'] == 'qbt' for item in keepers)} qB and "
                             f"{sum(item['origin'] == 'existing' for item in keepers)} existing per-episode keepers; "
                             "move via qB, then consolidate and remove exact verified duplicates"
                         )
@@ -3606,12 +3637,26 @@ def apply_qbt_batch_mixed(
         str(item["name"]): episode_key_for_rule(Path(str(item["name"])), rule)
         for item in planned
     }
+    extra_names = {
+        name for name, episode in episode_by_name.items()
+        if episode is None and is_numbered_batch_extra(name)
+    }
+    invalid_members = {
+        name for name, episode in episode_by_name.items()
+        if episode is None and name not in extra_names
+    }
+    episode_by_name = {
+        name: episode for name, episode in episode_by_name.items() if episode is not None
+    }
     keeper_by_episode = {int(item["episode"]): item for item in keepers}
+    origins = {str(item.get("origin")) for item in keepers}
     if (
-        None in episode_by_name.values()
+        invalid_members
+        or len(extra_names) != len(planned) - len(episode_by_name)
         or set(episode_by_name.values()) != set(keeper_by_episode)
         or len(keeper_by_episode) != len(keepers)
-        or {str(item.get("origin")) for item in keepers} != {"qbt", "existing"}
+        or not origins.issubset({"qbt", "existing"})
+        or "qbt" not in origins
     ):
         raise ValueError("mixed keeper selection does not cover the exact qB episode manifest")
 
@@ -3622,7 +3667,7 @@ def apply_qbt_batch_mixed(
     for keeper in keepers:
         episode = int(keeper["episode"])
         member = next(
-            item for item in planned if episode_by_name[str(item["name"])] == episode
+            item for item in planned if episode_by_name.get(str(item["name"])) == episode
         )
         if keeper.get("origin") == "qbt":
             if Path(str(keeper.get("path") or "")) != Path(str(member["destination"])):
@@ -3675,10 +3720,10 @@ def apply_qbt_batch_mixed(
             raise ValueError(f"mixed batch cleanup directory contains an unplanned file: {directory}")
 
     qbt_keeper_names = {
-        str(item["name"])
-        for item in planned
-        if keeper_by_episode[episode_by_name[str(item["name"])]].get("origin") == "qbt"
+        name for name, episode in episode_by_name.items()
+        if keeper_by_episode[int(episode)].get("origin") == "qbt"
     }
+    qbt_keeper_names.update(extra_names)
     qbt_receipts = apply_qbt_batch_move(
         client, row, info, verify_names=qbt_keeper_names,
     )
@@ -3688,7 +3733,7 @@ def apply_qbt_batch_mixed(
         episode = int(keeper["episode"])
         if keeper.get("origin") == "qbt":
             member = next(
-                item for item in planned if episode_by_name[str(item["name"])] == episode
+                item for item in planned if episode_by_name.get(str(item["name"])) == episode
             )
             receipt = qbt_receipt_by_name.get(str(member["name"]))
             if receipt is None:
@@ -3696,6 +3741,7 @@ def apply_qbt_batch_mixed(
             final_receipts.append({
                 "episode": episode,
                 "origin": "qbt",
+                "name": str(member["name"]),
                 "path": receipt["destination"],
                 "size": int(receipt["size"]),
                 "sha256": receipt["sha256"],
@@ -3718,9 +3764,22 @@ def apply_qbt_batch_mixed(
         final_receipts.append({
             "episode": episode,
             "origin": "existing",
+            "name": str(keeper["name"]),
             "path": str(destination),
             "size": int(keeper["size"]),
             "sha256": str(keeper["sha256"]),
+        })
+
+    for name in sorted(extra_names, key=str.casefold):
+        receipt = qbt_receipt_by_name.get(name)
+        if receipt is None:
+            raise ValueError(f"verified qB extra receipt is missing: {name}")
+        final_receipts.append({
+            "origin": "qbt_extra",
+            "name": name,
+            "path": receipt["destination"],
+            "size": int(receipt["size"]),
+            "sha256": receipt["sha256"],
         })
 
     qbt_loser_paths: list[Path] = []
@@ -4346,9 +4405,14 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
                 planned = json.loads(row.get("batch_members") or "[]")
                 keepers = json.loads(row.get("batch_keeper_plan") or "[]")
                 receipts = json.loads(result.get("member_receipts") or "[]")
-                receipt_by_episode = {int(item["episode"]): item for item in receipts}
+                episode_receipts = [item for item in receipts if "episode" in item]
+                extra_receipts = [item for item in receipts if "episode" not in item]
+                receipt_by_episode = {int(item["episode"]): item for item in episode_receipts}
                 keeper_by_episode = {int(item["episode"]): item for item in keepers}
                 planned_by_name = {str(item["name"]): item for item in planned}
+                keeper_names = {str(item["name"]) for item in keepers}
+                extra_names = set(planned_by_name) - keeper_names
+                extra_receipt_by_name = {str(item.get("name") or ""): item for item in extra_receipts}
                 qbt_loser_destinations = {
                     str(planned_by_name[str(keeper["name"])]["destination"])
                     for keeper in keepers
@@ -4356,9 +4420,10 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
                 }
                 ok = (
                     bool(planned)
-                    and len(receipts) == len(keepers)
+                    and len(receipts) == len(keepers) + len(extra_names)
                     and set(receipt_by_episode) == set(keeper_by_episode)
-                    and set(planned_by_name) == {str(item.get("name") or "") for item in keepers}
+                    and all(is_numbered_batch_extra(name) for name in extra_names)
+                    and set(extra_receipt_by_name) == extra_names
                     and not qbt_has_hash(client, row["hash"])
                     and all(not Path(str(member["source"])).exists() for member in planned)
                     and all(not Path(path).exists() for path in qbt_loser_destinations)
@@ -4387,6 +4452,20 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
                         and expected.parent != Path(row["destination_dir"])
                         and path == flat_expected
                         and expected.parent.exists()
+                    ):
+                        ok = False
+                for name in extra_names:
+                    item = planned_by_name[name]
+                    receipt = extra_receipt_by_name.get(name, {})
+                    path = Path(str(receipt.get("path") or ""))
+                    expected = Path(str(item["destination"]))
+                    if (
+                        path != expected
+                        or not path.is_file()
+                        or path.stat().st_size != int(item.get("size") or -1)
+                        or int(receipt.get("size") or -1) != int(item.get("size") or -1)
+                        or not receipt.get("sha256")
+                        or verify_media_integrity(path) != receipt.get("sha256")
                     ):
                         ok = False
                 ok = ok and all(

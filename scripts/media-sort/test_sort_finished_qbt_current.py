@@ -1157,13 +1157,13 @@ def main() -> None:
                 MODULE.destination_for = original_destination_for
 
                 edition_files = [
-                    root / "[ToonsHub] Sample Series S01E01 UNCENSORED.mkv",
+                    root / "[Ironclad] Sample Series S01E01.mkv",
                     root / "[ASW] Sample Series S01E01 CENSORED.mkv",
                 ]
                 for path in edition_files:
                     path.write_bytes(bytes(100))
                 edition_infos = [
-                    ({"hash": "uncensored", "name": edition_files[0].name}, edition_files[0]),
+                    ({"hash": "uncensored", "name": "[Ironclad] Sample Series S01E01 (UNCENSORED)"}, edition_files[0]),
                     ({"hash": "censored", "name": edition_files[1].name}, edition_files[1]),
                 ]
                 MODULE.rule_for = lambda _client, _info, _path: MODULE.Rule(
@@ -1174,19 +1174,21 @@ def main() -> None:
                 }
 
                 ambiguous_files = [
-                    root / "[ToonsHub] Sample Series S01E02 UNCENSORED.mkv",
+                    root / "[Ironclad] Sample Series S01E02.mkv",
                     root / "[ASW] Sample Series S01E02.mkv",
                 ]
                 for path in ambiguous_files:
                     path.write_bytes(bytes(100))
                 ambiguous_infos = [
-                    ({"hash": "uncensored-2", "name": ambiguous_files[0].name}, ambiguous_files[0]),
+                    ({"hash": "uncensored-2", "name": "[Ironclad] Sample Series S01E02 (UNCENSORED)"}, ambiguous_files[0]),
                     ({"hash": "unknown-2", "name": ambiguous_files[1].name}, ambiguous_files[1]),
                 ]
                 MODULE.rule_for = lambda _client, _info, _path: MODULE.Rule(
                     "same-episode", "anime_episode", root, "Sample Series", ("Sample Series",), 1, 2
                 )
-                assert MODULE.qbt_episode_duplicate_losers(ambiguous_infos) == {}
+                assert MODULE.qbt_episode_duplicate_losers(ambiguous_infos) == {
+                    "unknown-2": ambiguous_files[0],
+                }
             finally:
                 MODULE.rule_for = original_rule_for
         finally:
@@ -2235,11 +2237,16 @@ def main() -> None:
         source_root.mkdir(parents=True)
         source_one = source_root / "Sample.Series.S01E01.mkv"
         source_two = source_root / "Sample.Series.S01E02.mkv"
+        extra_name = "Extras/[Judas] Sample Series - NCOP01.mkv"
+        source_extra = source_root / extra_name
+        source_extra.parent.mkdir(parents=True)
         source_one.write_bytes(bytes(700))
         source_two.write_bytes(bytes(800))
+        source_extra.write_bytes(bytes(90))
         batch_entries = [
             {"name": source_one.name, "size": source_one.stat().st_size, "priority": 1},
             {"name": source_two.name, "size": source_two.stat().st_size, "priority": 1},
+            {"name": extra_name, "size": source_extra.stat().st_size, "priority": 1},
         ]
         original_western_final = MODULE.WESTERN_FINAL
         original_rule_for = MODULE.rule_for
@@ -2281,7 +2288,9 @@ def main() -> None:
                 location.mkdir(parents=True, exist_ok=True)
                 for entry in batch_entries:
                     old = self.content / str(entry["name"])
-                    old.rename(location / str(entry["name"]))
+                    target = location / str(entry["name"])
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    old.rename(target)
                 if self.content.is_dir() and not any(self.content.iterdir()):
                     self.content.rmdir()
                 self.content = location
@@ -2310,9 +2319,48 @@ def main() -> None:
                 target = Path(planned[0]["destination_dir"])
                 assert (target / existing_episode.name).read_bytes() == bytes(300)
                 assert (target / source_two.name).read_bytes() == bytes(800)
+                assert (target / extra_name).read_bytes() == bytes(90)
                 assert not source_one.exists() and not source_two.exists()
+                assert not source_extra.exists()
                 assert not existing_dir.exists()
                 assert MODULE.verify_rows(qbt, planned, applied) == 0
+
+                all_qbt_western_staging = base / "all_qbt_ws2sort"
+                all_qbt_western_final = base / "all_qbt_ws"
+                all_qbt_western_staging.mkdir()
+                all_qbt_western_final.mkdir()
+                MODULE.WESTERN_FINAL = all_qbt_western_final
+                batch_rule = MODULE.Rule(
+                    "sample_series_all_qbt", "live_action_episode", all_qbt_western_staging,
+                    "Sample Series", ("Sample Series",), 1, 1, year=2026, total=12,
+                )
+                all_qbt_existing_dir = all_qbt_western_staging / "Sample Series S01 2025 [1Ew0]"
+                all_qbt_existing_dir.mkdir()
+                old_episode = all_qbt_existing_dir / "[ToonsHub] Sample Series S01E01.mkv"
+                old_episode.write_bytes(bytes(300))
+                all_qbt_root = base / "all_qbt_download" / "Sample Series S01 all qB wins"
+                all_qbt_root.mkdir(parents=True)
+                all_qbt_one = all_qbt_root / "[SubsPlease] Sample Series S01E01.mkv"
+                all_qbt_two = all_qbt_root / "[SubsPlease] Sample Series S01E02.mkv"
+                all_qbt_extra = all_qbt_root / "Extras" / "[Judas] Sample Series - NCOP01.mkv"
+                all_qbt_extra.parent.mkdir()
+                all_qbt_one.write_bytes(bytes(700))
+                all_qbt_two.write_bytes(bytes(800))
+                all_qbt_extra.write_bytes(bytes(90))
+                batch_entries = [
+                    {"name": path.relative_to(all_qbt_root).as_posix(), "size": path.stat().st_size, "priority": 1}
+                    for path in (all_qbt_one, all_qbt_two, all_qbt_extra)
+                ]
+                source_root = all_qbt_root
+                all_qbt = MultiVideoEpisodeQbt()
+                all_qbt_plan = MODULE.build_plan(all_qbt)
+                assert len(all_qbt_plan) == 1
+                assert all_qbt_plan[0]["status"] == "apply", all_qbt_plan[0]["reason"]
+                assert all_qbt_plan[0]["action"] == "merge_qbt_batch"
+                assert {item["origin"] for item in json.loads(all_qbt_plan[0]["batch_keeper_plan"])} == {"qbt"}
+                assert MODULE.cleanup_entries(all_qbt_plan[0]["cleanup_extras"]) == [
+                    {"path": str(old_episode), "size": old_episode.stat().st_size, "sha256": MODULE.sha256_file(old_episode)}
+                ]
             finally:
                 MODULE.verify_media_integrity = original_integrity
         finally:
