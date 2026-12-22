@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -580,8 +581,10 @@ func (m *Manager) queryArtifacts(paths []string) (map[string]map[string]any, err
 	for _, path := range paths {
 		quoted = append(quoted, quoteClickHouse(path))
 	}
-	query := `SELECT path,source_size,source_sha256,source_mtime_ns,content_size,content_sha256,
-		encoding,redacted,redactions,archive_version,hex(SHA256(content)) AS actual_content_sha256
+	query := `SELECT path,toString(source_size) AS source_size,source_sha256,toString(source_mtime_ns) AS source_mtime_ns,
+		toString(content_size) AS content_size,content_sha256,encoding,toString(redacted) AS redacted,
+		toString(redactions) AS redactions,toString(archive_version) AS archive_version,
+		lower(hex(SHA256(content))) AS actual_content_sha256
 		FROM ` + archiveTable + ` FINAL WHERE path IN (` + strings.Join(quoted, ",") + ") FORMAT JSONEachRow"
 	rows, err := m.ch.Query(query)
 	if err != nil {
@@ -829,6 +832,9 @@ func intValue(value any) int64 {
 		return int64(typed)
 	case json.Number:
 		parsed, _ := typed.Int64()
+		return parsed
+	case string:
+		parsed, _ := strconv.ParseInt(typed, 10, 64)
 		return parsed
 	default:
 		return 0

@@ -63,18 +63,35 @@ func (f *fakeClickHouse) Query(query string) ([]map[string]any, error) {
 		return []map[string]any{{"compressed": size / 2, "uncompressed": size}}, nil
 	case strings.Contains(query, "FROM media_text_artifacts FINAL"):
 		var out []map[string]any
+		stringFields := strings.Contains(query, "toString(source_mtime_ns)")
 		for path, item := range f.rows {
 			if !strings.Contains(query, quoteClickHouse(path)) {
 				continue
 			}
 			h := sha256.Sum256([]byte(item.Content))
-			out = append(out, map[string]any{
-				"path": path, "source_size": item.SourceSize, "source_sha256": item.SourceSHA256,
-				"source_mtime_ns": item.SourceMTimeNS, "content_size": item.ContentSize,
-				"content_sha256": item.ContentSHA256, "actual_content_sha256": hex.EncodeToString(h[:]),
-				"encoding": item.Encoding, "redacted": int64(item.Redacted), "redactions": item.Redactions,
-				"archive_version": int64(item.ArchiveVer),
-			})
+			actualHash := hex.EncodeToString(h[:])
+			row := map[string]any{
+				"path": path, "source_sha256": item.SourceSHA256,
+				"content_sha256": item.ContentSHA256, "actual_content_sha256": strings.ToUpper(actualHash),
+				"encoding": item.Encoding,
+			}
+			if stringFields {
+				row["source_size"] = fmt.Sprint(item.SourceSize)
+				row["source_mtime_ns"] = fmt.Sprint(item.SourceMTimeNS)
+				row["content_size"] = fmt.Sprint(item.ContentSize)
+				row["redacted"] = fmt.Sprint(int64(item.Redacted))
+				row["redactions"] = fmt.Sprint(item.Redactions)
+				row["archive_version"] = fmt.Sprint(item.ArchiveVer)
+				row["actual_content_sha256"] = actualHash
+			} else {
+				row["source_size"] = float64(item.SourceSize)
+				row["source_mtime_ns"] = float64(item.SourceMTimeNS)
+				row["content_size"] = float64(item.ContentSize)
+				row["redacted"] = float64(item.Redacted)
+				row["redactions"] = float64(item.Redactions)
+				row["archive_version"] = float64(item.ArchiveVer)
+			}
+			out = append(out, row)
 		}
 		return out, nil
 	default:
