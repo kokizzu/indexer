@@ -337,12 +337,35 @@ def main() -> None:
                 {"hash": "other", "content_path": "/library/Season/E05.mkv"},
             ]
 
+        @staticmethod
+        def files(torrent_hash: str) -> list[dict[str, object]]:
+            episode = "E04.mkv" if torrent_hash == "selected" else "E05.mkv"
+            return [{"name": episode, "size": 100, "priority": 1}]
+
     remaining_paths = MODULE.current_qbt_paths(ManagedPathQbt(), exclude_hash="SELECTED")
     assert remaining_paths == [Path("/library/Season/E05.mkv")]
     assert MODULE.path_under(remaining_paths[0], Path("/library/Season"))
     assert MODULE.qbt_paths_from_infos(
         ManagedPathQbt.info(), exclude_hash="SELECTED"
     ) == [Path("/library/Season/E05.mkv")]
+
+    class SharedRootQbt:
+        @staticmethod
+        def info() -> list[dict[str, object]]:
+            return [
+                {"hash": "selected", "content_path": "/library/_as-new"},
+                {"hash": "other", "content_path": "/library/_as-new"},
+            ]
+
+        @staticmethod
+        def files(torrent_hash: str) -> list[dict[str, object]]:
+            name = "selected.mkv" if torrent_hash == "selected" else "other.mkv"
+            return [{"name": name, "size": 100, "priority": 1}]
+
+    shared_root = SharedRootQbt()
+    assert MODULE.qbt_paths_from_infos(
+        shared_root.info(), exclude_hash="SELECTED", client=shared_root
+    ) == [Path("/library/_as-new/other.mkv")]
     assert MODULE.qbt_title_matches(
         [{"name": "You.Are.Desire.S01.1080p"}, {"name": "Different Drama"}],
         "You Are Desire",

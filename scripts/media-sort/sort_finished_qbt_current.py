@@ -3087,7 +3087,8 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
     infos = client.info()
     load_library_index(infos)
     existing_season_folders.cache_clear()
-    managed_paths = current_qbt_paths(client)
+    managed_paths_by_hash = qbt_paths_by_hash(infos, client)
+    managed_paths = [path for paths in managed_paths_by_hash.values() for path in paths]
     complete_infos = [info for info in infos if complete(info)]
     duplicate_candidates = [
         (info, source)
@@ -3099,9 +3100,13 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
     for info in sorted(complete_infos, key=lambda item: str(item.get("name") or "").lower()):
         source = source_for(client, info)
         row = row_base(info, source)
-        row_managed_paths = qbt_paths_from_infos(
-            infos, exclude_hash=str(info.get("hash") or "")
-        )
+        row_hash = str(info.get("hash") or "").lower()
+        row_managed_paths = [
+            path
+            for torrent_hash, paths in managed_paths_by_hash.items()
+            if torrent_hash != row_hash
+            for path in paths
+        ]
         if source is None or not source.exists():
             row["reason"] = "qB reports complete but local single video content was not resolved"
             rows.append(row)
@@ -3535,15 +3540,55 @@ def qbt_owns_path(info: dict[str, Any], target: Path) -> bool:
 
 
 def qbt_paths_from_infos(
-    infos: Iterable[dict[str, Any]], exclude_hash: str | None = None
+    infos: Iterable[dict[str, Any]], exclude_hash: str | None = None,
+    client: QbtClient | None = None,
 ) -> list[Path]:
     result: list[Path] = []
     for info in infos:
         if exclude_hash and str(info.get("hash") or "").lower() == exclude_hash.lower():
             continue
         content = str(info.get("content_path") or "")
-        if content:
-            result.append(Path(content))
+        if not content:
+            continue
+        content_path = Path(content)
+        if is_video(content_path):
+            result.append(content_path)
+            continue
+        if client is None:
+            result.append(content_path)
+            continue
+        try:
+            entries = client.files(str(info.get("hash") or ""))
+        except QbtError:
+            result.append(content_path)
+            continue
+        for entry in entries:
+            if int(entry.get("priority", 1)) <= 0:
+                continue
+            name = str(entry.get("name") or "")
+            if not name:
+                continue
+            relative = Path(name)
+            if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+                continue
+            if content_path.name == relative.name:
+                member_path = content_path
+            elif relative.parts[0] == content_path.name:
+                member_path = content_path.parent / relative
+            else:
+                member_path = content_path / relative
+            result.append(member_path)
+    return result
+
+
+def qbt_paths_by_hash(
+    infos: Iterable[dict[str, Any]], client: QbtClient,
+) -> dict[str, list[Path]]:
+    result: dict[str, list[Path]] = {}
+    for info in infos:
+        torrent_hash = str(info.get("hash") or "").lower()
+        if torrent_hash:
+            result[torrent_hash] = qbt_paths_from_infos([info], client=client)
     return result
 
 
@@ -3557,7 +3602,12 @@ def qbt_title_matches(infos: Iterable[dict[str, Any]], title: str) -> list[dict[
 
 
 def current_qbt_paths(client: QbtClient, exclude_hash: str | None = None) -> list[Path]:
-    return qbt_paths_from_infos(client.info(), exclude_hash)
+    return [
+        path
+        for torrent_hash, paths in qbt_paths_by_hash(client.info(), client).items()
+        if exclude_hash is None or torrent_hash != exclude_hash.lower()
+        for path in paths
+    ]
 
 
 def merge_member_matches_rule(path: Path, rule: Rule) -> bool:
