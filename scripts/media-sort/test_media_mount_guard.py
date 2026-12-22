@@ -70,6 +70,11 @@ def main() -> None:
         finally:
             MODULE.parse_mountinfo = original_parse
 
+        external_alias = root / "sea8TB-downloads"
+        external_alias.symlink_to(target_mount / "_ws2sort", target_is_directory=True)
+        rows = MODULE.check_paths([external_alias], manifest=manifest, mountinfo=mountinfo)
+        assert [row["mountpoint"] for row in rows] == [str(target_mount)]
+
         outside = root / "outside"
         outside.mkdir()
         unsafe_alias = source_mount / "Downloads" / "outside"

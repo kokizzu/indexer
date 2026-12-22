@@ -44,3 +44,9 @@ service is unavailable, qB queue/move/delete operations stop rather than
 falling back to an unguarded filesystem path. Library snapshots also fail
 closed; they never switch to a filesystem scan when ClickHouse or the mount
 preflight is unavailable.
+
+For a symlink alias, validate the configured lexical mount when one applies and
+the fully resolved target mount independently. The resolved target must itself
+match a configured mount identity and access mode; keep writes pinned to that
+verified target descriptor. An alias never makes an unconfigured or offline
+target safe.

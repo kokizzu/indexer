@@ -139,19 +139,17 @@ def check_paths(paths: Iterable[str | Path], write: bool = False,
         path = Path(os.path.normpath(raw))
         if not path.is_absolute() or path == Path("/"):
             raise RuntimeError(f"media path must be an absolute non-root path: {raw}")
-        lexical_expectation = _expectation_for(path, expectations)
-        if lexical_expectation is None:
-            raise RuntimeError(f"media path is not covered by mount expectations: {path}")
         try:
             resolved = path.resolve(strict=False)
         except OSError as exc:
             raise RuntimeError(f"media path cannot be resolved under expected mountpoint: {path}") from exc
+        lexical_expectation = _expectation_for(path, expectations)
         resolved_expectation = _expectation_for(resolved, expectations)
         if resolved_expectation is None:
             raise RuntimeError(f"media path resolves outside configured mounts: {path}")
-        mount_expectations = {
-            item["mountpoint"]: item for item in (lexical_expectation, resolved_expectation)
-        }
+        mount_expectations = {resolved_expectation["mountpoint"]: resolved_expectation}
+        if lexical_expectation is not None:
+            mount_expectations[lexical_expectation["mountpoint"]] = lexical_expectation
         mount_entries = {
             mountpoint: _active_entry(item, entries, write)
             for mountpoint, item in mount_expectations.items()

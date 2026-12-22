@@ -71,33 +71,48 @@ func (g Guard) Check(path string, write bool) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	expectation, ok := matchExpectation(manifest.Mounts, path)
-	if !ok {
-		return Status{}, fmt.Errorf("media path is not covered by mount expectations: %s", path)
+	resolved, err := resolveMediaPath(path)
+	if err != nil {
+		return Status{}, fmt.Errorf("media path cannot be resolved: %s: %w", path, err)
+	}
+	lexicalExpectation, lexicalOK := matchExpectation(manifest.Mounts, path)
+	targetExpectation, targetOK := matchExpectation(manifest.Mounts, resolved)
+	if !targetOK {
+		return Status{}, fmt.Errorf("media path resolves outside configured mounts: %s", path)
 	}
 	entries, err := g.readMountInfo()
 	if err != nil {
 		return Status{}, fmt.Errorf("read active mount table: %w", err)
 	}
-	entry, err := selectMount(entries, expectation)
-	if err != nil {
-		return Status{}, err
+	expectations := []Expectation{targetExpectation}
+	if lexicalOK && lexicalExpectation.Mountpoint != targetExpectation.Mountpoint {
+		expectations = append(expectations, lexicalExpectation)
 	}
-	if err := checkAccessMode(entry, write); err != nil {
-		return Status{}, err
+	var targetEntry mountEntry
+	for _, expectation := range expectations {
+		entry, err := selectMount(entries, expectation)
+		if err != nil {
+			return Status{}, err
+		}
+		if err := checkAccessMode(entry, write); err != nil {
+			return Status{}, err
+		}
+		if err := verifyMountRoot(expectation, entry); err != nil {
+			return Status{}, err
+		}
+		if expectation.Mountpoint == targetExpectation.Mountpoint {
+			targetEntry = entry
+		}
 	}
-	if err := verifyMountRoot(expectation, entry); err != nil {
-		return Status{}, err
-	}
-	if err := verifyPathAccess(path, expectation, entry, write); err != nil {
+	if err := verifyPathAccess(resolved, targetExpectation, targetEntry, write); err != nil {
 		return Status{}, err
 	}
 	return Status{
-		Mountpoint: expectation.Mountpoint,
-		Filesystem: entry.Filesystem,
-		MountID:    entry.ID,
-		Device:     entry.Device,
-		ReadOnly:   entry.ReadOnly(),
+		Mountpoint: targetExpectation.Mountpoint,
+		Filesystem: targetEntry.Filesystem,
+		MountID:    targetEntry.ID,
+		Device:     targetEntry.Device,
+		ReadOnly:   targetEntry.ReadOnly(),
 	}, nil
 }
 
@@ -142,8 +157,11 @@ func (p *PinnedPath) Resolve(path string) (string, error) {
 	if p == nil || p.file == nil {
 		return "", errors.New("mount pin is closed")
 	}
-	path = filepath.Clean(strings.TrimSpace(path))
-	rel, err := filepath.Rel(p.status.Mountpoint, path)
+	resolved, err := resolveMediaPath(filepath.Clean(strings.TrimSpace(path)))
+	if err != nil {
+		return "", fmt.Errorf("media path cannot be resolved under pinned mount: %w", err)
+	}
+	rel, err := filepath.Rel(p.status.Mountpoint, resolved)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return "", fmt.Errorf("path is outside pinned mountpoint %s", p.status.Mountpoint)
 	}
@@ -356,6 +374,32 @@ func verifyPathAccess(path string, expectation Expectation, entry mountEntry, wr
 		return fmt.Errorf("mount path access check failed at %s: %w", resolved, err)
 	}
 	return nil
+}
+
+func resolveMediaPath(path string) (string, error) {
+	probe := filepath.Clean(path)
+	missing := make([]string, 0)
+	for {
+		if _, err := os.Lstat(probe); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			return "", err
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			return "", fmt.Errorf("no existing ancestor for %s", path)
+		}
+		missing = append(missing, filepath.Base(probe))
+		probe = parent
+	}
+	resolved, err := filepath.EvalSymlinks(probe)
+	if err != nil {
+		return "", err
+	}
+	for index := len(missing) - 1; index >= 0; index-- {
+		resolved = filepath.Join(resolved, missing[index])
+	}
+	return filepath.Clean(resolved), nil
 }
 
 func deviceForUUID(uuid string) (string, error) {
