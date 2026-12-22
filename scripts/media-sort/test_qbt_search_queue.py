@@ -162,6 +162,25 @@ def main():
         assert client.download_limits == [("a" * 40, 0)], client.download_limits
         assert client.infos[0]["state"] == "downloading"
 
+        client.add_hash = "b" * 40
+        client.infos = []
+        client.torrent_files = [
+            {"index": index, "name": f"Release/Episode {index + 1:02}.mkv", "size": 900, "priority": 1}
+            for index in range(9)
+        ]
+        range_plan = [{**selected_plan[0], "fileUrl": "magnet:?xt=urn:btih:" + "b" * 40}]
+        MODULE.save_search_plan(job_id + 3, "Ladies versus Butlers Specials", range_plan)
+        selected_range = MODULE.queue_result_selected(
+            client, job_id + 3, 0, destination,
+            "Episode 04|Episode 05|Episode 06|Episode 07|Episode 08|Episode 09", 6,
+            timeout=1, sleep=lambda _: None,
+        )
+        assert selected_range["selected_count"] == 6
+        assert selected_range["excluded_count"] == 3
+        range_priority = [call for call in client.calls if call[1] == "/api/v2/torrents/filePrio"][-1]
+        assert range_priority[2] == {"hash": "b" * 40, "id": "0|1|2", "priority": "0"}
+
+        client.add_hash = "a" * 40
         direct_plan = [{**selected_plan[0], "fileUrl": "https://example.invalid/release.torrent"}]
         MODULE.save_search_plan(job_id + 2, "Ladies versus Butlers Specials", direct_plan)
         calls_before = len(client.calls)

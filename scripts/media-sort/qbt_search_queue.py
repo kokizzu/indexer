@@ -196,8 +196,9 @@ def release_metadata_limit(client: Any, torrent_hash: str) -> dict[str, Any]:
 def queue_result_selected(client: Any, plan_id: int, index: int, destination: Path,
                           keep_token: str, expected_count: int, *, timeout: float = 180,
                           sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
-    if not keep_token.strip() or expected_count < 1:
-        raise ValueError("a keep-file token and positive expected file count are required")
+    keep_tokens = [token.strip().casefold() for token in keep_token.split("|") if token.strip()]
+    if not keep_tokens or expected_count < 1:
+        raise ValueError("one or more keep-file tokens and a positive expected file count are required")
     sorter.validate_qbt_destination("/api/v2/torrents/add", {"savepath": str(destination)})
     plan_path = STATE_DIR / f"{plan_id}.json"
     plan = json.loads(plan_path.read_text())
@@ -261,12 +262,11 @@ def queue_result_selected(client: Any, plan_id: int, index: int, destination: Pa
         if not files or not all("index" in row and "name" in row for row in files):
             raise TimeoutError("qBittorrent did not expose a complete torrent file list")
 
-        token = keep_token.casefold()
-
         def is_selected(row: dict[str, Any]) -> bool:
             parts = Path(str(row.get("name") or "")).parts
             relative_parts = parts[1:] if len(parts) > 1 else parts
-            return token in "/".join(relative_parts).casefold()
+            normalized_name = "/".join(relative_parts).casefold()
+            return any(token in normalized_name for token in keep_tokens)
 
         selected = [row for row in files if is_selected(row)]
         if len(selected) != expected_count:
