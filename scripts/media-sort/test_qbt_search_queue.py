@@ -24,6 +24,7 @@ class FakeQbt:
         self.download_limits = []
         self.add_name = "Drama 720p ENG SUB"
         self.add_hash = "d" * 40
+        self.defer_delete_files = False
 
     def json(self, endpoint, values=None):
         self.calls.append(("GET", endpoint, values))
@@ -84,10 +85,16 @@ class FakeQbt:
         return self.torrent_files
 
     def delete(self, torrent_hash, delete_files):
+        matching = [row for row in self.infos if row["hash"] == torrent_hash]
         self.request("POST", "/api/v2/torrents/delete", {
             "hashes": torrent_hash,
             "deleteFiles": "true" if delete_files else "false",
         })
+        if delete_files and not self.defer_delete_files:
+            for row in matching:
+                content_path = Path(str(row.get("content_path") or ""))
+                if content_path.is_file():
+                    content_path.unlink()
 
 
 def main():
@@ -250,6 +257,66 @@ def main():
     else:
         raise AssertionError("changed qB save path was moved")
     assert len(client.calls) == calls_before
+
+    with tempfile.TemporaryDirectory() as temp:
+        folder = Path(temp) / "Tank Chair S01"
+        folder.mkdir()
+        duplicate = folder / "replacement.mkv"
+        keeper = folder / "english-keeper.mkv"
+        duplicate.write_bytes(b"verified replacement")
+        keeper.write_bytes(b"smaller English-subtitled keeper")
+        digest = "c" * 40
+        client.infos = [{
+            "hash": digest,
+            "name": duplicate.name,
+            "state": "stalledUP",
+            "progress": 1,
+            "amount_left": 0,
+            "save_path": str(folder),
+            "content_path": str(duplicate),
+        }]
+        client.torrent_files = [{
+            "index": 0,
+            "name": duplicate.name,
+            "size": duplicate.stat().st_size,
+            "priority": 1,
+        }]
+        client.defer_delete_files = True
+        calls_before = len(client.calls)
+        try:
+            MODULE.remove_verified_duplicate(
+                client, digest, duplicate, duplicate.stat().st_size,
+                keeper, keeper.stat().st_size, english_confirmation="pending",
+                sleep=lambda _: None,
+            )
+        except ValueError as exc:
+            assert "English-subtitle confirmation" in str(exc)
+        else:
+            raise AssertionError("duplicate removal accepted an unverified English keeper")
+        assert len(client.calls) == calls_before
+        assert duplicate.is_file() and keeper.is_file()
+        original_verify = MODULE.sorter.verify_media_integrity
+        MODULE.sorter.verify_media_integrity = lambda path: "verified" if Path(path).is_file() else None
+
+        def finish_async_delete(_delay):
+            if duplicate.is_file():
+                duplicate.unlink()
+
+        try:
+            removed = MODULE.remove_verified_duplicate(
+                client, digest, duplicate, duplicate.stat().st_size,
+                keeper, keeper.stat().st_size, english_confirmation="confirmed",
+                sleep=finish_async_delete,
+            )
+        finally:
+            MODULE.sorter.verify_media_integrity = original_verify
+        assert removed["deleted"] is True
+        assert removed["deleted_bytes"] == len(b"verified replacement")
+        assert removed["keeper_bytes"] == len(b"smaller English-subtitled keeper")
+        assert not duplicate.exists() and keeper.is_file()
+        assert client.infos == []
+        delete_call = [call for call in client.calls if call[1] == "/api/v2/torrents/delete"][-1]
+        assert delete_call[2] == {"hashes": digest, "deleteFiles": "true"}
 
 
 if __name__ == "__main__":

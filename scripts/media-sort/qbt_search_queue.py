@@ -390,6 +390,83 @@ def move_selected(client: Any, torrent_hashes: list[str], source: Path,
         sleep(0.25)
 
 
+def remove_verified_duplicate(
+    client: Any, torrent_hash: str, source: Path, source_size: int,
+    keeper: Path, keeper_size: int, *, english_confirmation: str,
+    timeout: float = 30, sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    digest = torrent_hash.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{40}", digest):
+        raise ValueError("provide one exact 40-character qBittorrent hash")
+    source = Path(source)
+    keeper = Path(keeper)
+    if not source.is_absolute() or not keeper.is_absolute():
+        raise ValueError("source and keeper paths must be absolute")
+    if source.parent != keeper.parent or source == keeper:
+        raise ValueError("duplicate source and keeper must be distinct files in the same folder")
+    if english_confirmation != "confirmed":
+        raise ValueError("explicit English-subtitle confirmation is required for the keeper")
+    if source_size <= 0 or keeper_size <= 0:
+        raise ValueError("source and keeper sizes must be positive")
+
+    matches = client.info(digest)
+    if len(matches) != 1 or str(matches[0].get("hash") or "").lower() != digest:
+        raise ValueError("the exact qBittorrent hash is not present exactly once")
+    info = matches[0]
+    if not sorter.complete(info):
+        raise ValueError("refusing to remove an incomplete qBittorrent torrent")
+    if Path(str(info.get("content_path") or "")) != source:
+        raise ValueError("qBittorrent content path does not match the reviewed duplicate")
+    if Path(str(info.get("save_path") or "")) != source.parent:
+        raise ValueError("qBittorrent save path does not match the reviewed duplicate folder")
+    if not source.is_file() or source.stat().st_size != source_size:
+        raise ValueError("duplicate source is missing or its size changed")
+    if not keeper.is_file() or keeper.stat().st_size != keeper_size:
+        raise ValueError("English keeper is missing or its size changed")
+    videos = [
+        item for item in client.files(digest)
+        if int(item.get("size") or 0) > 0
+        and Path(str(item.get("name") or "")).suffix.lower() in sorter.VIDEO_EXTENSIONS
+    ]
+    if (
+        len(videos) != 1
+        or Path(str(videos[0].get("name") or "")).name != source.name
+        or int(videos[0].get("size") or 0) != source_size
+    ):
+        raise ValueError("qBittorrent's exact video manifest does not match the reviewed duplicate")
+    if sorter.same_file_identity(source, keeper):
+        raise ValueError("duplicate source and keeper are the same physical file")
+
+    source_hash = sorter.verify_media_integrity(source)
+    keeper_hash = sorter.verify_media_integrity(keeper)
+    if not source_hash or not keeper_hash:
+        raise ValueError("source and keeper must both pass the full-decode integrity gate")
+
+    client.delete(digest, True)
+    deadline = time.monotonic() + timeout
+    while client.info(digest) or source.exists():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("qBittorrent did not finish removing the exact duplicate before timeout")
+        sleep(0.25)
+    if (
+        not keeper.is_file()
+        or keeper.stat().st_size != keeper_size
+        or sorter.verify_media_integrity(keeper) != keeper_hash
+    ):
+        raise sorter.QbtError("verified English keeper changed during exact duplicate removal")
+    return {
+        "deleted": True,
+        "hash": digest,
+        "source": str(source),
+        "deleted_bytes": source_size,
+        "keeper": str(keeper),
+        "keeper_bytes": keeper_size,
+        "keeper_sha256": keeper_hash,
+        "qbt_absent": True,
+        "keeper_verified": True,
+    }
+
+
 def main(argv: list[str]) -> int:
     if len(argv) >= 3 and argv[1] == "search":
         try:
@@ -451,10 +528,22 @@ def main(argv: list[str]) -> int:
         except (sorter.QbtError, OSError, ValueError, TimeoutError, KeyError) as exc:
             print(str(exc), file=sys.stderr)
             return 1
+    if len(argv) == 8 and argv[1] == "remove-verified-duplicate":
+        try:
+            client = sorter.QbtClient()
+            result = remove_verified_duplicate(
+                client, argv[2], Path(argv[3]), int(argv[4]), Path(argv[5]), int(argv[6]),
+                english_confirmation=argv[7],
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        except (sorter.QbtError, OSError, ValueError, TimeoutError, KeyError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
     print("usage: qbt_search_queue.py search TITLE | queue SEARCH_ID RESULT_INDEX DESTINATION | "
           "queue-selected SEARCH_ID RESULT_INDEX DESTINATION KEEP_TOKEN EXPECTED_COUNT | "
-          "release-metadata-limit HASH | "
-          "move-selected HASH[,HASH...] SOURCE DESTINATION", file=sys.stderr)
+          "release-metadata-limit HASH | move-selected HASH[,HASH...] SOURCE DESTINATION | "
+          "remove-verified-duplicate HASH SOURCE SOURCE_SIZE KEEPER KEEPER_SIZE confirmed", file=sys.stderr)
     return 2
 
 
