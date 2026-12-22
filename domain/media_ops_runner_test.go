@@ -38,6 +38,13 @@ func TestApplyResultStateRecognizesMergedDuplicateDeletion(t *testing.T) {
 	}
 }
 
+func TestApplyResultStateRecognizesMergedQBBatch(t *testing.T) {
+	got := applyResultState(mediaops.ApplyResult{Result: "merged_qbt_batch_and_qbt_removed"})
+	if got != "moved" {
+		t.Fatalf("merged qB batch result state = %q, want moved", got)
+	}
+}
+
 func TestStartMediaOpsSortRunsWorkflowAndPersistsReceipts(t *testing.T) {
 	root := t.TempDir()
 	planDir := filepath.Join(root, "state", "media-sort", "sorter")

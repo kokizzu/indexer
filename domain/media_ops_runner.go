@@ -482,7 +482,7 @@ func selectedResult(results []mediaops.ApplyResult, hash string) (mediaops.Apply
 
 func applyResultState(result mediaops.ApplyResult) string {
 	switch result.Result {
-	case "moved_and_qbt_removed", "merged_qbt_collision":
+	case "moved_and_qbt_removed", "merged_qbt_collision", "merged_qbt_batch_and_qbt_removed":
 		return "moved"
 	case "deleted_qbt_and_file", "deleted_qbt_batch_duplicate", "deleted_qbt_duplicate_and_merged":
 		return "deleted"
