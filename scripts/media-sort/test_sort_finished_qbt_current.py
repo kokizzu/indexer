@@ -1435,6 +1435,47 @@ def main() -> None:
     )
     assert occultic_batch_rule.total == 12
 
+    zoku_entries = [
+        {
+            "name": (
+                "Zoku Sayonara Zetsubou Sensei/"
+                f"[celery] Zoku Sayonara Zetsubou Sensei - E{episode:02d} BD 1080p.mkv"
+            ),
+            "size": 100,
+            "priority": 1,
+        }
+        for episode in range(1, 14)
+    ]
+
+    class ZokuBatchQbt:
+        @staticmethod
+        def files(_torrent_hash: str) -> list[dict[str, object]]:
+            return zoku_entries
+
+    zoku_source = Path(
+        "/media/kyz/sshflashtor/_as-new/Sayonara Zetsubou Sensei, "
+        "Zoku Sayonara Zetsubou Sensei S02 2008=check/"
+        "Zoku Sayonara Zetsubou Sensei/"
+        "[celery] Zoku Sayonara Zetsubou Sensei - E01 BD 1080p.mkv"
+    )
+    zoku_rule = MODULE.rule_for(
+        ZokuBatchQbt(),
+        {"hash": "zoku-sayonara-s02", "name": "[celery] Zoku Sayonara Zetsubou Sensei (S02)"},
+        zoku_source,
+    )
+    assert zoku_rule is not None
+    assert (
+        zoku_rule.key,
+        zoku_rule.kind,
+        zoku_rule.season,
+        zoku_rule.episode,
+        zoku_rule.total,
+        zoku_rule.root,
+    ) == ("zoku_sayonara_zetsubou_sensei_s02", "anime_batch", 2, 13, 13, MODULE.ANIME_FINAL)
+    assert [MODULE.episode_key_for_rule(Path(str(entry["name"])), zoku_rule) for entry in zoku_entries] == list(
+        range(1, 14)
+    )
+
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp)
         save = base / "Occultic;Nine S01 [11-11of12Ew0]"

@@ -1226,6 +1226,46 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
     lower = name.lower()
     parsed = parse_season_episode(name)
 
+    if (
+        client is not None
+        and "zoku sayonara zetsubou sensei" in lower
+        and re.search(r"\bs0?2\b", lower)
+    ):
+        try:
+            entries = [
+                entry for entry in client.files(str(info.get("hash") or ""))
+                if entry.get("priority", 1) > 0
+                and Path(str(entry.get("name") or "")).suffix.lower() in VIDEO_EXTENSIONS
+            ]
+        except QbtError:
+            entries = []
+        episodes = {
+            int(match.group(1))
+            for entry in entries
+            if (match := re.search(
+                r"\s[-–—]\s*e0*(\d{1,3})(?!\d)",
+                str(entry.get("name") or ""),
+                flags=re.IGNORECASE,
+            ))
+        }
+        if len(entries) == 13 and episodes == set(range(1, 14)):
+            aliases = (
+                "Sayonara, Zetsubou-Sensei",
+                "Sayonara Zetsubou Sensei",
+                "Zoku Sayonara Zetsubou Sensei",
+            )
+            return Rule(
+                "zoku_sayonara_zetsubou_sensei_s02",
+                "anime_batch",
+                ANIME_FINAL,
+                ", ".join(aliases),
+                aliases,
+                2,
+                13,
+                year=2008,
+                total=13,
+            )
+
     series_episode = parsed or parse_season_episode(source.name)
     if series_episode is not None:
         season, episode = series_episode
@@ -3676,6 +3716,18 @@ def episode_key_for_rule(path: Path, rule: Rule) -> int | None:
     episode = parse_compact_episode(path.name, rule.aliases)
     if episode is not None:
         return episode
+    if rule.key == "zoku_sayonara_zetsubou_sensei_s02":
+        normalized = norm(path.as_posix())
+        if not any(norm(alias) in normalized for alias in rule.aliases):
+            return None
+        match = re.search(
+            r"\s[-–—]\s*e0*(\d{1,3})(?!\d)",
+            path.name,
+            flags=re.IGNORECASE,
+        )
+        if match:
+            episode = int(match.group(1))
+            return episode if 1 <= episode <= 13 else None
     if rule.season is not None:
         numbered = re.fullmatch(
             r"(?:episode|episodes|ep|e)?[ ._-]*0*(\d{1,3})(?:v\d+)?",
