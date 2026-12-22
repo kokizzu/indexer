@@ -7,7 +7,7 @@ MEDIA_OPS_URL ?= http://127.0.0.1:18080
 MEDIA_OPS_GOCACHE ?= $(CURDIR)/_tmp/media-ops-build-cache
 
 .PHONY: media-sort-migration-plan media-sort-migration-copy media-sort-migration-verify-copy media-sort-migration-retire media-sort-migration-apply media-sort-migration-verify media-sort-migration-test media-sort-integrity-cache-plan media-sort-integrity-cache-copy media-sort-integrity-cache-verify media-sort-integrity-cache-retire media-sort-integrity-cache-test media-sort-integrity-gate-test media-sort-integrity-inspect media-sort-integrity-verify media-sort-sorter-test media-sort-index-benchmark media-sort-sorter-plan media-sort-sorter-apply-selected media-sort-sorter-verify-selected media-sort-sorter-inspect-hash media-sort-sorter-inspect-path media-sort-sorter-inspect-title media-sort-sorter-canonicalize media-sort-anime-alias-test media-sort-anime-alias-plan media-sort-anime-alias-verify media-sort-anime-marker-test media-sort-anime-marker-plan media-sort-anime-marker-verify media-sort-anime-marker-apply plan-sort-finished-qbt-current apply-sort-finished-qbt-current-selected verify-sort-finished-qbt-current-selected media-ops-test media-ops-tidy media-ops-progress-test media-ops-polling-test media-ops-sort-start media-ops-sort-status media-ops-sort-sync media-ops-record-external-move
-.PHONY: media-sort-qbt-search media-sort-qbt-search-queue media-sort-qbt-search-queue-selected media-sort-qbt-set-location media-sort-qbt-search-test
+.PHONY: media-sort-qbt-search media-sort-qbt-search-queue media-sort-qbt-search-queue-selected media-sort-qbt-set-location media-sort-qbt-search-release-metadata-limit media-sort-qbt-search-test
 .PHONY: media-sort-hgame-priority-plan media-sort-hgame-priority-apply media-sort-hgame-priority-verify media-sort-hgame-priority-test
 .PHONY: media-sort-movie-raw-plan media-sort-movie-raw-apply media-sort-movie-raw-verify media-sort-movie-raw-test
 .PHONY: media-sort-movie-ops-relocation-plan media-sort-movie-ops-relocation-copy media-sort-movie-ops-relocation-verify-copy media-sort-movie-ops-relocation-retire media-sort-movie-ops-relocation-verify media-sort-movie-ops-relocation-test media-sort-movie-ops-service-test media-sort-movie-ops-service-install
@@ -167,6 +167,11 @@ media-sort-qbt-set-location:
 	@test -n "$(QBT_MOVE_SOURCE)" || { printf '%s\n' 'Set QBT_MOVE_SOURCE to the reviewed current qB save path'; exit 2; }
 	@test -n "$(QBT_MOVE_DESTINATION)" || { printf '%s\n' 'Set QBT_MOVE_DESTINATION to an approved library path'; exit 2; }
 	python3 -u scripts/media-sort/qbt_search_queue.py move-selected "$(QBT_MOVE_HASHES)" "$(QBT_MOVE_SOURCE)" "$(QBT_MOVE_DESTINATION)"
+
+QBT_SEARCH_HASH ?=
+media-sort-qbt-search-release-metadata-limit:
+	@test -n "$(QBT_SEARCH_HASH)" || { printf '%s\n' 'Set QBT_SEARCH_HASH to one exact torrent hash'; exit 2; }
+	python3 -u scripts/media-sort/qbt_search_queue.py release-metadata-limit "$(QBT_SEARCH_HASH)"
 
 media-sort-qbt-search-test:
 	python3 -B scripts/media-sort/test_qbt_search_queue.py

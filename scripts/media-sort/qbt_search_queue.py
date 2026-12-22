@@ -172,6 +172,27 @@ def queue_result(client: Any, plan_id: int, index: int, destination: Path) -> di
     }
 
 
+def release_metadata_limit(client: Any, torrent_hash: str) -> dict[str, Any]:
+    digest = torrent_hash.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{40}", digest):
+        raise ValueError("provide one exact 40-character torrent hash")
+    matches = client.info(digest)
+    if len(matches) != 1:
+        raise ValueError("exact qBittorrent torrent hash is not present")
+    state = str(matches[0].get("state") or "")
+    if state not in {"metaDL", "downloading"}:
+        raise ValueError(f"refusing to change download limit in qBittorrent state {state!r}")
+    client.request("POST", "/api/v2/torrents/setDownloadLimit", {
+        "hashes": digest,
+        "limit": "0",
+    })
+    current = client.info(digest)
+    if len(current) != 1 or str(current[0].get("hash") or "").lower() != digest:
+        raise sorter.QbtError("qBittorrent did not confirm the exact torrent after limit reset")
+    return {key: current[0].get(key)
+            for key in ("hash", "name", "state", "progress", "save_path")}
+
+
 def queue_result_selected(client: Any, plan_id: int, index: int, destination: Path,
                           keep_token: str, expected_count: int, *, timeout: float = 180,
                           sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
@@ -209,10 +230,6 @@ def queue_result_selected(client: Any, plan_id: int, index: int, destination: Pa
             "savepath": str(destination),
             "autoTMM": "false",
             "paused": "false",
-        })
-        client.request("POST", "/api/v2/torrents/setDownloadLimit", {
-            "hashes": added_hash,
-            "limit": "1",
         })
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -416,6 +433,15 @@ def main(argv: list[str]) -> int:
         except (sorter.QbtError, OSError, ValueError, TimeoutError, KeyError) as exc:
             print(str(exc), file=sys.stderr)
             return 1
+    if len(argv) == 3 and argv[1] == "release-metadata-limit":
+        try:
+            client = sorter.QbtClient()
+            result = release_metadata_limit(client, argv[2])
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        except (sorter.QbtError, OSError, ValueError, KeyError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
     if len(argv) == 5 and argv[1] == "move-selected":
         try:
             client = sorter.QbtClient()
@@ -427,6 +453,7 @@ def main(argv: list[str]) -> int:
             return 1
     print("usage: qbt_search_queue.py search TITLE | queue SEARCH_ID RESULT_INDEX DESTINATION | "
           "queue-selected SEARCH_ID RESULT_INDEX DESTINATION KEEP_TOKEN EXPECTED_COUNT | "
+          "release-metadata-limit HASH | "
           "move-selected HASH[,HASH...] SOURCE DESTINATION", file=sys.stderr)
     return 2
 

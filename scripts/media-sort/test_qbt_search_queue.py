@@ -152,7 +152,7 @@ def main():
         assert selected_add[2]["paused"] == "false"
         file_priority = [call for call in client.calls if call[1] == "/api/v2/torrents/filePrio"][-1]
         assert file_priority[2] == {"hash": "a" * 40, "id": "0|1|8", "priority": "0"}
-        assert client.download_limits[-1] == ("a" * 40, 0)
+        assert client.download_limits == [("a" * 40, 0)], client.download_limits
         assert client.infos[0]["state"] == "downloading"
 
         direct_plan = [{**selected_plan[0], "fileUrl": "https://example.invalid/release.torrent"}]
@@ -204,6 +204,23 @@ def main():
         delete_call = [call for call in client.calls if call[1] == "/api/v2/torrents/delete"][-1]
         assert delete_call[2] == {"hashes": "a" * 40, "deleteFiles": "true"}
         assert client.infos == []
+
+    release_client = FakeQbt()
+    release_client.infos = [{
+        "hash": "b" * 40,
+        "name": "Zoku season pack",
+        "state": "metaDL",
+        "save_path": "/media/kyz/sshflashtor/_as-new/Zoku",
+    }]
+    released = MODULE.release_metadata_limit(release_client, "b" * 40)
+    assert released["state"] == "metaDL"
+    assert release_client.download_limits == [("b" * 40, 0)]
+    try:
+        MODULE.release_metadata_limit(release_client, "not-an-exact-hash")
+    except ValueError as exc:
+        assert "exact 40-character" in str(exc)
+    else:
+        raise AssertionError("metadata limit reset accepted a non-exact hash")
 
     source = MODULE.sorter.EASTERN_STAGING / "wrong-title"
     destination = MODULE.sorter.EASTERN_STAGING / "canonical-title"
