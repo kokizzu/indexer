@@ -1251,7 +1251,6 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
         if len(entries) == 13 and episodes == set(range(1, 14)):
             aliases = (
                 "Sayonara, Zetsubou-Sensei",
-                "Sayonara Zetsubou Sensei",
                 "Zoku Sayonara Zetsubou Sensei",
             )
             return Rule(

@@ -1472,6 +1472,10 @@ def main() -> None:
         zoku_rule.total,
         zoku_rule.root,
     ) == ("zoku_sayonara_zetsubou_sensei_s02", "anime_batch", 2, 13, 13, MODULE.ANIME_FINAL)
+    assert zoku_rule.aliases == (
+        "Sayonara, Zetsubou-Sensei",
+        "Zoku Sayonara Zetsubou Sensei",
+    )
     assert [MODULE.episode_key_for_rule(Path(str(entry["name"])), zoku_rule) for entry in zoku_entries] == list(
         range(1, 14)
     )
