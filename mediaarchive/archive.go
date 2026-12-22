@@ -45,6 +45,12 @@ type Summary struct {
 	RetireReady int64 `json:"retire_ready"`
 }
 
+type RetireItem struct {
+	Path   string `json:"path"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
 type source struct {
 	Path       string
 	Device     int64
@@ -415,6 +421,27 @@ func (m *Manager) Retire(batchID string) (Summary, error) {
 		return summary, statusErr
 	}
 	return summary, firstErr
+}
+
+func (m *Manager) RetirementPreview(batchID string) ([]RetireItem, error) {
+	if len(batchID) != 64 {
+		return nil, errors.New("retirement preview requires the exact 64-character batch id")
+	}
+	items, err := m.sources("retire_batch=" + quoteSQLite(batchID) + " AND status='verified'")
+	if err != nil {
+		return nil, err
+	}
+	if len(items) == 0 || selectionDigest(items) != batchID {
+		return nil, errors.New("retirement selection is empty or changed after preview")
+	}
+	preview := make([]RetireItem, 0, len(items))
+	for _, item := range items {
+		if err := validateArchivePath(item.Path); err != nil {
+			return nil, err
+		}
+		preview = append(preview, RetireItem{Path: item.Path, Size: item.Size, SHA256: item.SHA256})
+	}
+	return preview, nil
 }
 
 func (m *Manager) Status() (Summary, error) {

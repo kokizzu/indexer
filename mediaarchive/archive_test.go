@@ -119,6 +119,10 @@ func TestArchiveVerifiesCompressionAndRetiresExactFrozenSelection(t *testing.T) 
 	if err != nil || batchID == "" || preview.RetireReady != 2 {
 		t.Fatalf("retirement preview=%+v id=%q err=%v", preview, batchID, err)
 	}
+	items, err := manager.RetirementPreview(batchID)
+	if err != nil || len(items) != 2 || items[0].Path != textPath || items[1].Path != logPath {
+		t.Fatalf("exact retirement files=%+v err=%v", items, err)
+	}
 	retired, err := manager.Retire(batchID)
 	if err != nil || retired.Retired != 2 || retired.Archived != 0 {
 		t.Fatalf("retirement summary=%+v err=%v", retired, err)
