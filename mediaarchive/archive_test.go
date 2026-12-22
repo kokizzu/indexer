@@ -1,0 +1,198 @@
+package mediaarchive
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+type fakeClickHouse struct {
+	rows     map[string]artifact
+	skipPath string
+}
+
+func TestMigrationExplicitlyCompressesArtifactContent(t *testing.T) {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("could not locate package test file")
+	}
+	migration, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "migrations", "006_media_text_artifacts.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(migration), "content String CODEC(ZSTD(3))") {
+		t.Fatal("ClickHouse artifact content must use explicit ZSTD(3) compression")
+	}
+}
+
+func (f *fakeClickHouse) Insert(_ string, body string) error {
+	if f.rows == nil {
+		f.rows = make(map[string]artifact)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(body), "\n") {
+		if line == "" {
+			continue
+		}
+		var item artifact
+		if err := json.Unmarshal([]byte(line), &item); err != nil {
+			return err
+		}
+		if item.Path == f.skipPath {
+			continue
+		}
+		f.rows[item.Path] = item
+	}
+	return nil
+}
+
+func (f *fakeClickHouse) Query(query string) ([]map[string]any, error) {
+	switch {
+	case strings.Contains(query, "FROM system.columns"):
+		return []map[string]any{{"compression_codec": "CODEC(ZSTD(3))"}}, nil
+	case strings.Contains(query, "FROM system.parts_columns"):
+		var size int64
+		for _, item := range f.rows {
+			size += item.ContentSize
+		}
+		return []map[string]any{{"compressed": size / 2, "uncompressed": size}}, nil
+	case strings.Contains(query, "FROM media_text_artifacts FINAL"):
+		var out []map[string]any
+		for path, item := range f.rows {
+			if !strings.Contains(query, quoteClickHouse(path)) {
+				continue
+			}
+			h := sha256.Sum256([]byte(item.Content))
+			out = append(out, map[string]any{
+				"path": path, "source_size": item.SourceSize, "source_sha256": item.SourceSHA256,
+				"source_mtime_ns": item.SourceMTimeNS, "content_size": item.ContentSize,
+				"content_sha256": item.ContentSHA256, "actual_content_sha256": hex.EncodeToString(h[:]),
+				"encoding": item.Encoding, "redacted": int64(item.Redacted), "redactions": item.Redactions,
+				"archive_version": int64(item.ArchiveVer),
+			})
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("unexpected query: %s", query)
+	}
+}
+
+func TestArchiveVerifiesCompressionAndRetiresExactFrozenSelection(t *testing.T) {
+	root := t.TempDir()
+	textPath := filepath.Join(root, "aliases.tsv")
+	logPath := filepath.Join(root, "diagnostic.log")
+	if err := os.WriteFile(textPath, []byte("alias\tapi_key\nfilm\tprivate-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logPath, []byte("worker done\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ch := &fakeClickHouse{}
+	manager, err := Open(filepath.Join(t.TempDir(), "archive.sqlite"), ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+
+	planned, err := manager.Plan([]string{root})
+	if err != nil || planned.Planned != 2 {
+		t.Fatalf("plan summary=%+v err=%v", planned, err)
+	}
+	archived, err := manager.Archive()
+	if err != nil || archived.Archived != 2 || archived.Failed != 0 {
+		t.Fatalf("archive summary=%+v err=%v", archived, err)
+	}
+	codecSummary, codec, compressed, uncompressed, err := manager.Verify()
+	if err != nil || codec != "CODEC(ZSTD(3))" || codecSummary.Archived != 2 || compressed >= uncompressed {
+		t.Fatalf("verify summary=%+v codec=%q compressed=%d uncompressed=%d err=%v", codecSummary, codec, compressed, uncompressed, err)
+	}
+	if strings.Contains(ch.rows[textPath].Content, "private-key") || ch.rows[textPath].Redactions != 1 {
+		t.Fatalf("credential-shaped value was not safely redacted: %+v", ch.rows[textPath])
+	}
+
+	batchID, preview, err := manager.PrepareRetire()
+	if err != nil || batchID == "" || preview.RetireReady != 2 {
+		t.Fatalf("retirement preview=%+v id=%q err=%v", preview, batchID, err)
+	}
+	retired, err := manager.Retire(batchID)
+	if err != nil || retired.Retired != 2 || retired.Archived != 0 {
+		t.Fatalf("retirement summary=%+v err=%v", retired, err)
+	}
+	for _, path := range []string{textPath, logPath} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("verified source still exists: %s (err=%v)", path, err)
+		}
+	}
+}
+
+func TestArchiveRefusesSourceChangedAfterPlan(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "pending.tsv")
+	if err := os.WriteFile(path, []byte("original\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ch := &fakeClickHouse{}
+	manager, err := Open(filepath.Join(t.TempDir(), "archive.sqlite"), ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	if _, err := manager.Plan([]string{root}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Archive(); err == nil {
+		t.Fatal("expected changed source to be refused")
+	}
+	if len(ch.rows) != 0 {
+		t.Fatalf("changed source was inserted into ClickHouse: %d rows", len(ch.rows))
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("changed source was deleted: %v", err)
+	}
+}
+
+func TestOneUnverifiedArtifactDoesNotBlockVerifiedRetirement(t *testing.T) {
+	root := t.TempDir()
+	goodPath := filepath.Join(root, "good.tsv")
+	badPath := filepath.Join(root, "bad.log")
+	for path, content := range map[string]string{goodPath: "good\n", badPath: "bad\n"} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ch := &fakeClickHouse{skipPath: badPath}
+	manager, err := Open(filepath.Join(t.TempDir(), "archive.sqlite"), ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	if _, err := manager.Plan([]string{root}); err != nil {
+		t.Fatal(err)
+	}
+	archived, err := manager.Archive()
+	if err == nil || archived.Archived != 1 || archived.Failed != 1 {
+		t.Fatalf("archive summary=%+v err=%v; want one verified and one failed", archived, err)
+	}
+	batchID, preview, err := manager.PrepareRetire()
+	if err != nil || batchID == "" || preview.RetireReady != 1 {
+		t.Fatalf("retirement preview=%+v id=%q err=%v; failed file must not block the good one", preview, batchID, err)
+	}
+	retired, err := manager.Retire(batchID)
+	if err != nil || retired.Retired != 1 || retired.Failed != 1 {
+		t.Fatalf("retirement summary=%+v err=%v", retired, err)
+	}
+	if _, err := os.Stat(goodPath); !os.IsNotExist(err) {
+		t.Fatalf("verified source was not retired: %s (err=%v)", goodPath, err)
+	}
+	if _, err := os.Stat(badPath); err != nil {
+		t.Fatalf("unverified source was deleted: %s (err=%v)", badPath, err)
+	}
+}
