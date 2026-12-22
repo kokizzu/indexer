@@ -4,6 +4,20 @@ MEDIA_TEXT_ARCHIVE_RETIRE_ID ?=
 
 .PHONY: media-text-archive-test media-text-archive-plan media-text-archive-run media-text-archive-verify media-text-archive-prepare-retire media-text-archive-cancel-retire media-text-archive-retire-preview media-text-archive-retire media-text-archive-status
 
+.PHONY: media-reviewed-scratch-clean-test media-reviewed-scratch-clean
+
+SCRATCH_CLEAN_MODE ?= plan
+SCRATCH_CLEAN_PATH ?=
+SCRATCH_CLEAN_DIGEST ?=
+SCRATCH_CONSUMERS_CHECKED ?=0
+
+media-reviewed-scratch-clean-test:
+	python3 -B scripts/media-sort/test_reviewed_scratch_cleanup.py
+
+media-reviewed-scratch-clean:
+	@test -n "$(SCRATCH_CLEAN_PATH)" || { printf '%s\n' 'Set SCRATCH_CLEAN_PATH to one reviewed direct child of /tmp'; exit 2; }
+	SCRATCH_CONSUMERS_CHECKED="$(SCRATCH_CONSUMERS_CHECKED)" python3 -B scripts/media-sort/reviewed_scratch_cleanup.py "$(SCRATCH_CLEAN_MODE)" "$(SCRATCH_CLEAN_PATH)" "$(SCRATCH_CLEAN_DIGEST)"
+
 media-text-archive-plan media-text-archive-run media-text-archive-verify media-text-archive-prepare-retire media-text-archive-cancel-retire media-text-archive-retire-preview media-text-archive-retire: media-mount-verify
 
 media-text-archive-test:
