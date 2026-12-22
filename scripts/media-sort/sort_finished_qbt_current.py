@@ -749,6 +749,14 @@ def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
             "Yowaki Max Reijou nanoni, Ratsuwan Konyakusha-sama no Kake ni Notte Shimatta",
         ),
         ("red river", "Red River, Sora wa Akai Kawa no Hotori"),
+        (
+            "sora wo kakeru shoujo",
+            "The Girl Who Leapt Through Space, Sora wo Kakeru Shoujo",
+        ),
+        (
+            "the girl who leapt through space",
+            "The Girl Who Leapt Through Space, Sora wo Kakeru Shoujo",
+        ),
         ("vlad love", "Vlad Love"),
         ("youjo senki", "The Saga of Tanya the Evil, Youjo Senki"),
         (
@@ -1347,6 +1355,33 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
                 13,
                 year=2008,
                 total=13,
+            )
+
+    if client is not None and (
+        "sorawokakerushoujo" in norm(name) or "thegirlwholeaptthroughspace" in norm(name)
+    ):
+        entries = qbt_video_entries(client, info)
+        episodes = {
+            int(match.group(1))
+            for entry in entries
+            if (match := re.search(
+                r"sora[_ .-]+wo[_ .-]+kakeru[_ .-]+shoujo[_ .-]+0*(\d{1,2})_",
+                str(entry.get("name") or ""),
+                flags=re.IGNORECASE,
+            ))
+        }
+        if len(entries) == 30 and episodes == set(range(1, 27)):
+            aliases = ("The Girl Who Leapt Through Space", "Sora wo Kakeru Shoujo")
+            return Rule(
+                "the_girl_who_leapt_through_space_s01",
+                "anime_batch",
+                ANIME_FINAL,
+                ", ".join(aliases),
+                aliases,
+                1,
+                26,
+                year=2009,
+                total=26,
             )
 
     series_episode = parsed or parse_season_episode(source.name)
@@ -2898,7 +2933,10 @@ def destination_for(
             merge_sources = [path for path in matches if path != old]
         year_suffix = (
             f" {rule.year}"
-            if rule.key == "zoku_sayonara_zetsubou_sensei_s02" and rule.year is not None
+            if rule.key in {
+                "zoku_sayonara_zetsubou_sensei_s02",
+                "the_girl_who_leapt_through_space_s01",
+            } and rule.year is not None
             else ""
         )
         target = ANIME_FINAL / (
@@ -3875,6 +3913,15 @@ def episode_key_for_rule(path: Path, rule: Rule) -> int | None:
         if match:
             episode = int(match.group(1))
             return episode if 1 <= episode <= 13 else None
+    if rule.key == "the_girl_who_leapt_through_space_s01":
+        match = re.search(
+            r"sora[_ .-]+wo[_ .-]+kakeru[_ .-]+shoujo[_ .-]+0*(\d{1,2})_",
+            path.name,
+            flags=re.IGNORECASE,
+        )
+        if match:
+            episode = int(match.group(1))
+            return episode if 1 <= episode <= 26 else None
     if rule.season is not None:
         numbered = re.fullmatch(
             r"(?:episode|episodes|ep|e)?[ ._-]*0*(\d{1,3})(?:v\d+)?",

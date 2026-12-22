@@ -1543,6 +1543,81 @@ def main() -> None:
         range(1, 14)
     )
 
+    sora_entries = [
+        {
+            "name": (
+                "[Coalgirls]_Sora_wo_Kakeru_Shoujo_(1280x720_Blu-Ray_FLAC)/"
+                f"[Coalgirls]_Sora_wo_Kakeru_Shoujo_{episode:02d}_"
+                f"(1280x720_Blu-Ray_FLAC)_[{episode:08X}].mkv"
+            ),
+            "size": 100,
+            "priority": 1,
+        }
+        for episode in range(1, 27)
+    ]
+    sora_entries.extend(
+        {
+            "name": (
+                "[Coalgirls]_Sora_wo_Kakeru_Shoujo_(1280x720_Blu-Ray_FLAC)/"
+                f"[Coalgirls]_Sora_wo_Kakeru_Shoujo_{extra}_"
+                f"(1280x720_Blu-Ray_FLAC)_[{index:08X}].mkv"
+            ),
+            "size": 100,
+            "priority": 1,
+        }
+        for index, extra in enumerate(("ED1", "ED2", "OP1", "OP2"), start=27)
+    )
+
+    class SoraBatchQbt:
+        @staticmethod
+        def files(_torrent_hash: str) -> list[dict[str, object]]:
+            return sora_entries
+
+    sora_source = Path(
+        "/media/kyz/sshflashtor/_as-new/The Girl Who Leapt Through Space, "
+        "Sora wo Kakeru Shoujo S01 2009=check/"
+        "[Coalgirls]_Sora_wo_Kakeru_Shoujo_(1280x720_Blu-Ray_FLAC)/"
+        "[Coalgirls]_Sora_wo_Kakeru_Shoujo_01_(1280x720_Blu-Ray_FLAC)_[00000001].mkv"
+    )
+    sora_rule = MODULE.rule_for(
+        SoraBatchQbt(),
+        {"hash": "sora-batch", "name": "[Coalgirls]_Sora_wo_Kakeru_Shoujo_(1280x720_Blu-Ray_FLAC)"},
+        sora_source,
+    )
+    assert sora_rule is not None
+    assert (
+        sora_rule.key,
+        sora_rule.kind,
+        sora_rule.season,
+        sora_rule.episode,
+        sora_rule.year,
+        sora_rule.total,
+        sora_rule.root,
+    ) == (
+        "the_girl_who_leapt_through_space_s01",
+        "anime_batch",
+        1,
+        26,
+        2009,
+        26,
+        MODULE.ANIME_FINAL,
+    )
+    assert sora_rule.aliases == ("The Girl Who Leapt Through Space", "Sora wo Kakeru Shoujo")
+    assert [MODULE.episode_key_for_rule(Path(str(entry["name"])), sora_rule) for entry in sora_entries] == [
+        *range(1, 27), None, None, None, None,
+    ]
+    original_matching_dirs = MODULE.matching_dirs
+    MODULE.matching_dirs = lambda _root, aliases, _season: (
+        [sora_source.parents[1]] if aliases == sora_rule.aliases else []
+    )
+    try:
+        sora_destination = MODULE.destination_for(sora_rule, sora_source)[0]
+    finally:
+        MODULE.matching_dirs = original_matching_dirs
+    assert sora_destination == MODULE.ANIME_FINAL / (
+        "The Girl Who Leapt Through Space, Sora wo Kakeru Shoujo S01 2009 [26Ew0]"
+    )
+
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp)
         save = base / "Occultic;Nine S01 [11-11of12Ew0]"
