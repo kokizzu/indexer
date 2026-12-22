@@ -2,8 +2,13 @@ package mediaops
 
 import (
 	"bufio"
+	"bytes"
+	"compress/zlib"
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,16 +61,19 @@ func (w Workflow) ApplySelected(ctx context.Context, hashes []string, onLine fun
 		return nil, fmt.Errorf("invalid qBittorrent hash selection for apply: %w", err)
 	}
 	resultsPath := filepath.Join(w.Dir, resultsRelative)
-	before, statErr := os.Stat(resultsPath)
+	before, err := sorterStateStamp(resultsPath)
+	if err != nil {
+		return nil, fmt.Errorf("read prior apply receipt state: %w", err)
+	}
 	runErr := w.runTargetWithEnv(ctx, "apply-sort-finished-qbt-current-selected", map[string]string{"QBT_SORT_HASHES": selection}, onLine)
-	after, afterErr := os.Stat(resultsPath)
+	after, afterErr := sorterStateStamp(resultsPath)
 	if afterErr != nil {
 		if runErr != nil {
-			return nil, errors.Join(runErr, fmt.Errorf("read apply receipt: %w", afterErr))
+			return nil, errors.Join(runErr, fmt.Errorf("read apply receipt state: %w", afterErr))
 		}
-		return nil, fmt.Errorf("read apply receipt: %w", afterErr)
+		return nil, fmt.Errorf("read apply receipt state: %w", afterErr)
 	}
-	if statErr == nil && !after.ModTime().After(before.ModTime()) {
+	if after == "" || after == before {
 		return nil, errors.Join(runErr, errors.New("sorter did not write a fresh apply receipt"))
 	}
 	results, readErr := ReadApplyResults(resultsPath)
@@ -297,6 +305,22 @@ func ReadApplyResults(path string) ([]ApplyResult, error) {
 }
 
 func readTSV(path string) ([]map[string]string, error) {
+	payload, _, found, err := readSorterStatePayload(path)
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		var rows []map[string]string
+		if err := json.Unmarshal(payload, &rows); err != nil {
+			return nil, fmt.Errorf("decode compressed SQLite sorter state %s: %w", filepath.Base(path), err)
+		}
+		for index, row := range rows {
+			if row == nil {
+				return nil, fmt.Errorf("invalid compressed SQLite sorter row %d in %s", index, filepath.Base(path))
+			}
+		}
+		return rows, nil
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -327,6 +351,72 @@ func readTSV(path string) ([]map[string]string, error) {
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+func sorterStateStamp(path string) (string, error) {
+	_, updatedAt, found, err := readSorterStatePayload(path)
+	if err != nil {
+		return "", err
+	}
+	if found {
+		return "sqlite:" + strconv.FormatInt(updatedAt, 10), nil
+	}
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return "file:" + strconv.FormatInt(info.ModTime().UnixNano(), 10), nil
+}
+
+func readSorterStatePayload(path string) ([]byte, int64, bool, error) {
+	databasePath := filepath.Join(filepath.Dir(path), "sorter-state.sqlite")
+	if _, err := os.Stat(databasePath); errors.Is(err, os.ErrNotExist) {
+		return nil, 0, false, nil
+	} else if err != nil {
+		return nil, 0, false, err
+	}
+	database, err := sql.Open("sqlite", databasePath)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	defer database.Close()
+	var codec string
+	var compressed []byte
+	var expectedSize int64
+	var expectedDigest string
+	var updatedAt int64
+	err = database.QueryRow(`SELECT codec,payload,uncompressed_bytes,sha256,updated_at
+		FROM sorter_state WHERE name=?`, filepath.Base(path)).Scan(
+		&codec, &compressed, &expectedSize, &expectedDigest, &updatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, false, nil
+	}
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if codec != "zlib" {
+		return nil, 0, false, fmt.Errorf("unsupported SQLite sorter-state codec for %s: %q", filepath.Base(path), codec)
+	}
+	reader, err := zlib.NewReader(bytes.NewReader(compressed))
+	if err != nil {
+		return nil, 0, false, fmt.Errorf("decompress SQLite sorter state %s: %w", filepath.Base(path), err)
+	}
+	payload, readErr := io.ReadAll(reader)
+	closeErr := reader.Close()
+	if readErr != nil {
+		return nil, 0, false, fmt.Errorf("read SQLite sorter state %s: %w", filepath.Base(path), readErr)
+	}
+	if closeErr != nil {
+		return nil, 0, false, fmt.Errorf("close SQLite sorter state %s: %w", filepath.Base(path), closeErr)
+	}
+	digest := sha256.Sum256(payload)
+	if int64(len(payload)) != expectedSize || hex.EncodeToString(digest[:]) != expectedDigest {
+		return nil, 0, false, fmt.Errorf("SQLite sorter-state integrity mismatch: %s", filepath.Base(path))
+	}
+	return payload, updatedAt, true, nil
 }
 
 func firstNonEmpty(value, fallback string) string {

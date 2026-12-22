@@ -1,11 +1,79 @@
 package mediaops
 
 import (
+	"bytes"
+	"compress/zlib"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestReadPlanPrefersCompressedSQLiteStateOverStaleTSV(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sort_finished_qbt_current_plan.tsv")
+	stale := "action\tstatus\thash\tqbt_name\tsource\tdestination_dir\tdestination\treason\n" +
+		"move\tapply\told-hash\tStale plan\t/incoming/old.mkv\t/media/_as/Old\t/media/_as/Old/old.mkv\told\n"
+	if err := os.WriteFile(path, []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	current := []map[string]string{{
+		"action": "move", "status": "apply", "hash": "current-hash", "qbt_name": "Current plan",
+		"source": "/incoming/current.mkv", "destination_dir": "/media/_as/Current",
+		"destination": "/media/_as/Current/current.mkv", "reason": "fresh SQLite row",
+	}}
+	payload, err := json.Marshal(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compressed bytes.Buffer
+	writer := zlib.NewWriter(&compressed)
+	if _, err := writer.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	database, err := sql.Open("sqlite", filepath.Join(dir, "sorter-state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if _, err := database.Exec(`CREATE TABLE sorter_state (
+		name TEXT PRIMARY KEY, codec TEXT NOT NULL, payload BLOB NOT NULL,
+		uncompressed_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, updated_at INTEGER NOT NULL
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(payload)
+	if _, err := database.Exec(`INSERT INTO sorter_state VALUES(?,?,?,?,?,?)`, filepath.Base(path), "zlib",
+		compressed.Bytes(), len(payload), hex.EncodeToString(digest[:]), int64(123)); err != nil {
+		t.Fatal(err)
+	}
+
+	items, err := ReadPlan(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != "current-hash" || items[0].Title != "Current plan" {
+		t.Fatalf("ReadPlan returned stale TSV instead of SQLite row: %+v", items)
+	}
+	stamp, err := sorterStateStamp(path)
+	if err != nil || stamp != "sqlite:123" {
+		t.Fatalf("SQLite state stamp=%q err=%v", stamp, err)
+	}
+	if _, err := database.Exec(`UPDATE sorter_state SET updated_at=? WHERE name=?`, int64(124), filepath.Base(path)); err != nil {
+		t.Fatal(err)
+	}
+	updatedStamp, err := sorterStateStamp(path)
+	if err != nil || updatedStamp != "sqlite:124" || updatedStamp == stamp {
+		t.Fatalf("updated SQLite state stamp=%q previous=%q err=%v", updatedStamp, stamp, err)
+	}
+}
 
 func TestReadPlanPreservesOnlyApplyRowsAsPending(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "plan.tsv")
