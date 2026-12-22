@@ -62,6 +62,20 @@ SPECS = (
         "source": "/media/kyz/sshflashtor/_as-new/Black Clover S01 [181-182of_w0]",
         "canonical": "/media/kyz/sshflashtor/_as-new/Black Clover S02 2026 [-9,11,179-180of_w0]=check",
     },
+    {
+        "key": "magical-girl-raising-project-restart-s02",
+        "season": 2,
+        "release_season": 1,
+        "total": 12,
+        "verify_all_episodes": True,
+        "allow_singletons": True,
+        "display": "Magical Girl Raising Project Restart, Mahou Shoujo Ikusei Keikaku Restart",
+        "source": "/media/kyz/sshflashtor/_as-new/Mahou Shoujo Ikusei Keikaku restart, Magical Girl Raising Project restart S01 2026 [12of_w0]=check",
+        "canonical": "/media/kyz/sshflashtor/_as-new/Mahou Shoujo Ikusei Keikaku restart, Magical Girl Raising Project restart S01 2026 [12of_w0]=check",
+        "destination_root": "/media/kyz/sshflashtor/_as",
+        "destination_base": "Magical Girl Raising Project Restart, Mahou Shoujo Ikusei Keikaku Restart S02 2026",
+        "destination_suffix": "",
+    },
 )
 
 
@@ -99,7 +113,7 @@ def qbt_owns_path(
     return False
 
 
-def snapshot(path: Path, episode: int, group: str, include_hash: bool = False) -> dict[str, Any]:
+def snapshot(path: Path, episode: int | None, group: str, include_hash: bool = False) -> dict[str, Any]:
     stat = path.stat()
     result = {
         "path": str(path),
@@ -128,15 +142,28 @@ def atomic_json(path: Path, value: dict[str, Any]) -> None:
         raise
 
 
-def episode_for(path: Path, season: int) -> int | None:
+def episode_for(
+    path: Path, season: int, release_season: int | None = None, *, allow_extension_suffix: bool = False,
+) -> int | None:
     parsed = sorter.parse_season_episode(path.name)
     if parsed is not None:
-        return parsed[1] if parsed[0] == season else None
+        return parsed[1] if parsed[0] == season or parsed[0] == release_season else None
     mapped = sorter.global_anime_episode(path.name)
     if mapped is not None:
         return mapped[3] if mapped[2] == season else None
     loose = sorter.loose_episode(path.name)
-    return loose[1] if loose is not None else sorter.parse_episode(path.name, season)
+    if loose is not None:
+        return loose[1]
+    if allow_extension_suffix:
+        loose_stem = sorter.loose_episode(path.stem)
+        if loose_stem is not None:
+            return loose_stem[1]
+    return sorter.parse_episode(path.name, season)
+
+
+def release_label(path: Path) -> str:
+    match = sorter.re.match(r"^\[([^\]]+)\]", path.name)
+    return match.group(1).strip().casefold() if match else sorter.group_of(path.name).casefold()
 
 
 def choose_keeper(
@@ -214,11 +241,12 @@ def build_plan(
         inventory: list[dict[str, Any]] = []
         episode_files: dict[int, list[Path]] = {}
         source_episodes: set[int] = set()
-        for folder in (canonical, source):
+        folders = (canonical,) if canonical == source else (canonical, source)
+        for folder in folders:
             for path in sorter.iter_library_files(folder):
                 if path.suffix.lower() not in sorter.VIDEO_EXTENSIONS:
                     raise ValueError(f"unexpected sidecar requires separate review: {path}")
-                episode = episode_for(path, spec["season"])
+                episode = episode_for(path, spec["season"], spec.get("release_season"))
                 if episode is None or episode < 1:
                     raise ValueError(f"cannot map file into the declared season: {path}")
                 inventory.append(snapshot(path, episode, sorter.group_of(path.name)))
@@ -229,8 +257,9 @@ def build_plan(
         if not any(Path(item["path"]).parent == source for item in inventory):
             raise ValueError(f"source alias has no direct episode files: {source}")
         candidates: dict[str, dict[str, Any]] = {}
+        candidate_episodes = set(episode_files) if spec.get("verify_all_episodes") else source_episodes
         for item in inventory:
-            if item["episode"] in source_episodes:
+            if item["episode"] in candidate_episodes:
                 path = Path(item["path"])
                 candidates[item["path"]] = snapshot(path, item["episode"], item["group"], include_hash=True)
                 if any(qbt_owns_path(info, path, qbt_client) for info in qbt_infos):
@@ -238,9 +267,22 @@ def build_plan(
 
         keepers = []
         losers = []
-        for episode in sorted(source_episodes):
+        plan_episodes = candidate_episodes
+        for episode in sorted(plan_episodes):
             paths = episode_files[episode]
-            keeper, losing_paths = choose_keeper(paths, spec["display"])
+            keeper, losing_paths = choose_keeper(
+                paths, spec["display"], allow_singleton=bool(spec.get("allow_singletons")),
+            )
+            if keeper.is_relative_to(source):
+                keeper_hash = candidates[str(keeper)]["sha256"]
+                exact_canonical_copies = [
+                    path for path in paths
+                    if path.is_relative_to(canonical)
+                    and candidates[str(path)]["sha256"] == keeper_hash
+                ]
+                if exact_canonical_copies:
+                    keeper = min(exact_canonical_copies, key=lambda path: str(path).casefold())
+                    losing_paths = [path for path in paths if path != keeper]
             keepers.append(candidates[str(keeper)])
             losers.extend(candidates[str(path)] for path in losing_paths)
 
@@ -248,12 +290,18 @@ def build_plan(
         marker_total, watch_state, suffix = sorter.folder_marker_metadata(canonical.name)
         total = spec["total"] or marker_total
         marker = sorter.format_episode_marker(episodes, watch_state=watch_state, total=total)
-        base = sorter.re.sub(r"\s+\[[^\]]*\].*$", "", canonical.name)
-        destination = canonical.with_name(f"{base} {marker}{suffix}")
+        base = str(spec.get("destination_base") or sorter.re.sub(r"\s+\[[^\]]*\].*$", "", canonical.name))
+        destination_parent = Path(spec.get("destination_root") or canonical.parent)
+        suffix = str(spec.get("destination_suffix", suffix))
+        destination = destination_parent / f"{base} {marker}{suffix}"
+        if not destination_parent.is_dir():
+            raise FileNotFoundError(f"destination root is not present: {destination_parent}")
+        if destination != canonical and destination.exists():
+            raise FileExistsError(f"destination season already exists: {destination}")
         moves = []
         for keeper in keepers:
             path = Path(keeper["path"])
-            if path.parent == source:
+            if path.parent == source and source != canonical:
                 target = canonical / path.name
                 if target.exists():
                     raise FileExistsError(f"keeper destination already exists: {target}")
@@ -341,6 +389,31 @@ def verify() -> None:
     qbt_client = sorter.QbtClient()
     qbt_infos = qbt_client.info()
     verified: dict[str, str] = dict(plan.get("verified_keepers", {}))
+    verified_hardsubs: dict[str, dict[str, Any]] = dict(plan.get("verified_hardsubs", {}))
+    sample_path_value = os.environ.get("MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_PATH", "").strip()
+    sample_seconds_value = os.environ.get("MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_SECONDS", "").strip()
+    if bool(sample_path_value) != bool(sample_seconds_value):
+        raise ValueError("hard-sub confirmation requires both sample path and frame timestamp")
+    hardsub_sample: dict[str, Any] | None = None
+    if sample_path_value:
+        try:
+            sample_seconds = float(sample_seconds_value)
+        except ValueError as exc:
+            raise ValueError("hard-sub frame timestamp must be numeric") from exc
+        sample_path = str(Path(sample_path_value).expanduser().absolute())
+        sample = next(
+            (item for record in plan["records"] for item in record["keepers"] if item["path"] == sample_path),
+            None,
+        )
+        if sample is None or sample_seconds < 0:
+            raise ValueError("hard-sub sample must name a keeper and a nonnegative frame timestamp")
+        hardsub_sample = {
+            "path": sample_path,
+            "sha256": sample["sha256"],
+            "seconds": sample_seconds,
+            "release_label": release_label(Path(sample_path)),
+            "method": "manual-frame-inspection",
+        }
     for record in plan["records"]:
         current_matches(record)
         for keeper in record["keepers"]:
@@ -359,18 +432,35 @@ def verify() -> None:
             english = [stream for stream in subs if str(stream.get("tags", {}).get("language", "")).lower() in {"eng", "en"}
                        or "english" in str(stream.get("tags", {}).get("title", "")).lower()]
             if not english:
-                raise ValueError(f"no explicitly tagged English subtitle stream in keeper; duplicates retained: {path}")
+                if hardsub_sample is None or release_label(path) != hardsub_sample["release_label"]:
+                    raise ValueError(f"no explicitly tagged English subtitle stream in keeper; duplicates retained: {path}")
+                if str(path) == hardsub_sample["path"] and digest != hardsub_sample["sha256"]:
+                    raise ValueError(f"hard-sub sample content changed: {path}")
+                verified_hardsubs[keeper["path"]] = {
+                    "sha256": digest,
+                    "sample_path": hardsub_sample["path"],
+                    "sample_seconds": hardsub_sample["seconds"],
+                    "release_label": hardsub_sample["release_label"],
+                }
             verified[keeper["path"]] = digest
-            print(f"KEEPER VERIFIED\t{path}\t{keeper['size']} bytes\tsha256={digest}\tEnglish subtitle streams={len(english)}", flush=True)
+            print(
+                f"KEEPER VERIFIED\t{path}\t{keeper['size']} bytes\tsha256={digest}\t"
+                f"English subtitle streams={len(english)} hardsub-confirmed={keeper['path'] in verified_hardsubs}",
+                flush=True,
+            )
     plan["verified_keepers"] = verified
+    plan["verified_hardsubs"] = verified_hardsubs
     atomic_json(PLAN, plan)
-    print(f"verified_keepers={len(verified)}")
+    print(f"verified_keepers={len(verified)} verified_hardsubs={len(verified_hardsubs)}")
 
 
 def apply() -> None:
     plan = load_plan()
     if not plan.get("verified_keepers"):
         raise ValueError("verify the frozen plan before apply")
+    verified_hardsubs = plan.get("verified_hardsubs", {})
+    if any(plan["verified_keepers"].get(path) != evidence.get("sha256") for path, evidence in verified_hardsubs.items()):
+        raise ValueError("hard-sub verification receipt changed")
     qbt_client = sorter.QbtClient()
     qbt_infos = qbt_client.info()
     for record_index, record in enumerate(plan["records"]):
@@ -442,8 +532,17 @@ def build_marker_plan(
     files = sorter.iter_videos(folder)
     by_episode: dict[int, list[Path]] = {}
     inventory = []
+    preserved_extras = []
     for path in files:
-        episode = episode_for(path, season)
+        relative_parts = path.relative_to(folder).parts
+        if relative_parts and relative_parts[0].casefold() == "extras":
+            if any(qbt_owns_path(info, path, qbt_client) for info in qbt_infos):
+                raise ValueError(f"qB manages marker-reconciliation file: {path}")
+            extra = snapshot(path, None, sorter.group_of(path.name), include_hash=True)
+            inventory.append(extra)
+            preserved_extras.append(extra)
+            continue
+        episode = episode_for(path, season, allow_extension_suffix=True)
         if episode is None:
             raise ValueError(f"missing episode identity in {folder}: {path}")
         by_episode.setdefault(episode, []).append(path)
@@ -483,10 +582,13 @@ def build_marker_plan(
         "total": total,
         "focus_episode": focus_episode,
         "inventory": inventory,
+        "preserved_extras": preserved_extras,
         "keepers": keepers,
         "losers": losers,
         "completed_deletes": [],
         "verified_keepers": {},
+        "verified_hardsubs": {},
+        "verified_extras": {},
         "allow_missing_english_subtitles": allow_missing_english_subtitles,
         "missing_english_subtitles": [],
         "focus": focus,
@@ -531,7 +633,30 @@ def verify_marker() -> None:
     if not receipts_db.is_absolute():
         receipts_db = REPO / receipts_db
     verified: dict[str, str] = {}
+    verified_hardsubs: dict[str, dict[str, Any]] = {}
+    verified_extras: dict[str, str] = {}
     missing_english: list[dict[str, Any]] = []
+    sample_path_value = os.environ.get("MEDIA_SORT_MARKER_HARDSUB_SAMPLE_PATH", "").strip()
+    sample_seconds_value = os.environ.get("MEDIA_SORT_MARKER_HARDSUB_SAMPLE_SECONDS", "").strip()
+    if bool(sample_path_value) != bool(sample_seconds_value):
+        raise ValueError("hard-sub confirmation requires both sample path and frame timestamp")
+    hardsub_sample: dict[str, Any] | None = None
+    if sample_path_value:
+        try:
+            sample_seconds = float(sample_seconds_value)
+        except ValueError as exc:
+            raise ValueError("hard-sub frame timestamp must be numeric") from exc
+        sample_path = str(Path(sample_path_value).expanduser().absolute())
+        sample = next((item for item in plan.get("keepers", [plan["focus"]]) if item["path"] == sample_path), None)
+        if sample is None or sample_seconds < 0:
+            raise ValueError("hard-sub sample must name a keeper and a nonnegative frame timestamp")
+        hardsub_sample = {
+            "path": sample_path,
+            "sha256": sample["sha256"],
+            "seconds": sample_seconds,
+            "release_label": release_label(Path(sample_path)),
+            "method": "manual-frame-inspection",
+        }
     with sqlite3.connect(receipts_db / "receipts.sqlite") as connection:
         qbt_client = sorter.QbtClient()
         qbt_infos = qbt_client.info()
@@ -549,8 +674,18 @@ def verify_marker() -> None:
                        or "english" in str(stream.get("tags", {}).get("title", "")).lower()]
             if not english:
                 if not plan.get("allow_missing_english_subtitles"):
-                    raise ValueError(f"no explicitly tagged English subtitle stream: {focus_path}")
-                missing_english.append({"episode": keeper["episode"], "path": str(focus_path)})
+                    if hardsub_sample is None or release_label(focus_path) != hardsub_sample["release_label"]:
+                        raise ValueError(f"no explicitly tagged English subtitle stream: {focus_path}")
+                    if str(focus_path) == hardsub_sample["path"] and digest != hardsub_sample["sha256"]:
+                        raise ValueError(f"hard-sub sample content changed: {focus_path}")
+                    verified_hardsubs[str(focus_path)] = {
+                        "sha256": digest,
+                        "sample_path": hardsub_sample["path"],
+                        "sample_seconds": hardsub_sample["seconds"],
+                        "release_label": hardsub_sample["release_label"],
+                    }
+                else:
+                    missing_english.append({"episode": keeper["episode"], "path": str(focus_path)})
             if any(qbt_owns_path(info, focus_path, qbt_client) for info in qbt_infos):
                 raise ValueError(f"qB ownership appeared during marker verification: {focus_path}")
             verified[keeper["path"]] = digest
@@ -559,13 +694,27 @@ def verify_marker() -> None:
                 f"English subtitle streams={len(english)}",
                 flush=True,
             )
+        for extra in plan.get("preserved_extras", []):
+            path = Path(extra["path"])
+            digest = verify_media_integrity(path)
+            if digest != extra["sha256"]:
+                raise ValueError(f"preserved extra content changed during decode: {path}")
+            row = connection.execute("SELECT result FROM receipts WHERE hash=?", (digest,)).fetchone()
+            if row is None:
+                raise ValueError(f"full-decode receipt missing for preserved extra: {path}")
+            if any(qbt_owns_path(info, path, qbt_client) for info in qbt_infos):
+                raise ValueError(f"qB ownership appeared during marker verification: {path}")
+            verified_extras[extra["path"]] = digest
+            print(f"MARKER EXTRA VERIFIED\t{path}\t{extra['size']} bytes", flush=True)
     plan["verified_keepers"] = verified
+    plan["verified_hardsubs"] = verified_hardsubs
+    plan["verified_extras"] = verified_extras
     plan["missing_english_subtitles"] = missing_english
     plan["verified_hash"] = verified[plan["focus"]["path"]]
     atomic_json(MARKER_PLAN, plan)
     print(
         f"verified_keepers={len(verified)} planned_duplicate_deletes={len(plan.get('losers', []))} "
-        f"missing_english_subtitles={len(missing_english)}"
+        f"missing_english_subtitles={len(missing_english)} verified_hardsubs={len(verified_hardsubs)}"
     )
 
 
@@ -575,6 +724,12 @@ def apply_marker() -> None:
     verified = plan.get("verified_keepers", {})
     if any(verified.get(item["path"]) != item["sha256"] for item in keepers):
         raise ValueError("verify every episode keeper before changing the marker")
+    verified_extras = plan.get("verified_extras", {})
+    if any(verified_extras.get(item["path"]) != item["sha256"] for item in plan.get("preserved_extras", [])):
+        raise ValueError("verify every preserved extra before changing the marker")
+    verified_hardsubs = plan.get("verified_hardsubs", {})
+    if any(verified.get(path) != receipt.get("sha256") for path, receipt in verified_hardsubs.items()):
+        raise ValueError("hard-sub verification receipt changed")
     if plan.get("missing_english_subtitles") and not sorter.re.search(
         r"(?:^|=)raw(?:=|$)", Path(plan["destination"]).name, flags=sorter.re.I
     ):
@@ -632,9 +787,13 @@ def main(argv: list[str]) -> int:
         if argv[1] == "marker-plan":
             value = build_marker_plan(*parse_marker_plan_args(argv))
             atomic_json(MARKER_PLAN, value)
-            episodes = sorted({int(item["episode"]) for item in value["inventory"]})
+            episodes = sorted({item["episode"] for item in value["keepers"]})
             print(f"plan={MARKER_PLAN}")
-            print(f"{value['folder']} -> {value['destination']} episodes={episodes} total={value['total']} focus={value['focus']['path']} size={value['focus']['size']}")
+            print(
+                f"{value['folder']} -> {value['destination']} episodes={episodes} total={value['total']} "
+                f"focus={value['focus']['path']} size={value['focus']['size']} "
+                f"preserved_extras={len(value.get('preserved_extras', []))}"
+            )
             for loser in value.get("losers", []):
                 keeper = next(item for item in value["keepers"] if item["episode"] == loser["episode"])
                 print(f"  DELETE {loser['path']} size={loser['size']} keeper={keeper['path']} size={keeper['size']}")

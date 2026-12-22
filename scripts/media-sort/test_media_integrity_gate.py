@@ -142,6 +142,62 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
+        source = root / "moved" / "cached.mkv"
+        source.parent.mkdir()
+        source.write_bytes(b"verified moved media bytes")
+        cache = root / "cache"
+        cache.mkdir()
+        old_root = MODULE.ROOT
+        MODULE.ROOT = cache
+        stat = source.stat()
+        digest = "d" * 64
+        log = cache / f"{digest}.log"
+        log.touch()
+        receipt = {
+            "path": str(root / "old" / "cached.mkv"),
+            "size": stat.st_size,
+            "mtime_ns": stat.st_mtime_ns,
+            "sha256": digest,
+            "decode_exit": 0,
+            "decode_log": str(log),
+            "probe": {
+                "streams": [
+                    {"index": 0, "codec_type": "video"},
+                    {"index": 1, "codec_type": "subtitle", "tags": {"language": "eng"}},
+                ]
+            },
+        }
+        db = cache / "receipts.sqlite"
+        with sqlite3.connect(db) as connection:
+            connection.execute("CREATE TABLE receipts(hash TEXT PRIMARY KEY,size INTEGER,result TEXT)")
+            connection.execute(
+                "INSERT INTO receipts VALUES (?,?,?)", (digest, stat.st_size, json.dumps(receipt))
+            )
+            connection.execute(
+                """CREATE TABLE file_receipt_identities (
+                    path TEXT NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL,
+                    size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    PRIMARY KEY(path, device, inode, size, mtime_ns, ctime_ns)
+                )"""
+            )
+            connection.execute(
+                "INSERT INTO file_receipt_identities VALUES (?,?,?,?,?,?,?)",
+                (str(source), stat.st_dev, stat.st_ino, stat.st_size,
+                 stat.st_mtime_ns, stat.st_ctime_ns, digest),
+            )
+        old_hash = MODULE.content_hash
+        MODULE.content_hash = lambda _: (_ for _ in ()).throw(AssertionError("moved media was read"))
+        try:
+            inspected = MODULE.inspect_cached_receipt(source)
+            assert inspected["full_decode"] == "pass"
+            assert inspected["english_subtitle_streams"][0]["index"] == 1
+        finally:
+            MODULE.content_hash = old_hash
+            MODULE.ROOT = old_root
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
         source = root / "changed.mkv"
         source.write_bytes(b"old media bytes")
         cache = root / "cache"

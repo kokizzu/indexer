@@ -75,11 +75,15 @@ MEDIA_SORT_MARKER_SEASON ?= 1
 MEDIA_SORT_MARKER_TOTAL ?= 24
 MEDIA_SORT_MARKER_FOCUS_EPISODE ?= 24
 MEDIA_SORT_MARKER_CLEAR_STATUS_SUFFIX ?= 0
+MEDIA_SORT_MARKER_HARDSUB_SAMPLE_PATH ?=
+MEDIA_SORT_MARKER_HARDSUB_SAMPLE_SECONDS ?=
+MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_PATH ?=
+MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_SECONDS ?=
 media-sort-anime-alias-plan:
 	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py plan
 
 media-sort-anime-alias-verify:
-	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py verify
+	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_PATH="$(MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_PATH)" MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_SECONDS="$(MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_SECONDS)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py verify
 
 media-sort-anime-alias-apply:
 	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py apply
@@ -91,7 +95,7 @@ media-sort-anime-marker-plan:
 	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" MEDIA_SORT_MARKER_CLEAR_STATUS_SUFFIX="$(MEDIA_SORT_MARKER_CLEAR_STATUS_SUFFIX)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py marker-plan "$(MEDIA_SORT_MARKER_FOLDER)" "$(MEDIA_SORT_MARKER_SEASON)" "$(MEDIA_SORT_MARKER_TOTAL)" "$(MEDIA_SORT_MARKER_FOCUS_EPISODE)"
 
 media-sort-anime-marker-verify:
-	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py marker-verify
+	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" MEDIA_SORT_MARKER_HARDSUB_SAMPLE_PATH="$(MEDIA_SORT_MARKER_HARDSUB_SAMPLE_PATH)" MEDIA_SORT_MARKER_HARDSUB_SAMPLE_SECONDS="$(MEDIA_SORT_MARKER_HARDSUB_SAMPLE_SECONDS)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py marker-verify
 
 media-sort-anime-marker-apply:
 	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py marker-apply

@@ -100,6 +100,24 @@ def inspect_cached_receipt(path):
     database=ROOT/'receipts.sqlite'
     if not database.is_file():
         raise ValueError('full-decode receipt database is missing: '+str(database))
+    digest=cached_digest_for_identity(media,before)
+    if digest:
+        with sqlite3.connect(database,timeout=30) as connection:
+            row=connection.execute('SELECT size,result FROM receipts WHERE hash=?',(digest,)).fetchone()
+        if row and row[0]==before.st_size and valid_cached_receipt(row[1],digest,before.st_size):
+            after=media.stat()
+            if (before.st_size,before.st_mtime_ns,before.st_ctime_ns,before.st_ino)!=(
+                after.st_size,after.st_mtime_ns,after.st_ctime_ns,after.st_ino
+            ):
+                raise ValueError('media changed during receipt inspection: '+str(media))
+            receipt=json.loads(row[1])
+            return {
+                'path':str(media),
+                'size':before.st_size,
+                'sha256':digest,
+                'full_decode':'pass',
+                **subtitle_stream_summary(receipt['probe']),
+            }
     with sqlite3.connect(database,timeout=30) as connection:
         rows=connection.execute('SELECT size,result FROM receipts WHERE size=?',(before.st_size,)).fetchall()
     for size,raw in rows:

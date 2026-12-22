@@ -25,6 +25,9 @@ def write(path: Path, size: int) -> Path:
 
 
 def main() -> None:
+    assert MODULE.episode_for(
+        Path("[Judas] ACCA 13-ku Kansatsu-ka - 01.mkv"), 1, allow_extension_suffix=True,
+    ) == 1
     previous_env = {
         key: os.environ.get(key)
         for key in (
@@ -157,6 +160,34 @@ def main() -> None:
         assert marker_plan["destination"].endswith("Sample S01 2026 [3Ew0]=check")
         assert marker_plan["focus"]["episode"] == 3
 
+        marker_with_extras = root / "Sample Extras S01 2026 [3of_w0]=check"
+        for episode in range(1, 4):
+            write(marker_with_extras / f"[ASW] Sample Extras - {episode:02d} [1080p].mkv", 200 + episode)
+        extra_video = write(marker_with_extras / "Extras" / "Sample Extras - Music Clip.mkv", 800)
+        extras_plan = MODULE.build_marker_plan(
+            marker_with_extras, season=1, total=3, focus_episode=3, qbt_infos=[],
+        )
+        previous_marker_plan_path = MODULE.MARKER_PLAN
+        previous_marker_qbt_client = MODULE.sorter.QbtClient
+
+        class EmptyMarkerPlanQbt:
+            def info(self):
+                return []
+
+        try:
+            MODULE.MARKER_PLAN = root / "extras-marker-plan.json"
+            MODULE.sorter.QbtClient = EmptyMarkerPlanQbt
+            assert MODULE.main([
+                "reconcile_anime_alias_folders.py", "marker-plan", str(marker_with_extras), "1", "3", "3",
+            ]) == 0
+        finally:
+            MODULE.MARKER_PLAN = previous_marker_plan_path
+            MODULE.sorter.QbtClient = previous_marker_qbt_client
+        assert [item["episode"] for item in extras_plan["keepers"]] == [1, 2, 3]
+        assert extras_plan["preserved_extras"] == [
+            next(item for item in extras_plan["inventory"] if item["path"] == str(extra_video))
+        ]
+
         duplicate_marker = root / "Sample Duplicate S01 2026 [1-1of_w0]=check"
         write(duplicate_marker / "[ASW] Sample Duplicate - 01 [1080p].mkv", 120)
         write(duplicate_marker / "[ASW] Sample Duplicate - 02 [1080p].mkv", 500)
@@ -189,6 +220,9 @@ def main() -> None:
         old_verify_media_integrity = MODULE.verify_media_integrity
         old_qbt_client = MODULE.sorter.QbtClient
         old_integrity_root = os.environ.get("MEDIA_INTEGRITY_ROOT")
+        old_marker_clear_suffix = os.environ.get("MEDIA_SORT_MARKER_CLEAR_STATUS_SUFFIX")
+        old_hardsub_sample_path = os.environ.get("MEDIA_SORT_MARKER_HARDSUB_SAMPLE_PATH")
+        old_hardsub_sample_seconds = os.environ.get("MEDIA_SORT_MARKER_HARDSUB_SAMPLE_SECONDS")
 
         class EmptyQbt:
             def info(self):
@@ -235,6 +269,59 @@ def main() -> None:
             MODULE.current_marker_matches(raw_applied)
             assert Path(raw_applied["destination"]).is_dir()
             assert [item["episode"] for item in raw_applied["missing_english_subtitles"]] == [2]
+
+            hardsub_marker = root / "Sample Hardsub S01 2026 [2of_w0]=check"
+            hardsub_e01 = write(hardsub_marker / "[JacobSwaggedUp] Sample Hardsub S01E01.mp4", 150)
+            write(hardsub_marker / "[JacobSwaggedUp] Sample Hardsub S01E02.mp4", 160)
+            os.environ["MEDIA_SORT_MARKER_CLEAR_STATUS_SUFFIX"] = "1"
+            hardsub_plan = MODULE.build_marker_plan(
+                hardsub_marker, season=1, total=2, focus_episode=2, qbt_infos=[],
+            )
+            with sqlite3.connect(receipts_dir / "receipts.sqlite") as connection:
+                for item in hardsub_plan["keepers"]:
+                    connection.execute(
+                        "INSERT OR REPLACE INTO receipts (hash, result) VALUES (?, ?)",
+                        (item["sha256"], json.dumps({"probe": {"streams": []}})),
+                    )
+            MODULE.atomic_json(marker_plan_path, hardsub_plan)
+            os.environ["MEDIA_SORT_MARKER_HARDSUB_SAMPLE_PATH"] = str(hardsub_e01)
+            os.environ["MEDIA_SORT_MARKER_HARDSUB_SAMPLE_SECONDS"] = "210"
+            MODULE.verify_marker()
+            MODULE.apply_marker()
+            hardsub_applied = json.loads(marker_plan_path.read_text(encoding="utf-8"))
+            MODULE.current_marker_matches(hardsub_applied)
+            hardsub_final = Path(hardsub_applied["destination"])
+            assert hardsub_final.is_dir()
+            assert hardsub_final.name.endswith("[2Ew0]")
+            assert len(hardsub_applied["verified_hardsubs"]) == 2
+            assert hardsub_applied["missing_english_subtitles"] == []
+            if old_hardsub_sample_path is None:
+                os.environ.pop("MEDIA_SORT_MARKER_HARDSUB_SAMPLE_PATH", None)
+            else:
+                os.environ["MEDIA_SORT_MARKER_HARDSUB_SAMPLE_PATH"] = old_hardsub_sample_path
+            if old_hardsub_sample_seconds is None:
+                os.environ.pop("MEDIA_SORT_MARKER_HARDSUB_SAMPLE_SECONDS", None)
+            else:
+                os.environ["MEDIA_SORT_MARKER_HARDSUB_SAMPLE_SECONDS"] = old_hardsub_sample_seconds
+
+            with sqlite3.connect(receipts_dir / "receipts.sqlite") as connection:
+                for item in extras_plan["keepers"] + extras_plan["preserved_extras"]:
+                    streams = [] if item.get("episode") is None else [
+                        {"codec_type": "subtitle", "tags": {"language": "eng"}},
+                    ]
+                    connection.execute(
+                        "INSERT OR REPLACE INTO receipts (hash, result) VALUES (?, ?)",
+                        (item["sha256"], json.dumps({"probe": {"streams": streams}})),
+                    )
+            MODULE.atomic_json(marker_plan_path, extras_plan)
+            MODULE.verify_marker()
+            MODULE.apply_marker()
+            extras_applied = json.loads(marker_plan_path.read_text(encoding="utf-8"))
+            MODULE.current_marker_matches(extras_applied)
+            extras_final = Path(extras_applied["destination"])
+            assert extras_final.is_dir()
+            assert (extras_final / "Extras" / extra_video.name).is_file()
+            assert len(MODULE.sorter.iter_videos(extras_final)) == 4
         finally:
             MODULE.MARKER_PLAN = old_marker_plan
             MODULE.verify_media_integrity = old_verify_media_integrity
@@ -243,6 +330,18 @@ def main() -> None:
                 os.environ.pop("MEDIA_INTEGRITY_ROOT", None)
             else:
                 os.environ["MEDIA_INTEGRITY_ROOT"] = old_integrity_root
+            if old_marker_clear_suffix is None:
+                os.environ.pop("MEDIA_SORT_MARKER_CLEAR_STATUS_SUFFIX", None)
+            else:
+                os.environ["MEDIA_SORT_MARKER_CLEAR_STATUS_SUFFIX"] = old_marker_clear_suffix
+            if old_hardsub_sample_path is None:
+                os.environ.pop("MEDIA_SORT_MARKER_HARDSUB_SAMPLE_PATH", None)
+            else:
+                os.environ["MEDIA_SORT_MARKER_HARDSUB_SAMPLE_PATH"] = old_hardsub_sample_path
+            if old_hardsub_sample_seconds is None:
+                os.environ.pop("MEDIA_SORT_MARKER_HARDSUB_SAMPLE_SECONDS", None)
+            else:
+                os.environ["MEDIA_SORT_MARKER_HARDSUB_SAMPLE_SECONDS"] = old_hardsub_sample_seconds
 
         psyren = root / "PSYREN S01 2026 [6-6,9of_w0]=check=raw"
         for episode in range(1, 9):
@@ -291,6 +390,189 @@ def main() -> None:
             "files": [{"name": unrelated_episode.name, "priority": 1}],
         }
         assert MODULE.qbt_owns_path(exact_qbt, unrelated_episode)
+
+        restart_root = root / "restart"
+        restart_single = restart_root / "_as-new" / "Mahou Shoujo Ikusei Keikaku restart, Magical Girl Raising Project restart S01 2026 [12of_w0]=check"
+        restart_single_final_root = restart_root / "_as"
+        restart_single_final_root.mkdir(parents=True)
+        for episode in range(1, 13):
+            write(
+                restart_single / f"MAGICAL.GIRL.RAISING.PROJECT.restart.S01E{episode:02d}.ESub-ToonsHub.mkv",
+                300 + episode,
+            )
+        restart_single_spec = {
+            "key": "magical-girl-raising-project-restart-s02-single",
+            "season": 2,
+            "release_season": 1,
+            "total": 12,
+            "verify_all_episodes": True,
+            "allow_singletons": True,
+            "display": "Magical Girl Raising Project Restart, Mahou Shoujo Ikusei Keikaku Restart",
+            "source": str(restart_single),
+            "canonical": str(restart_single),
+            "destination_root": str(restart_single_final_root),
+            "destination_base": "Magical Girl Raising Project Restart, Mahou Shoujo Ikusei Keikaku Restart S02 2026",
+            "destination_suffix": "",
+        }
+        restart_single_plan = MODULE.build_plan((restart_single_spec,), qbt_infos=[])["records"][0]
+        assert restart_single_plan["episodes"] == list(range(1, 13))
+        assert len(restart_single_plan["keepers"]) == 12
+        assert restart_single_plan["losers"] == []
+        assert restart_single_plan["moves"] == []
+        assert Path(restart_single_plan["destination"]) == (
+            restart_single_final_root / "Magical Girl Raising Project Restart, Mahou Shoujo Ikusei Keikaku Restart S02 2026 [12Ew0]"
+        )
+        restart_single_plan_path = root / "restart-single-plan.json"
+        restart_single_receipts = root / "restart-single-receipts"
+        restart_single_receipts.mkdir()
+        with sqlite3.connect(restart_single_receipts / "receipts.sqlite") as connection:
+            connection.execute("CREATE TABLE receipts (hash TEXT PRIMARY KEY, result TEXT NOT NULL)")
+            for item in restart_single_plan["keepers"]:
+                connection.execute(
+                    "INSERT INTO receipts (hash, result) VALUES (?, ?)",
+                    (
+                        item["sha256"],
+                        json.dumps({"probe": {"streams": []}}),
+                    ),
+                )
+        old_single_plan = MODULE.PLAN
+        old_single_integrity = MODULE.verify_media_integrity
+        old_single_qbt = MODULE.sorter.QbtClient
+        old_single_integrity_root = os.environ.get("MEDIA_INTEGRITY_ROOT")
+        old_single_hardsub_path = os.environ.get("MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_PATH")
+        old_single_hardsub_seconds = os.environ.get("MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_SECONDS")
+
+        class EmptyRestartSingleQbt:
+            def info(self):
+                return []
+
+        try:
+            MODULE.PLAN = restart_single_plan_path
+            MODULE.verify_media_integrity = lambda path: MODULE.file_hash(path)
+            MODULE.sorter.QbtClient = EmptyRestartSingleQbt
+            os.environ["MEDIA_INTEGRITY_ROOT"] = str(restart_single_receipts)
+            os.environ["MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_PATH"] = restart_single_plan["keepers"][0]["path"]
+            os.environ["MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_SECONDS"] = "60"
+            MODULE.atomic_json(
+                restart_single_plan_path,
+                {"version": 1, "verified_keepers": {}, "applied": False, "records": [restart_single_plan]},
+            )
+            MODULE.verify()
+            MODULE.apply()
+            applied_single_plan = MODULE.load_plan()
+            applied_single = applied_single_plan["records"][0]
+            MODULE.current_matches(applied_single)
+            restart_single_final = Path(applied_single["destination"])
+            assert restart_single_final.is_dir()
+            assert len(MODULE.sorter.iter_videos(restart_single_final)) == 12
+            assert not restart_single.exists()
+            assert applied_single["completed_deletes"] == []
+            assert len(applied_single_plan["verified_hardsubs"]) == 12
+        finally:
+            MODULE.PLAN = old_single_plan
+            MODULE.verify_media_integrity = old_single_integrity
+            MODULE.sorter.QbtClient = old_single_qbt
+            if old_single_integrity_root is None:
+                os.environ.pop("MEDIA_INTEGRITY_ROOT", None)
+            else:
+                os.environ["MEDIA_INTEGRITY_ROOT"] = old_single_integrity_root
+            if old_single_hardsub_path is None:
+                os.environ.pop("MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_PATH", None)
+            else:
+                os.environ["MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_PATH"] = old_single_hardsub_path
+            if old_single_hardsub_seconds is None:
+                os.environ.pop("MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_SECONDS", None)
+            else:
+                os.environ["MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_SECONDS"] = old_single_hardsub_seconds
+
+        restart_canonical = restart_root / "_as-new" / "Magical Girl Raising Project Restart S01 2026 [12of_w0]=check"
+        restart_source = restart_root / "_as-new" / "Magical Girl Raising Project Restart S01 2026 [10of_w0]=check"
+        restart_final_root = restart_root / "_as"
+        restart_final_root.mkdir(parents=True, exist_ok=True)
+        for episode in range(1, 13):
+            name = f"[Other] Magical Girl Raising Project Restart S01E{episode:02d}.mkv"
+            write(restart_canonical / name, 100 + episode)
+            if episode <= 11:
+                write(restart_source / name, 100 + episode)
+            if 6 <= episode <= 11:
+                write(
+                    restart_source / f"[ToonsHub] Magical Girl Raising Project Restart S01E{episode:02d} MSubs.mkv",
+                    500 + episode,
+                )
+        restart_spec = {
+            "key": "magical-girl-raising-project-restart-s02",
+            "season": 2,
+            "release_season": 1,
+            "total": 12,
+            "verify_all_episodes": True,
+            "display": "Magical Girl Raising Project Restart",
+            "source": str(restart_source),
+            "canonical": str(restart_canonical),
+            "destination_root": str(restart_final_root),
+            "destination_base": "Magical Girl Raising Project Restart S02 2026",
+            "destination_suffix": "",
+        }
+        assert MODULE.episode_for(
+            restart_canonical / "Magical Girl Raising Project Restart S01E12.mkv",
+            2,
+            release_season=1,
+        ) == 12
+        restart_plan = MODULE.build_plan((restart_spec,), qbt_infos=[])["records"][0]
+        assert restart_plan["episodes"] == list(range(1, 13))
+        assert len(restart_plan["keepers"]) == 12
+        assert len(restart_plan["losers"]) == 17
+        assert restart_plan["moves"] == []
+        assert all(Path(item["path"]).parent == restart_canonical for item in restart_plan["keepers"])
+        assert Path(restart_plan["destination"]) == (
+            restart_final_root / "Magical Girl Raising Project Restart S02 2026 [12Ew0]"
+        )
+        restart_plan_path = root / "restart-plan.json"
+        restart_receipts = root / "restart-receipts"
+        restart_receipts.mkdir()
+        with sqlite3.connect(restart_receipts / "receipts.sqlite") as connection:
+            connection.execute("CREATE TABLE receipts (hash TEXT PRIMARY KEY, result TEXT NOT NULL)")
+            for item in restart_plan["keepers"]:
+                connection.execute(
+                    "INSERT INTO receipts (hash, result) VALUES (?, ?)",
+                    (
+                        item["sha256"],
+                        json.dumps({"probe": {"streams": [
+                            {"codec_type": "subtitle", "tags": {"language": "eng"}},
+                        ]}}),
+                    ),
+                )
+        old_restart_plan = MODULE.PLAN
+        old_restart_verify = MODULE.verify_media_integrity
+        old_restart_qbt = MODULE.sorter.QbtClient
+        old_restart_integrity_root = os.environ.get("MEDIA_INTEGRITY_ROOT")
+
+        class EmptyRestartQbt:
+            def info(self):
+                return []
+
+        try:
+            MODULE.PLAN = restart_plan_path
+            MODULE.verify_media_integrity = lambda path: MODULE.file_hash(path)
+            MODULE.sorter.QbtClient = EmptyRestartQbt
+            os.environ["MEDIA_INTEGRITY_ROOT"] = str(restart_receipts)
+            MODULE.atomic_json(restart_plan_path, {"version": 1, "verified_keepers": {}, "applied": False, "records": [restart_plan]})
+            MODULE.verify()
+            MODULE.apply()
+            applied_restart = MODULE.load_plan()["records"][0]
+            MODULE.current_matches(applied_restart)
+            restart_final = Path(applied_restart["destination"])
+            assert restart_final.is_dir()
+            assert len(MODULE.sorter.iter_videos(restart_final)) == 12
+            assert not restart_canonical.exists() and not restart_source.exists()
+            assert len(applied_restart["completed_deletes"]) == 17
+        finally:
+            MODULE.PLAN = old_restart_plan
+            MODULE.verify_media_integrity = old_restart_verify
+            MODULE.sorter.QbtClient = old_restart_qbt
+            if old_restart_integrity_root is None:
+                os.environ.pop("MEDIA_INTEGRITY_ROOT", None)
+            else:
+                os.environ["MEDIA_INTEGRITY_ROOT"] = old_restart_integrity_root
 
 
 if __name__ == "__main__":
