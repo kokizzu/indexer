@@ -89,6 +89,12 @@ GLOBAL_ANIME_EPISODE_NUMBERING = (
         24,
     ),
     (
+        "shiotaiou no satou-san",
+        "Shiotaiou no Satou-san ga Ore ni dake Amai, The Cold Sato-san is Only Sweet to Me",
+        ((1, 12, 1, 0),),
+        12,
+    ),
+    (
         "ojisan wa kawaii mono ga osuki",
         "Ojisan wa Kawaii Mono ga Osuki, Uncle's Obsession with Cute Things",
         ((1, 12, 1, 0),),
@@ -690,8 +696,12 @@ def global_anime_episode(name: str) -> tuple[str, tuple[str, ...], int, int, int
 
 def global_anime_season_total(name: str, season: int) -> int | None:
     normalized = norm(name)
-    for needle, _, ranges, total in GLOBAL_ANIME_EPISODE_NUMBERING:
-        if norm(needle) in normalized and any(mapped_season == season for _, _, mapped_season, _ in ranges):
+    for needle, display, ranges, total in GLOBAL_ANIME_EPISODE_NUMBERING:
+        canonical, aliases = known_anime_aliases(display)
+        title_keys = {norm(needle), norm(canonical), *(norm(alias) for alias in aliases)}
+        if any(key and key in normalized for key in title_keys) and any(
+            mapped_season == season for _, _, mapped_season, _ in ranges
+        ):
             return total
     return None
 
@@ -731,6 +741,15 @@ def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     if "beerus" in lower:
         aliases = ("Dragon Ball Super: Beerus", "Beerus")
         return aliases[0], aliases
+    if "robotgirlszplus" in normalized or "robottogaruzuzettoplus" in normalized:
+        aliases = ("Robot Girls Z Plus", "Robotto Garuzu Zetto Plus")
+        return ", ".join(aliases), aliases
+    if "thecoldsatosanisonlysweettome" in normalized or "shiotaiounosatousangaorenidakeamai" in normalized:
+        aliases = (
+            "Shiotaiou no Satou-san ga Ore ni dake Amai",
+            "The Cold Sato-san is Only Sweet to Me",
+        )
+        return ", ".join(aliases), aliases
     if "meitanteiprecure" in normalized or "stardetectiveprecure" in normalized:
         aliases = ("Star Detective Precure", "Meitantei Precure!", "Meitantei Purikyua!")
         return ", ".join(aliases), aliases
@@ -1534,6 +1553,36 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
                 loose[1],
                 year=2026,
                 total=12,
+            )
+
+    if "robotgirlszplus" in norm(name) or "robotgirlszplus" in norm(source.name):
+        display, aliases = known_anime_aliases(display_title(name) or display_title(source.name))
+        episode_info = parsed or parse_season_episode(source.name) or loose_episode(name) or loose_episode(source.name)
+        season = episode_info[0] if episode_info else 1
+        batch_end = batch_episode_end(client, info, season) if client is not None else None
+        if batch_end is not None and batch_end > 1:
+            return Rule(
+                "robot_girls_z_plus_s01",
+                "anime_batch",
+                ANIME_STAGING,
+                display,
+                aliases,
+                season,
+                batch_end,
+                year=2015,
+                total=6,
+            )
+        if episode_info is not None and 1 <= episode_info[1] <= 6:
+            return Rule(
+                "robot_girls_z_plus_s01",
+                "anime_episode",
+                ANIME_STAGING,
+                display,
+                aliases,
+                season,
+                episode_info[1],
+                year=2015,
+                total=6,
             )
 
     mapped_global = global_anime_episode(name) or global_anime_episode(source.name)
@@ -2936,6 +2985,7 @@ def destination_for(
             if rule.key in {
                 "zoku_sayonara_zetsubou_sensei_s02",
                 "the_girl_who_leapt_through_space_s01",
+                "robot_girls_z_plus_s01",
             } and rule.year is not None
             else ""
         )

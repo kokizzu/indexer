@@ -440,6 +440,90 @@ def main() -> None:
         display, aliases = MODULE.known_anime_aliases(query)
         assert expected_alias in aliases, (query, display, aliases)
 
+    robot_plus_display, robot_plus_aliases = MODULE.known_anime_aliases(
+        MODULE.display_title("[HorribleSubs] Robot Girls Z Plus (01-06) [1080p] (Batch)")
+    )
+    assert robot_plus_display == "Robot Girls Z Plus, Robotto Garuzu Zetto Plus", robot_plus_display
+    assert "Robot Girls Z" not in robot_plus_aliases, robot_plus_aliases
+
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL = base / "_as"
+        MODULE.ANIME_STAGING = base / "_as-new"
+        MODULE.ANIME_FINAL.mkdir()
+        MODULE.ANIME_STAGING.mkdir()
+        base_series = MODULE.ANIME_STAGING / "Robot Girls Z S01 [1-3of_w0]"
+        base_series.mkdir()
+        for episode in range(1, 4):
+            (base_series / f"Robot.Girls.Z.S01E{episode:02d}.mkv").write_bytes(b"base")
+        plus_series = MODULE.ANIME_STAGING / "Robot Girls Z Plus, Robotto Garuzu Zetto Plus S01 2015 [0of_w0]=check"
+        plus_batch = plus_series / "[HorribleSubs] Robot Girls Z Plus (01-06) [1080p] (Batch)"
+        plus_batch.mkdir(parents=True)
+        plus_members = []
+        for episode in range(1, 7):
+            name = f"[HorribleSubs] Robot Girls Z Plus - {episode:02d} [1080p].mkv"
+            path = plus_batch / name
+            path.write_bytes(b"plus")
+            plus_members.append({"name": f"{plus_batch.name}/{name}", "size": 4, "priority": 1})
+
+        class RobotPlusQbt:
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return plus_members
+
+        plus_name = "[HorribleSubs] Robot Girls Z Plus (01-06) [1080p] (Batch)"
+        plus_source = plus_batch / "[HorribleSubs] Robot Girls Z Plus - 01 [1080p].mkv"
+        info = {
+            "hash": "robot-plus",
+            "name": plus_name,
+            "save_path": str(MODULE.ANIME_STAGING),
+            "content_path": str(plus_batch),
+        }
+        try:
+            rule = MODULE.rule_for(RobotPlusQbt(), info, plus_source)
+            assert rule is not None, "Robot Girls Z Plus batch did not classify"
+            assert rule.key == "robot_girls_z_plus_s01", rule
+            assert rule.kind == "anime_batch" and rule.total == 6 and rule.year == 2015, rule
+            target, _, rename_from, _, merge_sources = MODULE.destination_for(rule, plus_source)
+            assert target == MODULE.ANIME_FINAL / "Robot Girls Z Plus, Robotto Garuzu Zetto Plus S01 2015 [6Ew0]", target
+            assert rename_from is None and merge_sources == [], (rename_from, merge_sources)
+            manifest = [
+                {"name": item["name"], "size": item["size"]}
+                for item in plus_members
+            ]
+            assert MODULE.plan_qbt_batch_duplicate_keepers(
+                manifest, rule, [base_series], [],
+            ) is None, "base Robot Girls Z episodes must not be treated as Plus duplicates"
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+
+    assert MODULE.global_anime_season_total("The Cold Sato-san is Only Sweet to Me S01E12", 1) == 12
+    sato_display, sato_aliases = MODULE.known_anime_aliases("The Cold Sato-san is Only Sweet to Me S01E12")
+    assert "Shiotaiou no Satou-san ga Ore ni dake Amai" in sato_aliases, (sato_display, sato_aliases)
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL = base / "_as"
+        MODULE.ANIME_STAGING = base / "_as-new"
+        MODULE.ANIME_FINAL.mkdir()
+        MODULE.ANIME_STAGING.mkdir()
+        season = MODULE.ANIME_FINAL / "Shiotaiou no Satou-san ga Ore ni dake Amai, The Cold Sato-san is Only Sweet to Me S01 2026 [12Ew0]=check"
+        season.mkdir()
+        for episode in range(1, 13):
+            (season / f"The.Cold.Sato-san.S01E{episode:02d}.mkv").write_bytes(b"episode")
+        source = MODULE.ANIME_STAGING / "[Trix] The Cold Sato-san is Only Sweet to Me S01E12.mkv"
+        source.write_bytes(b"replacement")
+        try:
+            rule = MODULE.rule_for(None, {"name": source.name}, source)
+            assert rule is not None and rule.total == 12, rule
+            target, _, rename_from, episodes, merge_sources = MODULE.destination_for(rule, source)
+            assert target.parent == MODULE.ANIME_FINAL, target
+            assert episodes == set(range(1, 13)), episodes
+            assert rename_from is None and merge_sources == [], (rename_from, merge_sources)
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+
     route_cases = (
         (
             "[SubsPlease] Ace of Diamond Act II S2 - 24 (480p) [042F58A4].mkv",
