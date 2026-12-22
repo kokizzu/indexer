@@ -3956,9 +3956,9 @@ def apply_qbt_batch_move(
         installed_hash = ""
         if str(member["name"]) in source_hashes:
             try:
-                installed_hash = verify_media_integrity(destination)
+                installed_hash = sha256_file(destination)
             except Exception as exc:
-                raise ValueError(f"qB batch destination playability check failed; record retained: {exc}") from exc
+                raise ValueError(f"qB batch destination hash check failed; record retained: {exc}") from exc
             if installed_hash != source_hashes[str(member["name"])]:
                 raise OSError(f"qB batch content hash changed during move: {destination}")
         receipts.append({

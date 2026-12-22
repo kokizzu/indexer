@@ -1466,7 +1466,13 @@ def main() -> None:
         )
 
         old_verify = MODULE.verify_media_integrity
-        MODULE.verify_media_integrity = lambda path: hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        integrity_calls: list[Path] = []
+
+        def fake_integrity_check(path: Path) -> str:
+            integrity_calls.append(Path(path))
+            return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+        MODULE.verify_media_integrity = fake_integrity_check
 
         class MovingOcculticQbt:
             def __init__(self) -> None:
@@ -1509,6 +1515,7 @@ def main() -> None:
                 moving_qbt, batch_row, dict(moving_qbt.info_row)
             )
             assert len(receipts) == 12
+            assert integrity_calls == [Path(str(member["source"])) for member in manifest]
             assert not moving_qbt.info()
             assert not save.exists()
             assert all(Path(str(member["destination"])).is_file() for member in manifest)
