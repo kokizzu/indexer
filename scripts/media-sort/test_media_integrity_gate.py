@@ -12,6 +12,8 @@ import sys
 import tempfile
 import zlib
 
+import media_mount_guard
+
 
 SCRIPT = Path(__file__).with_name("media_integrity_gate.py")
 SPEC = importlib.util.spec_from_file_location("media_integrity_gate_tested", SCRIPT)
@@ -82,13 +84,16 @@ def main() -> None:
         source = Path(temp) / "single.mkv"
         source.touch()
         original_verify = MODULE.verify
+        original_preflight = media_mount_guard.preflight
         MODULE.verify = lambda path: "a" * 64
+        media_mount_guard.preflight = lambda *_args, **_kwargs: []
         output = io.StringIO()
         try:
             with contextlib.redirect_stdout(output):
                 result = MODULE.main([str(SCRIPT), "verify", str(source)])
         finally:
             MODULE.verify = original_verify
+            media_mount_guard.preflight = original_preflight
         assert result == 0
         assert "FULL DECODE VERIFIED" in output.getvalue()
         assert str(source) in output.getvalue()

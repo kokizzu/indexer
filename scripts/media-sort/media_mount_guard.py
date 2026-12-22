@@ -93,6 +93,38 @@ def _uuid_device(uuid: str) -> str:
         raise RuntimeError("expected block device UUID is not accessible") from exc
 
 
+def _expectation_for(path: Path, expectations: list[dict[str, str]]) -> dict[str, str] | None:
+    return max(
+        (item for item in expectations
+         if path == Path(item["mountpoint"]) or Path(item["mountpoint"]) in path.parents),
+        key=lambda item: len(item["mountpoint"]),
+        default=None,
+    )
+
+
+def _active_entry(expectation: dict[str, str], entries: list[dict[str, str]], write: bool) -> dict[str, str]:
+    mountpoint = expectation["mountpoint"]
+    active = [item for item in entries if item["mountpoint"] == mountpoint and item["filesystem"] != "autofs"]
+    if len(active) != 1:
+        raise RuntimeError(f"expected one active mount at {mountpoint}; found {len(active)}")
+    entry = active[0]
+    if entry["filesystem"] != expectation["filesystem"]:
+        raise RuntimeError(f"filesystem identity mismatch at {mountpoint}")
+    if expectation["source"] and entry["source"] != expectation["source"]:
+        raise RuntimeError(f"mount source identity mismatch at {mountpoint}")
+    if expectation["uuid"] and _uuid_device(expectation["uuid"]) != entry["device"]:
+        raise RuntimeError(f"block-device identity mismatch at {mountpoint}")
+    if write and ("ro" in entry["options"].split(",") or "ro" in entry["super"].split(",")):
+        raise RuntimeError(f"mount is read-only for a write at {mountpoint}")
+    try:
+        mount_stat = os.stat(mountpoint)
+    except OSError as exc:
+        raise RuntimeError(f"expected mountpoint is inaccessible: {mountpoint}") from exc
+    if _device_text(mount_stat.st_dev) != entry["device"]:
+        raise RuntimeError(f"mounted filesystem does not match active mount entry at {mountpoint}")
+    return entry
+
+
 def check_paths(paths: Iterable[str | Path], write: bool = False,
                 *, manifest: Path | None = None,
                 mountinfo: Path = Path("/proc/self/mountinfo")) -> list[dict[str, str]]:
@@ -107,57 +139,48 @@ def check_paths(paths: Iterable[str | Path], write: bool = False,
         path = Path(os.path.normpath(raw))
         if not path.is_absolute() or path == Path("/"):
             raise RuntimeError(f"media path must be an absolute non-root path: {raw}")
-        expectation = max(
-            (item for item in expectations if path == Path(item["mountpoint"]) or Path(item["mountpoint"]) in path.parents),
-            key=lambda item: len(item["mountpoint"]),
-            default=None,
-        )
-        if expectation is None:
+        lexical_expectation = _expectation_for(path, expectations)
+        if lexical_expectation is None:
             raise RuntimeError(f"media path is not covered by mount expectations: {path}")
-        mountpoint = expectation["mountpoint"]
-        active = [item for item in entries if item["mountpoint"] == mountpoint and item["filesystem"] != "autofs"]
-        if len(active) != 1:
-            raise RuntimeError(f"expected one active mount at {mountpoint}; found {len(active)}")
-        entry = active[0]
-        if entry["filesystem"] != expectation["filesystem"]:
-            raise RuntimeError(f"filesystem identity mismatch at {mountpoint}")
-        if expectation["source"] and entry["source"] != expectation["source"]:
-            raise RuntimeError(f"mount source identity mismatch at {mountpoint}")
-        if expectation["uuid"] and _uuid_device(expectation["uuid"]) != entry["device"]:
-            raise RuntimeError(f"block-device identity mismatch at {mountpoint}")
-        if write and ("ro" in entry["options"].split(",") or "ro" in entry["super"].split(",")):
-            raise RuntimeError(f"mount is read-only for a write at {mountpoint}")
-        try:
-            mount_stat = os.stat(mountpoint)
-        except OSError as exc:
-            raise RuntimeError(f"expected mountpoint is inaccessible: {mountpoint}") from exc
-        if _device_text(mount_stat.st_dev) != entry["device"]:
-            raise RuntimeError(f"mounted filesystem does not match active mount entry at {mountpoint}")
         try:
             resolved = path.resolve(strict=False)
-            if resolved != Path(mountpoint) and Path(mountpoint) not in resolved.parents:
-                raise RuntimeError(f"media path escapes expected mountpoint: {path}")
         except OSError as exc:
             raise RuntimeError(f"media path cannot be resolved under expected mountpoint: {path}") from exc
-        probe = path
-        while not probe.exists() and probe != Path(mountpoint):
+        resolved_expectation = _expectation_for(resolved, expectations)
+        if resolved_expectation is None:
+            raise RuntimeError(f"media path resolves outside configured mounts: {path}")
+        mount_expectations = {
+            item["mountpoint"]: item for item in (lexical_expectation, resolved_expectation)
+        }
+        mount_entries = {
+            mountpoint: _active_entry(item, entries, write)
+            for mountpoint, item in mount_expectations.items()
+        }
+        target_mountpoint = resolved_expectation["mountpoint"]
+        target_root = Path(target_mountpoint)
+        target_entry = mount_entries[target_mountpoint]
+        if resolved != target_root and target_root not in resolved.parents:
+            raise RuntimeError(f"media path resolves outside expected mountpoint: {path}")
+        probe = resolved
+        while not probe.exists() and probe != target_root:
             probe = probe.parent
         if not probe.exists():
-            raise RuntimeError(f"no accessible path under expected mountpoint: {mountpoint}")
+            raise RuntimeError(f"no accessible path under expected mountpoint: {target_mountpoint}")
         probe_stat = probe.stat()
         if not stat.S_ISDIR(probe_stat.st_mode):
             probe = probe.parent
             probe_stat = probe.stat()
-        if _device_text(probe_stat.st_dev) != entry["device"]:
-            raise RuntimeError(f"media path crosses another filesystem below {mountpoint}")
+        if _device_text(probe_stat.st_dev) != target_entry["device"]:
+            raise RuntimeError(f"media path crosses another filesystem below {target_mountpoint}")
         required = os.R_OK | os.X_OK | (os.W_OK if write else 0)
         if not os.access(probe, required):
             raise RuntimeError(f"media path access check failed at {probe}")
-        checked[mountpoint] = {
-            "mountpoint": mountpoint,
-            "filesystem": entry["filesystem"],
-            "device": entry["device"],
-        }
+        for mountpoint, entry in mount_entries.items():
+            checked[mountpoint] = {
+                "mountpoint": mountpoint,
+                "filesystem": entry["filesystem"],
+                "device": entry["device"],
+            }
     if not checked:
         raise RuntimeError("no media paths were checked")
     return [checked[key] for key in sorted(checked)]
@@ -190,12 +213,20 @@ class PinnedPaths(AbstractContextManager["PinnedPaths"]):
 
     def resolve(self, path: str | Path) -> Path:
         target = Path(os.path.normpath(os.fspath(path)))
+        try:
+            resolved = target.resolve(strict=False)
+        except OSError as exc:
+            raise RuntimeError(f"media path cannot be resolved under an active mount pin: {target}") from exc
+        candidates = []
         for mountpoint, fd in self.fds.items():
             root = Path(mountpoint)
             try:
-                relative = target.relative_to(root)
+                relative = resolved.relative_to(root)
             except ValueError:
                 continue
+            candidates.append((len(root.parts), fd, relative))
+        if candidates:
+            _, fd, relative = max(candidates)
             return Path(f"/proc/self/fd/{fd}") / relative
         raise RuntimeError(f"path has no active mount pin: {target}")
 

@@ -29,6 +29,59 @@ def main() -> None:
     assert entries[-1]["mountpoint"] == "/media/Sea 8TBG"
 
     with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        source_mount = root / "source-mount"
+        target_mount = root / "target-mount"
+        source_mount.mkdir()
+        target_mount.mkdir()
+        (target_mount / "_ws2sort").mkdir()
+        (source_mount / "Downloads").mkdir()
+        alias = source_mount / "Downloads" / "_ws2sort"
+        alias.symlink_to(target_mount / "_ws2sort", target_is_directory=True)
+
+        device = MODULE._device_text(source_mount.stat().st_dev)
+        assert device == MODULE._device_text(target_mount.stat().st_dev)
+        manifest = root / "mounts.json"
+        manifest.write_text(json.dumps({"version": 1, "mounts": [
+            {"mountpoint": str(source_mount), "source": "test-source-a", "filesystem": "ext4"},
+            {"mountpoint": str(target_mount), "source": "test-source-b", "filesystem": "ext4"},
+        ]}), encoding="utf-8")
+        mountinfo = root / "mountinfo"
+        mountinfo.write_text("\n".join((
+            f"50 1 {device} / {source_mount} rw - ext4 test-source-a rw",
+            f"51 1 {device} / {target_mount} rw - ext4 test-source-b rw",
+        )), encoding="utf-8")
+
+        rows = MODULE.check_paths([alias], manifest=manifest, mountinfo=mountinfo)
+        assert {row["mountpoint"] for row in rows} == {str(source_mount), str(target_mount)}
+
+        original_parse = MODULE.parse_mountinfo
+        MODULE.parse_mountinfo = lambda _text: [
+            {"id": "50", "device": device, "mountpoint": str(source_mount), "options": "rw",
+             "filesystem": "ext4", "source": "test-source-a", "super": "rw"},
+            {"id": "51", "device": device, "mountpoint": str(target_mount), "options": "rw",
+             "filesystem": "ext4", "source": "test-source-b", "super": "rw"},
+        ]
+        try:
+            with MODULE.PinnedPaths([alias], manifest=manifest) as pinned:
+                target = pinned.resolve(alias)
+                assert target.resolve() == (target_mount / "_ws2sort").resolve()
+                assert str(target).startswith(f"/proc/self/fd/{pinned.fds[str(target_mount)]}/")
+        finally:
+            MODULE.parse_mountinfo = original_parse
+
+        outside = root / "outside"
+        outside.mkdir()
+        unsafe_alias = source_mount / "Downloads" / "outside"
+        unsafe_alias.symlink_to(outside, target_is_directory=True)
+        try:
+            MODULE.check_paths([unsafe_alias], manifest=manifest, mountinfo=mountinfo)
+        except RuntimeError as exc:
+            assert "resolves outside configured mounts" in str(exc)
+        else:
+            raise AssertionError("symlink to an unconfigured path was accepted")
+
+    with tempfile.TemporaryDirectory() as temp:
         manifest = Path(temp) / "mounts.json"
         manifest.write_text(json.dumps({"version": 1, "mounts": [
             {"mountpoint": "/media/library", "source": "user@host:/media", "filesystem": "fuse.sshfs"},
