@@ -3,6 +3,9 @@ MEDIA_TEXT_ARCHIVE_ROOTS ?= state/media-sort data/media-sort tmp
 MEDIA_TEXT_ARCHIVE_RETIRE_ID ?=
 
 .PHONY: media-text-archive-test media-text-archive-plan media-text-archive-run media-text-archive-verify media-text-archive-prepare-retire media-text-archive-cancel-retire media-text-archive-retire-preview media-text-archive-retire media-text-archive-status
+
+media-text-archive-plan media-text-archive-run media-text-archive-verify media-text-archive-prepare-retire media-text-archive-cancel-retire media-text-archive-retire-preview media-text-archive-retire: media-mount-verify
+
 media-text-archive-test:
 	GOCACHE=$(CURDIR)/_tmp/media-ops-build-cache go test ./mediaarchive
 
