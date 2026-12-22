@@ -459,16 +459,20 @@ def _verify_locked(p,before,digest):
 def main(argv):
     if len(argv)==3 and argv[1]=='verify':
         try:
+            from media_mount_guard import preflight
+            preflight([argv[2]], False)
             verify(argv[2])
-        except (OSError,ValueError,sqlite3.Error,AssertionError,subprocess.SubprocessError) as exc:
+        except (OSError,ValueError,RuntimeError,sqlite3.Error,AssertionError,subprocess.SubprocessError) as exc:
             print(str(exc),file=sys.stderr)
             return 1
         print('FULL DECODE VERIFIED',argv[2],flush=True)
         return 0
     if len(argv)==3 and argv[1]=='inspect':
         try:
+            from media_mount_guard import preflight
+            preflight([argv[2]], False)
             result=inspect_cached_receipt(argv[2])
-        except (OSError,ValueError,sqlite3.Error) as exc:
+        except (OSError,ValueError,RuntimeError,sqlite3.Error) as exc:
             print(str(exc),file=sys.stderr)
             return 1
         print(json.dumps(result,ensure_ascii=False,indent=2))

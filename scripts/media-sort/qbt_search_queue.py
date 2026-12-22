@@ -499,6 +499,7 @@ def main(argv: list[str]) -> int:
             return 1
     if len(argv) == 5 and argv[1] == "queue":
         try:
+            sorter.preflight_media_paths([Path(argv[4])], True)
             client = sorter.QbtClient()
             result = queue_result(client, int(argv[2]), int(argv[3]), Path(argv[4]))
             print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -508,6 +509,7 @@ def main(argv: list[str]) -> int:
             return 1
     if len(argv) == 7 and argv[1] == "queue-selected":
         try:
+            sorter.preflight_media_paths([Path(argv[4])], True)
             client = sorter.QbtClient()
             result = queue_result_selected(
                 client, int(argv[2]), int(argv[3]), Path(argv[4]), argv[5], int(argv[6]),
@@ -528,6 +530,7 @@ def main(argv: list[str]) -> int:
             return 1
     if len(argv) == 5 and argv[1] == "move-selected":
         try:
+            sorter.preflight_media_paths([Path(argv[3]), Path(argv[4])], True)
             client = sorter.QbtClient()
             result = move_selected(client, argv[2].split(","), Path(argv[3]), Path(argv[4]))
             print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -537,6 +540,7 @@ def main(argv: list[str]) -> int:
             return 1
     if len(argv) == 8 and argv[1] == "remove-verified-duplicate":
         try:
+            sorter.preflight_media_paths([Path(argv[3]), Path(argv[5])], True)
             client = sorter.QbtClient()
             result = remove_verified_duplicate(
                 client, argv[2], Path(argv[3]), int(argv[4]), Path(argv[5]), int(argv[6]),
@@ -549,6 +553,7 @@ def main(argv: list[str]) -> int:
             return 1
     if len(argv) == 8 and argv[1] == "remove-identified-duplicate":
         try:
+            sorter.preflight_media_paths([Path(argv[3]), Path(argv[5])], True)
             client = sorter.QbtClient()
             result = remove_verified_duplicate(
                 client, argv[2], Path(argv[3]), int(argv[4]), Path(argv[5]), int(argv[6]),

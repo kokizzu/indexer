@@ -21,6 +21,28 @@ type mediaOpsExternalMoveRequest struct {
 	DestinationScope string `json:"destinationScope"`
 }
 
+type mediaOpsMountCheckRequest struct {
+	Paths []string `json:"paths"`
+	Write bool     `json:"write"`
+}
+
+func mediaOpsMountCheckHandler(d *domain.Domain) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		if !mediaOpsLoopbackPeer(c) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "loopback access required"})
+		}
+		var request mediaOpsMountCheckRequest
+		if err := c.BodyParser(&request); err != nil {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid media mount-check request"})
+		}
+		statuses, err := d.CheckMediaMounts(request.Paths, request.Write)
+		if err != nil {
+			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.JSON(fiber.Map{"mounts": statuses})
+	}
+}
+
 func mediaLibrarySnapshotHandler(d *domain.Domain) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		if !mediaOpsLoopbackPeer(c) {

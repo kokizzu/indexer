@@ -277,7 +277,10 @@ def main() -> int:
 
     try:
         if args.command == "plan":
-            plan = make_plan(args.source, args.subtitle, _live_qbt_paths())
+            client = sorter.QbtClient()
+            paths = [*sorter.qbt_media_paths(client.info()), args.source, args.subtitle]
+            sorter.preflight_media_paths(paths, False)
+            plan = make_plan(args.source, args.subtitle, sorter.current_qbt_paths(client))
             _write_plan(args.plan, plan, create=True)
             print(f"PLAN READY\t{args.plan}\t{plan['source']} -> {plan['destination']}")
             for entry in plan["entries"]:
@@ -285,7 +288,10 @@ def main() -> int:
                     print(f"FILE\t{entry['size']}\t{entry['sha256']}\t{entry['path']}")
             return 0
         plan = _read_plan(args.plan)
-        live_qbt_paths = _live_qbt_paths()
+        client = sorter.QbtClient()
+        planned_paths = sorter.media_paths_in_data(plan)
+        sorter.preflight_media_paths([*sorter.qbt_media_paths(client.info()), *planned_paths], args.command == "apply")
+        live_qbt_paths = sorter.current_qbt_paths(client)
         if args.command == "apply":
             destination = apply_plan(plan, live_qbt_paths)
             plan["applied_utc"] = datetime.now(timezone.utc).isoformat()

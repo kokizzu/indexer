@@ -6,7 +6,7 @@ MEDIA_INTEGRITY_ROOT ?= state/media-sort/full_decode
 MEDIA_OPS_URL ?= http://127.0.0.1:18080
 MEDIA_OPS_GOCACHE ?= $(CURDIR)/_tmp/media-ops-build-cache
 
-.PHONY: media-sort-migration-plan media-sort-migration-copy media-sort-migration-verify-copy media-sort-migration-retire media-sort-migration-apply media-sort-migration-verify media-sort-migration-test media-sort-integrity-cache-plan media-sort-integrity-cache-copy media-sort-integrity-cache-verify media-sort-integrity-cache-retire media-sort-integrity-cache-test media-sort-integrity-gate-test media-sort-integrity-inspect media-sort-integrity-verify media-sort-sorter-test media-sort-index-benchmark media-sort-sorter-plan media-sort-sorter-apply-selected media-sort-sorter-verify-selected media-sort-sorter-inspect-hash media-sort-sorter-inspect-path media-sort-sorter-inspect-title media-sort-sorter-canonicalize media-sort-anime-alias-test media-sort-anime-alias-plan media-sort-anime-alias-verify media-sort-anime-marker-test media-sort-anime-marker-plan media-sort-anime-marker-verify media-sort-anime-marker-apply plan-sort-finished-qbt-current apply-sort-finished-qbt-current-selected verify-sort-finished-qbt-current-selected media-ops-test media-ops-tidy media-ops-progress-test media-ops-polling-test media-ops-sort-start media-ops-sort-status media-ops-sort-sync media-ops-record-external-move
+.PHONY: media-sort-migration-plan media-sort-migration-copy media-sort-migration-verify-copy media-sort-migration-retire media-sort-migration-apply media-sort-migration-verify media-sort-migration-test media-sort-integrity-cache-plan media-sort-integrity-cache-copy media-sort-integrity-cache-verify media-sort-integrity-cache-retire media-sort-integrity-cache-test media-sort-integrity-gate-test media-sort-integrity-inspect media-sort-integrity-verify media-sort-sorter-test media-sort-index-benchmark media-sort-sorter-plan media-sort-sorter-apply-selected media-sort-sorter-verify-selected media-sort-sorter-inspect-hash media-sort-sorter-inspect-path media-sort-sorter-inspect-title media-sort-sorter-canonicalize media-sort-anime-alias-test media-sort-anime-alias-plan media-sort-anime-alias-verify media-sort-anime-marker-test media-sort-anime-marker-plan media-sort-anime-marker-verify media-sort-anime-marker-apply plan-sort-finished-qbt-current apply-sort-finished-qbt-current-selected verify-sort-finished-qbt-current-selected media-ops-test media-ops-tidy media-ops-progress-test media-ops-polling-test media-ops-sort-start media-ops-sort-status media-ops-sort-sync media-ops-record-external-move media-mount-test media-mount-python-test media-mount-verify media-mount-verify-local
 .PHONY: media-sort-qbt-search media-sort-qbt-search-queue media-sort-qbt-search-queue-selected media-sort-qbt-set-location media-sort-qbt-remove-verified-duplicate media-sort-qbt-remove-identified-duplicate media-sort-qbt-search-release-metadata-limit media-sort-qbt-search-test
 .PHONY: media-sort-hgame-priority-plan media-sort-hgame-priority-apply media-sort-hgame-priority-verify media-sort-hgame-priority-test
 .PHONY: media-sort-movie-raw-plan media-sort-movie-raw-apply media-sort-movie-raw-verify media-sort-movie-raw-test
@@ -62,6 +62,18 @@ media-sort-integrity-verify:
 
 media-sort-sorter-test: media-sort-integrity-gate-test
 	python3 -B scripts/media-sort/test_sort_finished_qbt_current.py
+
+media-mount-test:
+	GOCACHE=$(MEDIA_OPS_GOCACHE) go test ./mediamount
+
+media-mount-python-test:
+	python3 -B scripts/media-sort/test_media_mount_guard.py
+
+media-mount-verify:
+	python3 -B scripts/media-sort/media_mount_guard.py
+
+media-mount-verify-local:
+	python3 -B scripts/media-sort/media_mount_guard.py --local-only
 
 media-sort-index-benchmark:
 	python3 -B scripts/media-sort/benchmark_media_index.py $(MEDIA_INDEX_BENCH_ARGS)

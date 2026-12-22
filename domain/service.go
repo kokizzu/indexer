@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"indexer/conf"
+	"indexer/mediamount"
 	"indexer/mediaops"
 	"indexer/model"
 )
@@ -182,6 +183,9 @@ type Domain struct {
 	mediaOps                 *mediaops.Store
 	mediaOpsWorkerMu         sync.Mutex
 	mediaOpsWorkers          map[string]bool
+	mediaMountGuard          mediamount.Guard
+	mediaMountMu             sync.Mutex
+	mediaMountPins           map[string]*mediamount.PinnedPath
 	mediaLibrarySnapshotMu   sync.Mutex
 	mediaLibrarySnapshotKey  string
 	mediaLibrarySnapshotRows []model.LibraryIndexEntry
@@ -226,6 +230,8 @@ func New(cfg conf.Config) *Domain {
 		manageRunning:   map[string]*ManageTask{},
 		manageMounts:    map[string]int{},
 		mediaOpsWorkers: map[string]bool{},
+		mediaMountGuard: mediamount.New(cfg.MediaMountExpectationsPath),
+		mediaMountPins:  map[string]*mediamount.PinnedPath{},
 		openLauncher:    defaultOpenLauncher,
 	}
 	d.manageCond = sync.NewCond(&d.manageMu)
@@ -236,6 +242,14 @@ func New(cfg conf.Config) *Domain {
 }
 
 func (d *Domain) bootstrapResumeStatus() {
+	if roots := d.Cfg.AllRoots(); len(roots) > 0 {
+		if _, err := d.CheckMediaMounts(roots, false); err != nil {
+			d.mu.Lock()
+			d.status = Status{Error: "media mount preflight: " + err.Error()}
+			d.mu.Unlock()
+			return
+		}
+	}
 	roots := d.Roots("")
 	if len(roots) == 0 {
 		d.loadLastStatus()
@@ -691,6 +705,9 @@ func (d *Domain) MoveNow(password, srcPath, dstDir, confirm string) (model.Actio
 	if err := d.AssertAllowed(dstDir); err != nil {
 		return model.ActionResponse{}, err
 	}
+	if _, err := d.CheckMediaMounts([]string{srcPath, dstDir}, true); err != nil {
+		return model.ActionResponse{}, fmt.Errorf("media mount preflight: %w", err)
+	}
 	if err := d.ValidateSortedMove(srcPath, dstDir); err != nil {
 		return model.ActionResponse{}, err
 	}
@@ -726,6 +743,9 @@ func (d *Domain) RenameNow(password, oldPath, newPath, confirm string) (model.Ac
 	if err := d.AssertAllowed(filepath.Dir(newPath)); err != nil {
 		return model.ActionResponse{}, err
 	}
+	if _, err := d.CheckMediaMounts([]string{oldPath, filepath.Dir(newPath)}, true); err != nil {
+		return model.ActionResponse{}, fmt.Errorf("media mount preflight: %w", err)
+	}
 	if strings.TrimSpace(confirm) != "CONFIRM" {
 		return model.ActionResponse{}, errors.New("confirm must be CONFIRM")
 	}
@@ -753,6 +773,9 @@ func (d *Domain) DeleteNow(password, path, confirm string) (model.ActionResponse
 	if err := d.AssertAllowed(path); err != nil {
 		return model.ActionResponse{}, err
 	}
+	if _, err := d.CheckMediaMounts([]string{path}, true); err != nil {
+		return model.ActionResponse{}, fmt.Errorf("media mount preflight: %w", err)
+	}
 	if strings.TrimSpace(confirm) != "CONFIRM" {
 		return model.ActionResponse{}, errors.New("confirm must be CONFIRM")
 	}
@@ -773,26 +796,114 @@ func (d *Domain) DeleteNowResult(req RequestCommon, password, path, confirm stri
 }
 
 func (d *Domain) doMove(srcPath, dstDir, dstPath string) error {
-	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+	sourcePin, sourcePath, err := d.mediaPinnedPath(srcPath, true)
+	if err != nil {
+		return fmt.Errorf("media mount preflight for move source: %w", err)
+	}
+	if sourcePin != nil {
+		defer sourcePin.Close()
+	}
+	destinationPin, pinnedDstDir, err := d.mediaPinnedPath(dstDir, true)
+	if err != nil {
+		return fmt.Errorf("media mount preflight for move destination: %w", err)
+	}
+	if destinationPin != nil {
+		defer destinationPin.Close()
+	}
+	pinnedDstPath := filepath.Join(pinnedDstDir, filepath.Base(dstPath))
+	if sourcePin != nil {
+		if err := sourcePin.Recheck(srcPath, true); err != nil {
+			return err
+		}
+	}
+	if destinationPin != nil {
+		if err := destinationPin.Recheck(dstDir, true); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(pinnedDstDir, 0o755); err != nil {
 		return err
 	}
-	if err := os.Rename(srcPath, dstPath); err != nil {
+	if sourcePin != nil {
+		if err := sourcePin.Recheck(srcPath, true); err != nil {
+			return err
+		}
+	}
+	if destinationPin != nil {
+		if err := destinationPin.Recheck(dstDir, true); err != nil {
+			return err
+		}
+	}
+	if err := os.Rename(sourcePath, pinnedDstPath); err != nil {
 		return err
+	}
+	if sourcePin != nil {
+		if err := sourcePin.Recheck(srcPath, true); err != nil {
+			return fmt.Errorf("move completed on pinned mount but it is no longer mounted: %w", err)
+		}
+	}
+	if destinationPin != nil {
+		if err := destinationPin.Recheck(dstDir, true); err != nil {
+			return fmt.Errorf("move completed on pinned mount but it is no longer mounted: %w", err)
+		}
 	}
 	d.invalidateMediaLibrarySnapshot()
 	return nil
 }
 
 func (d *Domain) doRename(oldPath, newPath string) error {
-	if err := os.Rename(oldPath, newPath); err != nil {
+	sourcePin, pinnedOldPath, err := d.mediaPinnedPath(oldPath, true)
+	if err != nil {
+		return fmt.Errorf("media mount preflight for rename source: %w", err)
+	}
+	if sourcePin != nil {
+		defer sourcePin.Close()
+	}
+	destinationPin, pinnedNewPath, err := d.mediaPinnedPath(filepath.Dir(newPath), true)
+	if err != nil {
+		return fmt.Errorf("media mount preflight for rename destination: %w", err)
+	}
+	if destinationPin != nil {
+		defer destinationPin.Close()
+	}
+	pinnedNewPath = filepath.Join(pinnedNewPath, filepath.Base(newPath))
+	if sourcePin != nil {
+		if err := sourcePin.Recheck(oldPath, true); err != nil {
+			return err
+		}
+	}
+	if destinationPin != nil {
+		if err := destinationPin.Recheck(filepath.Dir(newPath), true); err != nil {
+			return err
+		}
+	}
+	if err := os.Rename(pinnedOldPath, pinnedNewPath); err != nil {
 		return err
+	}
+	if sourcePin != nil {
+		if err := sourcePin.Recheck(oldPath, true); err != nil {
+			return fmt.Errorf("rename completed on pinned mount but it is no longer mounted: %w", err)
+		}
+	}
+	if destinationPin != nil {
+		if err := destinationPin.Recheck(filepath.Dir(newPath), true); err != nil {
+			return fmt.Errorf("rename completed on pinned mount but it is no longer mounted: %w", err)
+		}
 	}
 	if d.Store == nil || strings.TrimSpace(d.Cfg.ClickHouseURL) == "" {
 		d.invalidateMediaLibrarySnapshot()
 		return nil
 	}
 	if err := d.Store.RenameEntries(oldPath, newPath); err != nil {
-		if rollbackErr := os.Rename(newPath, oldPath); rollbackErr != nil {
+		rollbackOldPath := newPath
+		rollbackNewPath := oldPath
+		if destinationPin != nil {
+			rollbackOldPath, _ = destinationPin.Resolve(newPath)
+		}
+		if sourcePin != nil {
+			rollbackNewPath, _ = sourcePin.Resolve(oldPath)
+		}
+		if rollbackErr := os.Rename(rollbackOldPath, rollbackNewPath); rollbackErr != nil {
 			return fmt.Errorf("update index after rename: %w (rollback failed: %v)", err, rollbackErr)
 		}
 		return fmt.Errorf("update index after rename: %w", err)
@@ -809,14 +920,21 @@ func (d *Domain) OpenFile(path string) ([]byte, string, error) {
 	if err := d.AssertAllowed(path); err != nil {
 		return nil, "", err
 	}
-	info, err := os.Stat(path)
+	pin, pinnedPath, err := d.mediaPinnedPath(path, false)
+	if err != nil {
+		return nil, "", fmt.Errorf("media mount preflight: %w", err)
+	}
+	if pin != nil {
+		defer pin.Close()
+	}
+	info, err := os.Stat(pinnedPath)
 	if err != nil {
 		return nil, "", err
 	}
 	if info.IsDir() {
 		return nil, "", errors.New("path is a directory")
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(pinnedPath)
 	if err != nil {
 		return nil, "", err
 	}
@@ -844,6 +962,9 @@ func (d *Domain) OpenFileExternally(path string) (model.ActionResponse, Response
 	}
 	if err := d.AssertAllowed(path); err != nil {
 		return model.ActionResponse{}, ResponseCommon{StatusCode: http.StatusBadRequest, Error: err.Error()}
+	}
+	if _, err := d.CheckMediaMounts([]string{path}, false); err != nil {
+		return model.ActionResponse{}, ResponseCommon{StatusCode: http.StatusServiceUnavailable, Error: "media mount preflight: " + err.Error()}
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -1037,6 +1158,9 @@ func (d *Domain) DeleteNowFromRequest(req RequestCommon, password, path, confirm
 		if err := d.AssertAllowed(path); err != nil {
 			return model.ActionResponse{}, err
 		}
+		if _, err := d.CheckMediaMounts([]string{path}, true); err != nil {
+			return model.ActionResponse{}, fmt.Errorf("media mount preflight: %w", err)
+		}
 		if strings.TrimSpace(confirm) != "CONFIRM" {
 			return model.ActionResponse{}, errors.New("confirm must be CONFIRM")
 		}
@@ -1049,8 +1173,23 @@ func (d *Domain) DeleteNowFromRequest(req RequestCommon, password, path, confirm
 }
 
 func (d *Domain) doDelete(path string) error {
-	if err := os.RemoveAll(path); err != nil {
+	pin, pinnedPath, err := d.mediaPinnedPath(path, true)
+	if err != nil {
+		return fmt.Errorf("media mount preflight for delete: %w", err)
+	}
+	if pin != nil {
+		defer pin.Close()
+		if err := pin.Recheck(path, true); err != nil {
+			return err
+		}
+	}
+	if err := os.RemoveAll(pinnedPath); err != nil {
 		return err
+	}
+	if pin != nil {
+		if err := pin.Recheck(path, true); err != nil {
+			return fmt.Errorf("delete completed on pinned mount but it is no longer mounted: %w", err)
+		}
 	}
 	d.invalidateMediaLibrarySnapshot()
 	return nil
@@ -1283,6 +1422,15 @@ func (d *Domain) executeManageTask(task *ManageTask) error {
 
 func (d *Domain) StartReindex(priority string) (model.ActionResponse, bool) {
 	d.invalidateMediaLibrarySnapshot()
+	if roots := d.Cfg.AllRoots(); len(roots) > 0 {
+		if _, err := d.CheckMediaMounts(roots, false); err != nil {
+			message := "media mount preflight: " + err.Error()
+			d.mu.Lock()
+			d.status = Status{Error: message}
+			d.mu.Unlock()
+			return model.ActionResponse{OK: false, Message: message}, false
+		}
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.status.Running {
@@ -1313,6 +1461,15 @@ func (d *Domain) StartReindexResult(priority string) (model.ActionResponse, Resp
 
 func (d *Domain) Reindex(priority string) model.ActionResponse {
 	d.invalidateMediaLibrarySnapshot()
+	if roots := d.Cfg.AllRoots(); len(roots) > 0 {
+		if _, err := d.CheckMediaMounts(roots, false); err != nil {
+			message := "media mount preflight: " + err.Error()
+			d.mu.Lock()
+			d.status = Status{Error: message}
+			d.mu.Unlock()
+			return model.ActionResponse{OK: false, Message: message}
+		}
+	}
 	roots := d.Roots(priority)
 	if len(roots) == 0 {
 		d.mu.Lock()
@@ -1350,6 +1507,12 @@ func (d *Domain) runReindex(priority string) {
 		d.mu.Unlock()
 		_ = d.saveLastStatus(status)
 	}()
+	if configuredRoots := d.Cfg.AllRoots(); len(configuredRoots) > 0 {
+		if _, err := d.CheckMediaMounts(configuredRoots, false); err != nil {
+			status.Error = "media mount preflight: " + err.Error()
+			return
+		}
+	}
 
 	existingEntries, err := d.Store.LoadEntries()
 	if err != nil {
@@ -1430,11 +1593,34 @@ func (d *Domain) runReindex(priority string) {
 				scanMu.Lock()
 				status.CurrentRoot = rootInfo.Path
 				scanMu.Unlock()
-				walkErr := filepath.WalkDir(rootInfo.Path, func(path string, dirEntry fs.DirEntry, innerErr error) error {
+				pin, walkRoot, pinErr := d.mediaPinnedPath(rootInfo.Path, false)
+				if pinErr != nil {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = fmt.Errorf("media mount preflight for scan root %s: %w", rootInfo.Path, pinErr)
+					}
+					errMu.Unlock()
+					return
+				}
+				if pin != nil {
+					defer pin.Close()
+				}
+				walkErr := filepath.WalkDir(walkRoot, func(path string, dirEntry fs.DirEntry, innerErr error) error {
 					if innerErr != nil || path == "" {
 						return nil
 					}
 					cleanPath := filepath.Clean(path)
+					fingerprintPath := cleanPath
+					if pin != nil {
+						relative, relErr := filepath.Rel(walkRoot, cleanPath)
+						if relErr != nil {
+							return relErr
+						}
+						cleanPath = rootInfo.Path
+						if relative != "." {
+							cleanPath = filepath.Join(rootInfo.Path, relative)
+						}
+					}
 					info, statErr := dirEntry.Info()
 					if statErr != nil {
 						return nil
@@ -1472,7 +1658,7 @@ func (d *Domain) runReindex(priority string) {
 							entry.Content = oldEntry.Content
 							reusedFile = true
 						} else {
-							entry.Fingerprint = QuickFingerprint(cleanPath, info.Size())
+							entry.Fingerprint = QuickFingerprint(fingerprintPath, info.Size())
 						}
 					} else if dirMTimeOK {
 						if oldEntry, ok := index.ByPath[cleanPath]; ok && oldEntry.IsDir == 1 && sameModTime(oldEntry.ModifiedAt, info.ModTime()) {
@@ -1520,6 +1706,16 @@ func (d *Domain) runReindex(priority string) {
 					errMu.Unlock()
 					return
 				}
+				if pin != nil {
+					if err := pin.Recheck(rootInfo.Path, false); err != nil {
+						errMu.Lock()
+						if firstErr == nil {
+							firstErr = fmt.Errorf("mount changed after scanning %s: %w", rootInfo.Path, err)
+						}
+						errMu.Unlock()
+						return
+					}
+				}
 				scanMu.Lock()
 				status.EstimatedRoots++
 				_ = d.saveCheckpoint(status)
@@ -1534,6 +1730,12 @@ func (d *Domain) runReindex(priority string) {
 	if firstErr != nil {
 		status.Error = firstErr.Error()
 		return
+	}
+	if configuredRoots := d.Cfg.AllRoots(); len(configuredRoots) > 0 {
+		if _, err := d.CheckMediaMounts(configuredRoots, false); err != nil {
+			status.Error = "media mount changed before inventory update: " + err.Error()
+			return
+		}
 	}
 
 	status.Added, status.Removed, status.Renamed = DiffCounts(existingByPath, newPaths)
@@ -1587,6 +1789,9 @@ func (d *Domain) CategorizePreview(path string, previewLimit int, opts Categoriz
 	path = filepath.Clean(strings.TrimSpace(path))
 	if err := d.AssertAllowed(path); err != nil {
 		return model.CategorizePreview{}, err
+	}
+	if _, err := d.CheckMediaMounts([]string{path}, false); err != nil {
+		return model.CategorizePreview{}, fmt.Errorf("media mount preflight: %w", err)
 	}
 	if previewLimit <= 0 {
 		previewLimit = 200
@@ -1771,6 +1976,9 @@ func formatCategorizeApplySummary(path string, summary CategorizeApplySummary, r
 }
 
 func (d *Domain) runCategorize(path string, apply bool, opts CategorizeOptions) (string, error) {
+	if _, err := d.CheckMediaMounts([]string{path}, apply); err != nil {
+		return "", fmt.Errorf("media mount preflight: %w", err)
+	}
 	scriptPath, err := findProjectFile("categorize_episode_files.py")
 	if err != nil {
 		return "", err
@@ -1840,6 +2048,11 @@ func (d *Domain) Roots(priority string) []RootInfo {
 			if root == "" {
 				continue
 			}
+			if d.mediaMountGuard.Enabled() {
+				if _, err := d.CheckMediaMounts([]string{root}, false); err != nil {
+					continue
+				}
+			}
 			if info, err := os.Stat(root); err == nil && info.IsDir() {
 				roots = append(roots, RootInfo{Path: root, Kind: kind})
 			}
@@ -1878,10 +2091,17 @@ func parsePriorityRoots(priority string) map[string]struct{} {
 }
 
 func (d *Domain) Browse(path string) ([]model.BrowseEntry, error) {
+	checkedPaths := d.Cfg.AllRoots()
 	if strings.TrimSpace(path) != "" {
 		path = filepath.Clean(path)
 		if err := d.AssertAllowed(path); err != nil {
 			return nil, err
+		}
+		checkedPaths = []string{path}
+	}
+	if len(checkedPaths) > 0 {
+		if _, err := d.CheckMediaMounts(checkedPaths, false); err != nil {
+			return nil, fmt.Errorf("media mount preflight: %w", err)
 		}
 	}
 	return d.Store.Browse(path, d.Cfg.AllRoots())
@@ -1903,11 +2123,21 @@ func SuggestName(base string) string {
 
 func (d *Domain) SuggestPath(path string) Suggestion {
 	path = filepath.Clean(strings.TrimSpace(path))
-	info, err := os.Stat(path)
+	if _, err := d.CheckMediaMounts([]string{path}, false); err != nil {
+		return SuggestDetails(filepath.Base(path))
+	}
+	pin, pinnedPath, pinErr := d.mediaPinnedPath(path, false)
+	if pinErr != nil {
+		return SuggestDetails(filepath.Base(path))
+	}
+	if pin != nil {
+		defer pin.Close()
+	}
+	info, err := os.Stat(pinnedPath)
 	if err != nil || !info.IsDir() {
 		return SuggestDetails(filepath.Base(path))
 	}
-	entries, err := os.ReadDir(path)
+	entries, err := os.ReadDir(pinnedPath)
 	if err != nil {
 		return SuggestDetails(filepath.Base(path))
 	}
@@ -1964,6 +2194,10 @@ func (d *Domain) SuggestPathResult(path string) (SuggestPathResult, ResponseComm
 	rc := ResponseCommon{}
 	if err := d.AssertAllowed(path); err != nil {
 		rc.SetError(http.StatusBadRequest, err.Error())
+		return SuggestPathResult{}, rc
+	}
+	if _, err := d.CheckMediaMounts([]string{path}, false); err != nil {
+		rc.SetError(http.StatusServiceUnavailable, "media mount preflight: "+err.Error())
 		return SuggestPathResult{}, rc
 	}
 	details := d.SuggestPath(path)
@@ -2235,7 +2469,14 @@ func (d *Domain) ScanSubtitleRenameCandidates(path string, limit int) ([]model.S
 	if err := d.AssertAllowed(path); err != nil {
 		return nil, err
 	}
-	info, err := os.Stat(path)
+	pin, walkRoot, err := d.mediaPinnedPath(path, false)
+	if err != nil {
+		return nil, fmt.Errorf("media mount preflight for subtitle scan: %w", err)
+	}
+	if pin != nil {
+		defer pin.Close()
+	}
+	info, err := os.Stat(walkRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -2247,9 +2488,9 @@ func (d *Domain) ScanSubtitleRenameCandidates(path string, limit int) ([]model.S
 	}
 	out := make([]model.SubtitleRenameCandidate, 0, minInt(limit, 64))
 	seen := map[string]struct{}{}
-	_ = filepath.WalkDir(path, func(current string, dirEntry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return nil
+	walkErr := filepath.WalkDir(walkRoot, func(current string, dirEntry fs.DirEntry, innerErr error) error {
+		if innerErr != nil {
+			return innerErr
 		}
 		if dirEntry.IsDir() {
 			name := dirEntry.Name()
@@ -2261,20 +2502,31 @@ func (d *Domain) ScanSubtitleRenameCandidates(path string, limit int) ([]model.S
 		if !d.IsSubtitleExt(filepath.Ext(current)) {
 			return nil
 		}
-		newPath, err := d.SuggestSubtitleRename(current)
+		canonicalPath := current
+		if pin != nil {
+			relative, relErr := filepath.Rel(walkRoot, current)
+			if relErr != nil {
+				return relErr
+			}
+			canonicalPath = path
+			if relative != "." {
+				canonicalPath = filepath.Join(path, relative)
+			}
+		}
+		newPath, err := d.SuggestSubtitleRename(canonicalPath)
 		if err != nil {
 			return nil
 		}
-		if filepath.Clean(newPath) == filepath.Clean(current) {
+		if filepath.Clean(newPath) == filepath.Clean(canonicalPath) {
 			return nil
 		}
-		if _, ok := seen[current]; ok {
+		if _, ok := seen[canonicalPath]; ok {
 			return nil
 		}
-		seen[current] = struct{}{}
+		seen[canonicalPath] = struct{}{}
 		out = append(out, model.SubtitleRenameCandidate{
-			Path:      current,
-			Current:   filepath.Base(current),
+			Path:      canonicalPath,
+			Current:   filepath.Base(canonicalPath),
 			Suggested: filepath.Base(newPath),
 			NewPath:   newPath,
 		})
@@ -2283,6 +2535,14 @@ func (d *Domain) ScanSubtitleRenameCandidates(path string, limit int) ([]model.S
 		}
 		return nil
 	})
+	if walkErr != nil && !errors.Is(walkErr, io.EOF) {
+		return nil, walkErr
+	}
+	if pin != nil {
+		if err := pin.Recheck(path, false); err != nil {
+			return nil, fmt.Errorf("media mount changed during subtitle scan: %w", err)
+		}
+	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Path) < strings.ToLower(out[j].Path) })
 	return out, nil
 }

@@ -19,6 +19,9 @@ import (
 var ErrMediaLibraryIndexRebuilding = errors.New("media library index is rebuilding")
 
 func (d *Domain) MediaLibrarySnapshot(roots []string) ([]model.LibraryIndexEntry, error) {
+	if _, err := d.CheckMediaMounts(roots, false); err != nil {
+		return nil, fmt.Errorf("media mount preflight: %w", err)
+	}
 	if d.Status().Running {
 		return nil, ErrMediaLibraryIndexRebuilding
 	}
@@ -133,7 +136,17 @@ func (d *Domain) RecordExternalMediaOpsMove(sourcePath, destinationPath, destina
 	if _, ok := d.mediaIndexRootFor(destinationScope); !ok {
 		return mediaops.Snapshot{}, fmt.Errorf("destination scope is outside configured index roots: %s", destinationScope)
 	}
-	info, err := os.Stat(destinationScope)
+	if _, err := d.CheckMediaMounts([]string{sourcePath, destinationScope}, true); err != nil {
+		return mediaops.Snapshot{}, fmt.Errorf("media mount preflight: %w", err)
+	}
+	pin, pinnedScope, err := d.mediaPinnedPath(destinationScope, false)
+	if err != nil {
+		return mediaops.Snapshot{}, fmt.Errorf("media mount preflight for external destination: %w", err)
+	}
+	if pin != nil {
+		defer pin.Close()
+	}
+	info, err := os.Stat(pinnedScope)
 	if err != nil {
 		return mediaops.Snapshot{}, err
 	}
@@ -142,6 +155,9 @@ func (d *Domain) RecordExternalMediaOpsMove(sourcePath, destinationPath, destina
 	}
 	if d.Store == nil || strings.TrimSpace(d.Cfg.ClickHouseURL) == "" {
 		return mediaops.Snapshot{}, fmt.Errorf("ClickHouse index store is unavailable")
+	}
+	if _, err := d.CheckMediaMounts([]string{sourcePath, destinationScope}, true); err != nil {
+		return mediaops.Snapshot{}, fmt.Errorf("media mount changed before inventory update: %w", err)
 	}
 
 	digest := sha256.Sum256([]byte(sourcePath + "\x00" + destinationPath + "\x00" + destinationScope))
@@ -194,6 +210,16 @@ func (d *Domain) syncMediaOpsMoves(store *mediaops.Store) error {
 	if len(moves) == 0 && len(deletes) == 0 {
 		return nil
 	}
+	mountPaths := make([]string, 0, len(moves)*2+len(deletes))
+	for _, move := range moves {
+		mountPaths = append(mountPaths, move.SourcePath, mediaOpsDestinationScope(move))
+	}
+	for _, item := range deletes {
+		mountPaths = append(mountPaths, item.SourcePath)
+	}
+	if _, err := d.CheckMediaMounts(mountPaths, true); err != nil {
+		return fmt.Errorf("media mount preflight before inventory sync: %w", err)
+	}
 	if d.Store == nil {
 		return fmt.Errorf("index store unavailable; %d media path changes await sync", len(moves)+len(deletes))
 	}
@@ -209,6 +235,9 @@ func (d *Domain) syncMediaOpsMoves(store *mediaops.Store) error {
 			sourcePaths = append(sourcePaths, move.SourcePath)
 			scopes[scope] = struct{}{}
 		}
+		if _, err := d.CheckMediaMounts(mountPaths, true); err != nil {
+			return fmt.Errorf("media mount changed before move inventory update: %w", err)
+		}
 		if err := d.Store.RemoveEntries(sourcePaths); err != nil {
 			return fmt.Errorf("remove old ClickHouse media paths: %w", err)
 		}
@@ -221,6 +250,9 @@ func (d *Domain) syncMediaOpsMoves(store *mediaops.Store) error {
 			if err := d.refreshMediaOpsIndexScope(scope); err != nil {
 				return fmt.Errorf("refresh ClickHouse destination scope %s: %w", scope, err)
 			}
+		}
+		if _, err := d.CheckMediaMounts(mountPaths, true); err != nil {
+			return fmt.Errorf("media mount changed before move receipt update: %w", err)
 		}
 		changedPaths := make([]string, 0, len(moves)*2)
 		for _, move := range moves {
@@ -235,6 +267,9 @@ func (d *Domain) syncMediaOpsMoves(store *mediaops.Store) error {
 		d.invalidateMediaLibrarySnapshot()
 	}
 	if len(deletes) > 0 {
+		if _, err := d.CheckMediaMounts(mountPaths, true); err != nil {
+			return fmt.Errorf("media mount changed before delete inventory update: %w", err)
+		}
 		paths := make([]string, 0, len(deletes))
 		for _, item := range deletes {
 			paths = append(paths, item.SourcePath)
@@ -285,7 +320,14 @@ func (d *Domain) refreshMediaOpsIndexScope(scope string) error {
 	if scope == "." || scope == string(os.PathSeparator) {
 		return fmt.Errorf("refusing broad destination index scope %q", scope)
 	}
-	info, err := os.Stat(scope)
+	pin, walkScope, err := d.mediaPinnedPath(scope, false)
+	if err != nil {
+		return fmt.Errorf("media mount preflight for index scope: %w", err)
+	}
+	if pin != nil {
+		defer pin.Close()
+	}
+	info, err := os.Stat(walkScope)
 	if err != nil {
 		return err
 	}
@@ -305,7 +347,7 @@ func (d *Domain) refreshMediaOpsIndexScope(scope string) error {
 		previousByPath[entry.Path] = entry
 	}
 	entries := make([]model.FileEntry, 0, len(previous)+16)
-	err = filepath.WalkDir(scope, func(path string, dirEntry fs.DirEntry, walkErr error) error {
+	err = filepath.WalkDir(walkScope, func(path string, dirEntry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -318,6 +360,17 @@ func (d *Domain) refreshMediaOpsIndexScope(scope string) error {
 			return nil
 		}
 		cleanPath := filepath.Clean(path)
+		fingerprintPath := cleanPath
+		if pin != nil {
+			relative, relErr := filepath.Rel(walkScope, cleanPath)
+			if relErr != nil {
+				return relErr
+			}
+			cleanPath = scope
+			if relative != "." {
+				cleanPath = filepath.Join(scope, relative)
+			}
+		}
 		entry := model.FileEntry{
 			Path: cleanPath, Dir: filepath.Dir(cleanPath), Base: filepath.Base(cleanPath),
 			Ext: strings.ToLower(filepath.Ext(cleanPath)), Root: root.Path, RootKind: root.Kind,
@@ -330,7 +383,7 @@ func (d *Domain) refreshMediaOpsIndexScope(scope string) error {
 			if exists && old.IsDir == 0 && old.Size == fileInfo.Size() && sameModTime(old.ModifiedAt, fileInfo.ModTime()) {
 				entry.Fingerprint = old.Fingerprint
 			} else {
-				entry.Fingerprint = QuickFingerprint(cleanPath, fileInfo.Size())
+				entry.Fingerprint = QuickFingerprint(fingerprintPath, fileInfo.Size())
 			}
 		}
 		entries = append(entries, entry)

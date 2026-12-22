@@ -20,21 +20,22 @@ const (
 )
 
 type Config struct {
-	Addr                string
-	Password            string
-	SortedRoots         []string
-	UnsortedRoots       []string
-	BackupSources       []string
-	ExcludeSources      []string
-	BackupTarget        string
-	ClickHouseURL       string
-	ClickHouseDB        string
-	ClickHouseUser      string
-	ClickHousePass      string
-	MediaOpsDB          string
-	MediaOpsWorkflowDir string
-	MoviesExts          []string
-	SubtitleExts        []string
+	Addr                       string
+	Password                   string
+	SortedRoots                []string
+	UnsortedRoots              []string
+	BackupSources              []string
+	ExcludeSources             []string
+	BackupTarget               string
+	ClickHouseURL              string
+	ClickHouseDB               string
+	ClickHouseUser             string
+	ClickHousePass             string
+	MediaOpsDB                 string
+	MediaOpsWorkflowDir        string
+	MediaMountExpectationsPath string
+	MoviesExts                 []string
+	SubtitleExts               []string
 }
 
 func LoadConfig(envPath string) (Config, error) {
@@ -54,21 +55,22 @@ func LoadConfig(envPath string) (Config, error) {
 	}
 
 	cfg := Config{
-		Addr:                get("WEB_ADDR", DefaultAddr),
-		Password:            get("PASSWORD", ""),
-		SortedRoots:         ParseMultilineList(get("SORTED_MOVIES", "")),
-		UnsortedRoots:       ParseMultilineList(get("UNSORTED_MOVIES", "")),
-		BackupSources:       ParseMultilineList(get("BACKUP_SOURCES", "")),
-		ExcludeSources:      ParseMultilineList(get("EXCLUDE_SOURCES", "")),
-		BackupTarget:        cleanOptionalPath(get("BACKUP_TARGET", "")),
-		ClickHouseURL:       get("CLICKHOUSE_URL", DefaultClickHouseURL),
-		ClickHouseDB:        get("CLICKHOUSE_DB", DefaultClickHouseDB),
-		ClickHouseUser:      get("CLICKHOUSE_USER", DefaultClickHouseUser),
-		ClickHousePass:      get("CLICKHOUSE_PASSWORD", DefaultClickHousePass),
-		MediaOpsDB:          cleanOptionalPath(get("MEDIA_OPS_DB", filepath.Join("state", "media-sort", "progress.sqlite"))),
-		MediaOpsWorkflowDir: cleanOptionalPath(get("MEDIA_OPS_WORKFLOW_DIR", ".")),
-		MoviesExts:          ParseSpaceList(get("MOVIES_EXTS", DefaultMoviesExts)),
-		SubtitleExts:        ParseSpaceList(get("SUBTITLE_EXTS", DefaultSubtitleExts)),
+		Addr:                       get("WEB_ADDR", DefaultAddr),
+		Password:                   get("PASSWORD", ""),
+		SortedRoots:                ParseMultilineList(get("SORTED_MOVIES", "")),
+		UnsortedRoots:              ParseMultilineList(get("UNSORTED_MOVIES", "")),
+		BackupSources:              ParseMultilineList(get("BACKUP_SOURCES", "")),
+		ExcludeSources:             ParseMultilineList(get("EXCLUDE_SOURCES", "")),
+		BackupTarget:               cleanOptionalPath(get("BACKUP_TARGET", "")),
+		ClickHouseURL:              get("CLICKHOUSE_URL", DefaultClickHouseURL),
+		ClickHouseDB:               get("CLICKHOUSE_DB", DefaultClickHouseDB),
+		ClickHouseUser:             get("CLICKHOUSE_USER", DefaultClickHouseUser),
+		ClickHousePass:             get("CLICKHOUSE_PASSWORD", DefaultClickHousePass),
+		MediaOpsDB:                 cleanOptionalPath(get("MEDIA_OPS_DB", filepath.Join("state", "media-sort", "progress.sqlite"))),
+		MediaOpsWorkflowDir:        cleanOptionalPath(get("MEDIA_OPS_WORKFLOW_DIR", ".")),
+		MediaMountExpectationsPath: cleanOptionalPath(get("MEDIA_MOUNT_EXPECTATIONS", filepath.Join("state", "media-sort", "mount-expectations.json"))),
+		MoviesExts:                 ParseSpaceList(get("MOVIES_EXTS", DefaultMoviesExts)),
+		SubtitleExts:               ParseSpaceList(get("SUBTITLE_EXTS", DefaultSubtitleExts)),
 	}
 	if cfg.Password == "" {
 		return Config{}, errors.New("PASSWORD must not be empty")

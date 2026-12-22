@@ -255,3 +255,25 @@ func TestMediaLibrarySnapshotRouteRejectsNonLoopback(t *testing.T) {
 		t.Fatalf("status=%d, want %d", res.StatusCode, http.StatusForbidden)
 	}
 }
+
+func TestMediaOpsMountCheckFailsClosedWhenManifestIsMissing(t *testing.T) {
+	dom := domain.New(conf.Config{
+		MediaOpsDB:                 filepath.Join(t.TempDir(), "progress.sqlite"),
+		MediaMountExpectationsPath: filepath.Join(t.TempDir(), "missing-mounts.json"),
+	})
+	server := httptest.NewServer((&WebServer{Domain: dom}).Handler())
+	defer server.Close()
+	requestBody := `{"paths":["/media/library/Show S01"],"write":true}`
+	res, err := server.Client().Post(server.URL+"/api/media-ops/check-mounts", "application/json", strings.NewReader(requestBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "expectation manifest unavailable") {
+		t.Fatalf("status=%d body=%s", res.StatusCode, body)
+	}
+}

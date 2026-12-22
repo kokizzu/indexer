@@ -479,6 +479,7 @@ def apply() -> None:
                 continue
             if not source.is_file() or destination.exists() or file_hash(source) != move["sha256"]:
                 raise ValueError(f"move no longer matches frozen plan: {source} -> {destination}")
+            sorter.preflight_media_paths([source, destination], True)
             source.rename(destination)
             record["completed_moves"].append(move["source"])
             atomic_json(PLAN, plan)
@@ -489,6 +490,7 @@ def apply() -> None:
                 continue
             if file_hash(path) != loser["sha256"]:
                 raise ValueError(f"duplicate changed since plan: {path}")
+            sorter.preflight_media_paths([path], True)
             path.unlink()
             record["completed_deletes"].append(loser["path"])
             atomic_json(PLAN, plan)
@@ -496,6 +498,7 @@ def apply() -> None:
         old, new = Path(record["canonical"]), Path(record["destination"])
         if old != new and not record["renamed"]:
             if old.exists() and not new.exists():
+                sorter.preflight_media_paths([old, new], True)
                 old.rename(new)
             elif not new.is_dir():
                 raise ValueError(f"renamed canonical season missing: {new}")
@@ -747,6 +750,7 @@ def apply_marker() -> None:
             continue
         if not path.is_file() or file_hash(path) != loser["sha256"]:
             raise ValueError(f"duplicate changed since marker plan: {path}")
+        sorter.preflight_media_paths([path], True)
         path.unlink()
         completed_deletes.add(str(path))
         plan["completed_deletes"] = sorted(completed_deletes)
@@ -755,6 +759,7 @@ def apply_marker() -> None:
     old, new = Path(plan["folder"]), Path(plan["destination"])
     if old != new and not plan.get("renamed"):
         if old.exists() and not new.exists():
+            sorter.preflight_media_paths([old, new], True)
             old.rename(new)
         elif not new.is_dir():
             raise ValueError(f"marker-corrected folder missing: {new}")
@@ -772,6 +777,7 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         if argv[1] == "plan":
+            sorter.preflight_media_paths(sorter.qbt_media_paths([]), False)
             value = build_plan()
             atomic_json(PLAN, value)
             print(f"plan={PLAN}")
@@ -785,6 +791,7 @@ def main(argv: list[str]) -> int:
                 print(f"  REMOVE_EMPTY_ALIAS {record['source']}")
             return 0
         if argv[1] == "marker-plan":
+            sorter.preflight_media_paths([Path(argv[2])], False)
             value = build_marker_plan(*parse_marker_plan_args(argv))
             atomic_json(MARKER_PLAN, value)
             episodes = sorted({item["episode"] for item in value["keepers"]})
@@ -798,6 +805,11 @@ def main(argv: list[str]) -> int:
                 keeper = next(item for item in value["keepers"] if item["episode"] == loser["episode"])
                 print(f"  DELETE {loser['path']} size={loser['size']} keeper={keeper['path']} size={keeper['size']}")
             return 0
+        plan_path = MARKER_PLAN if argv[1].startswith("marker-") else PLAN
+        value = json.loads(plan_path.read_text(encoding="utf-8"))
+        paths = sorter.media_paths_in_data(value)
+        if paths:
+            sorter.preflight_media_paths(paths, argv[1] in {"apply", "marker-apply"})
         if argv[1] == "marker-verify":
             verify_marker()
         elif argv[1] == "marker-apply":

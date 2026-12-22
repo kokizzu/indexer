@@ -25,6 +25,7 @@ def write(path: Path, size: int) -> Path:
 
 
 def main() -> None:
+    MODULE.sorter.preflight_media_paths = lambda *_args, **_kwargs: []
     assert MODULE.episode_for(
         Path("[Judas] ACCA 13-ku Kansatsu-ka - 01.mkv"), 1, allow_extension_suffix=True,
     ) == 1
@@ -169,6 +170,7 @@ def main() -> None:
         )
         previous_marker_plan_path = MODULE.MARKER_PLAN
         previous_marker_qbt_client = MODULE.sorter.QbtClient
+        previous_mount_preflight = MODULE.sorter.preflight_media_paths
 
         class EmptyMarkerPlanQbt:
             def info(self):
@@ -177,12 +179,14 @@ def main() -> None:
         try:
             MODULE.MARKER_PLAN = root / "extras-marker-plan.json"
             MODULE.sorter.QbtClient = EmptyMarkerPlanQbt
+            MODULE.sorter.preflight_media_paths = lambda *_args, **_kwargs: []
             assert MODULE.main([
                 "reconcile_anime_alias_folders.py", "marker-plan", str(marker_with_extras), "1", "3", "3",
             ]) == 0
         finally:
             MODULE.MARKER_PLAN = previous_marker_plan_path
             MODULE.sorter.QbtClient = previous_marker_qbt_client
+            MODULE.sorter.preflight_media_paths = previous_mount_preflight
         assert [item["episode"] for item in extras_plan["keepers"]] == [1, 2, 3]
         assert extras_plan["preserved_extras"] == [
             next(item for item in extras_plan["inventory"] if item["path"] == str(extra_video))

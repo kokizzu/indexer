@@ -11,6 +11,7 @@ from pathlib import Path
 import tempfile
 from typing import Any
 
+import sort_finished_qbt_current as sorter
 from sort_finished_qbt_current import QbtClient
 
 
@@ -233,12 +234,20 @@ def main() -> int:
 
     client = QbtClient()
     if args.action == "plan":
-        plan = make_plan(matching_torrents(client.info()))
+        matching = matching_torrents(client.info())
+        paths = [Path(str(row[key])) for row in matching for key in ("save_path", "content_path")
+                 if row.get(key)]
+        if paths:
+            sorter.preflight_media_paths(paths, False)
+        plan = make_plan(matching)
         write_json_atomic(args.plan, plan)
         print_plan(plan)
         return 0
 
     plan = load_json(args.plan)
+    paths = sorter.media_paths_in_data(plan)
+    if paths:
+        sorter.preflight_media_paths(paths, False)
     if args.action == "apply":
         result = apply_plan(client, plan)
         plan["apply"] = result

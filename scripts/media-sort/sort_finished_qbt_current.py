@@ -30,6 +30,7 @@ REPO = SCRIPT_DIR.parents[1]
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 from media_integrity_gate import inspect_cached_receipt, verify as verify_media_integrity
+from media_mount_guard import preflight as preflight_media_mounts
 from media_library_roots import EASTERN_MOVIE_ROOT, validate_qbt_destination
 
 
@@ -61,6 +62,7 @@ _LIBRARY_INDEX_CHILDREN: dict[str, tuple[dict[str, Any], ...]] = {}
 _LIBRARY_INDEX_VIDEOS: dict[str, tuple[dict[str, Any], ...]] = {}
 _LIBRARY_INDEX_FRESHNESS: dict[str, bool] = {}
 _EPISODE_SET_CACHE: dict[tuple[str, int, tuple[str, ...]], frozenset[int]] = {}
+MEDIA_MOUNT_PREFLIGHT_ACTIVE = False
 GLOBAL_ANIME_EPISODE_NUMBERING = (
     (
         "black clover",
@@ -220,6 +222,7 @@ def load_library_index(infos: Iterable[dict[str, Any]]) -> int:
         for root in (
             ANIME_FINAL, ANIME_STAGING, EASTERN_FINAL, EASTERN_STAGING,
             WESTERN_FINAL, WESTERN_FINAL.parent / "_ws2sort", WESTERN_FINAL.parent / "_w2sort",
+            EASTERN_MOVIE_ROOT,
         )
     }
     for info in infos:
@@ -242,10 +245,71 @@ def load_library_index(infos: Iterable[dict[str, Any]]) -> int:
         if count:
             print(f"LIBRARY_INDEX mode=clickhouse entries={count} roots={len(roots)}")
             return count
-        print("LIBRARY_INDEX mode=filesystem fallback=empty ClickHouse snapshot")
+        raise QbtError("Indexer returned an empty library snapshot; refusing an incomplete filesystem fallback")
     except (HTTPError, URLError, OSError, ValueError, TypeError) as exc:
-        print(f"LIBRARY_INDEX mode=filesystem fallback={type(exc).__name__}: {exc}")
-    return 0
+        raise QbtError(f"Indexer library snapshot unavailable; filesystem fallback is disabled: {type(exc).__name__}") from exc
+
+
+def preflight_media_paths(paths: Iterable[str | Path], write: bool) -> list[dict[str, str]]:
+    try:
+        return preflight_media_mounts(paths, write)
+    except RuntimeError as exc:
+        raise QbtError(f"media mount preflight failed: {exc}") from exc
+
+
+def qbt_media_paths(infos: Iterable[dict[str, Any]]) -> list[Path]:
+    paths = {
+        ANIME_FINAL, ANIME_STAGING, EASTERN_FINAL, EASTERN_STAGING,
+        WESTERN_FINAL, WESTERN_FINAL.parent / "_ws2sort", WESTERN_FINAL.parent / "_w2sort",
+        EASTERN_MOVIE_ROOT,
+    }
+    for info in infos:
+        for key in ("save_path", "content_path"):
+            value = Path(str(info.get(key) or ""))
+            if value.is_absolute() and value != Path("/"):
+                paths.add(value)
+    return sorted(paths, key=str)
+
+
+def row_media_paths(rows: Iterable[dict[str, str]]) -> list[Path]:
+    paths: set[Path] = set()
+    for row in rows:
+        for key in ("source", "destination", "destination_dir", "rename_from", "cleanup_path"):
+            value = Path(str(row.get(key) or ""))
+            if value.is_absolute() and value != Path("/"):
+                paths.add(value)
+        for key in ("merge_sources",):
+            paths.update(Path(value) for value in str(row.get(key) or "").split(";")
+                         if value and Path(value).is_absolute() and Path(value) != Path("/"))
+        for key in ("cleanup_extras", "batch_members", "batch_keeper_plan"):
+            try:
+                values = json.loads(row.get(key) or "[]")
+            except (TypeError, ValueError):
+                continue
+            if isinstance(values, list):
+                for value in values:
+                    if not isinstance(value, dict):
+                        continue
+                    for candidate in (value.get("path"), value.get("source"), value.get("destination")):
+                        item = Path(str(candidate or ""))
+                        if item.is_absolute() and item != Path("/"):
+                            paths.add(item)
+    return sorted(paths, key=str)
+
+
+def media_paths_in_data(value: Any) -> list[Path]:
+    paths: set[Path] = set()
+    if isinstance(value, dict):
+        for item in value.values():
+            paths.update(media_paths_in_data(item))
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            paths.update(media_paths_in_data(item))
+    elif isinstance(value, (str, Path)):
+        path = Path(str(value))
+        if path.is_absolute() and path != Path("/") and path.parts[:2] == ("/", "media"):
+            paths.add(path)
+    return sorted(paths, key=str)
 
 
 def indexed_children(path: Path) -> tuple[dict[str, Any], ...]:
@@ -4524,6 +4588,9 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
         torrent_hash = row["hash"]
         source = Path(row["source"]) if row.get("source") else None
         try:
+            mount_paths = row_media_paths([row])
+            if MEDIA_MOUNT_PREFLIGHT_ACTIVE and mount_paths:
+                preflight_media_paths(mount_paths, True)
             info = qbt_info_by_hash(client, torrent_hash)
             if info is None:
                 result["result"] = "already_absent"
@@ -5405,6 +5472,9 @@ def main(argv: list[str]) -> int:
     try:
         client = QbtClient()
         if mode == "plan":
+            preflight_media_paths(qbt_media_paths(client.info()), False)
+            global MEDIA_MOUNT_PREFLIGHT_ACTIVE
+            MEDIA_MOUNT_PREFLIGHT_ACTIVE = True
             rows = build_plan(client)
             write_rows(PLAN, rows)
             apply_rows_count = sum(row.get("status") == "apply" for row in rows)
@@ -5430,6 +5500,12 @@ def main(argv: list[str]) -> int:
         rows = read_rows(PLAN)
         if mode.endswith("-selected"):
             rows = select_rows_for_hashes(rows, required=True)
+        mount_paths = row_media_paths(rows)
+        if mount_paths:
+            preflight_media_paths(mount_paths, mode in {
+                "apply", "apply-selected", "recover-cleanup-selected", "flatten-mixed-selected",
+            })
+            MEDIA_MOUNT_PREFLIGHT_ACTIVE = True
         if mode == "recover-cleanup-selected":
             return recover_cleanup_rows(client, rows)
         if mode == "flatten-mixed-selected":

@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Focused regression checks for strict mount identity parsing and API pins."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+
+
+SCRIPT = Path(__file__).with_name("media_mount_guard.py")
+SPEC = importlib.util.spec_from_file_location("media_mount_guard_tested", SCRIPT)
+assert SPEC and SPEC.loader
+MODULE = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = MODULE
+SPEC.loader.exec_module(MODULE)
+
+
+def main() -> None:
+    entries = MODULE.parse_mountinfo("\n".join((
+        "40 1 0:41 / /media/library rw,relatime - autofs systemd-1 rw,fd=56",
+        "41 40 0:83 / /media/library rw,nosuid - fuse.sshfs user@host:/media rw,user_id=1000",
+        "42 1 8:32 / /media/Sea\\0408TBG rw - ext4 /dev/sdc rw",
+    )))
+    active = [row for row in entries if row["mountpoint"] == "/media/library" and row["filesystem"] != "autofs"]
+    assert len(active) == 1 and active[0]["source"] == "user@host:/media"
+    assert entries[-1]["mountpoint"] == "/media/Sea 8TBG"
+
+    with tempfile.TemporaryDirectory() as temp:
+        manifest = Path(temp) / "mounts.json"
+        manifest.write_text(json.dumps({"version": 1, "mounts": [
+            {"mountpoint": "/media/library", "source": "user@host:/media", "filesystem": "fuse.sshfs"},
+            {"mountpoint": "/media/Sea8TBG", "uuid": "not-a-real-uuid", "filesystem": "ext4"},
+        ]}), encoding="utf-8")
+        rows = MODULE._load_manifest(manifest)
+        assert len(rows) == 2 and rows[0]["mountpoint"] == "/media/library"
+        manifest.write_text('{"version":2,"mounts":[]}', encoding="utf-8")
+        try:
+            MODULE._load_manifest(manifest)
+        except RuntimeError as exc:
+            assert "invalid version or no mounts" in str(exc)
+        else:
+            raise AssertionError("invalid mount manifest was accepted")
+
+    original_check = MODULE.check_paths
+    original_urlopen = MODULE.urlopen
+    request_seen = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self):
+            return json.dumps({"mounts": [{
+                "mountpoint": "/media/library", "filesystem": "fuse.sshfs", "device": "0:83",
+            }]}).encode("utf-8")
+
+    def fake_check(paths, write=False, **_kwargs):
+        assert list(paths) == ["/media/library"] and write is True
+        return [{"mountpoint": "/media/library", "filesystem": "fuse.sshfs", "device": "0:83"}]
+
+    def fake_urlopen(request, timeout):
+        request_seen.append((request.full_url, request.method, timeout, json.loads(request.data)))
+        return Response()
+
+    try:
+        MODULE.check_paths = fake_check
+        MODULE.urlopen = fake_urlopen
+        result = MODULE.preflight(["/media/library"], True, api_url="http://127.0.0.1:18080")
+        assert result[0]["device"] == "0:83"
+        assert request_seen == [(
+            "http://127.0.0.1:18080/api/media-ops/check-mounts", "POST", 15,
+            {"paths": ["/media/library"], "write": True},
+        )]
+    finally:
+        MODULE.check_paths = original_check
+        MODULE.urlopen = original_urlopen
+
+
+if __name__ == "__main__":
+    main()
