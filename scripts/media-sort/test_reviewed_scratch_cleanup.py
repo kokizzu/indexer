@@ -31,6 +31,19 @@ def run(
 
 
 class ReviewedScratchCleanupTests(unittest.TestCase):
+    def test_secure_locks_owned_direct_child_scratch_directory(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="indexer-scratch-cleanup-") as temporary:
+            root = Path(temporary)
+            (root / "one.log").write_bytes(b"first")
+            os.chmod(root, 0o755)
+
+            locked = run("secure", root)
+            self.assertEqual(locked.returncode, 0, locked.stderr)
+            self.assertEqual(root.stat().st_mode & 0o777, 0o700)
+
+            planned = run("plan", root)
+            self.assertEqual(planned.returncode, 0, planned.stderr)
+
     def test_apply_removes_only_the_unchanged_reviewed_private_files(self) -> None:
         with tempfile.TemporaryDirectory(prefix="indexer-scratch-cleanup-") as temporary:
             root = Path(temporary)

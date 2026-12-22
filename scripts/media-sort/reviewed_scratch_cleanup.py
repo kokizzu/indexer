@@ -16,6 +16,39 @@ class CleanupError(RuntimeError):
     pass
 
 
+def secure_private_directory(raw_path: str) -> dict[str, Any]:
+    root = Path(raw_path)
+    if not root.is_absolute() or root.parent != Path("/tmp") or not root.name.startswith("indexer-"):
+        raise CleanupError("scratch must be one exact direct child of /tmp named indexer-*")
+    try:
+        before = root.lstat()
+    except OSError as exc:
+        raise CleanupError(f"cannot inspect scratch directory: {exc}") from exc
+    if not stat.S_ISDIR(before.st_mode) or root.is_symlink():
+        raise CleanupError("scratch path is not a real directory")
+    if before.st_uid != os.getuid():
+        raise CleanupError("scratch directory is not owned by this user")
+    if root.resolve(strict=True) != root:
+        raise CleanupError("scratch path is not canonical")
+
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        root_fd = os.open(root, flags)
+    except OSError as exc:
+        raise CleanupError(f"cannot open scratch directory: {exc}") from exc
+    try:
+        opened = os.fstat(root_fd)
+        if not stat.S_ISDIR(opened.st_mode) or (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+            raise CleanupError("scratch directory changed while opening")
+        os.fchmod(root_fd, 0o700)
+        secured = os.fstat(root_fd)
+        if secured.st_uid != os.getuid() or secured.st_mode & 0o077:
+            raise CleanupError("could not make scratch directory private")
+        return {"directory": str(root), "mode": oct(stat.S_IMODE(secured.st_mode)), "secured": True}
+    finally:
+        os.close(root_fd)
+
+
 def checked_root(raw_path: str) -> Path:
     root = Path(raw_path)
     if not root.is_absolute() or root.parent != Path("/tmp") or not root.name.startswith("indexer-"):
@@ -145,12 +178,16 @@ def apply(raw_path: str, expected_digest: str) -> dict[str, Any]:
 
 def main(argv: list[str]) -> int:
     if len(argv) not in (3, 4):
-        print("usage: reviewed_scratch_cleanup.py plan|apply|verify ABSOLUTE_DIRECTORY [MANIFEST_SHA256]", file=sys.stderr)
+        print("usage: reviewed_scratch_cleanup.py secure|plan|apply|verify ABSOLUTE_DIRECTORY [MANIFEST_SHA256]", file=sys.stderr)
         return 2
     mode, directory = argv[1], argv[2]
     digest = argv[3] if len(argv) == 4 else ""
     try:
-        if mode == "plan":
+        if mode == "secure":
+            if digest:
+                raise CleanupError("secure does not accept a digest")
+            print(json.dumps(secure_private_directory(directory), sort_keys=True))
+        elif mode == "plan":
             if digest:
                 raise CleanupError("plan does not accept a digest")
             root, plan = snapshot(directory)
