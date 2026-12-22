@@ -21,7 +21,6 @@ LEGACY_SORT_FILES = (
     (".tools/media_library_roots.py", "scripts/media-sort/media_library_roots.py"),
     (".tools/test_sort_finished_qbt_current.py", "scripts/media-sort/test_sort_finished_qbt_current.py"),
     ("scripts/canonicalize_sort_finished_qbt_plan.py", "scripts/media-sort/canonicalize_sort_finished_qbt_plan.py"),
-    (".tsv/asnew_title_alias_manual.tsv", "data/media-sort/asnew_title_alias_manual.tsv"),
 )
 
 

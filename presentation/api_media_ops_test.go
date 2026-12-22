@@ -34,6 +34,40 @@ func TestMediaOpsProgressRouteReturnsEmptySnapshot(t *testing.T) {
 	}
 }
 
+func TestMediaSortTitleAliasesRouteReadsArchivedClickHouseArtifact(t *testing.T) {
+	var query string
+	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		query = string(body)
+		_, _ = io.WriteString(w, `{"content":"alias\tcanonical_title\tactive\nFamily\tFamily, Gajokgyehoek\tyes\n"}`)
+	}))
+	defer clickhouse.Close()
+	dom := domain.New(conf.Config{MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite"), MoviesExts: []string{"mkv"}})
+	dom.Store = model.NewStore(conf.Config{ClickHouseURL: clickhouse.URL, ClickHouseDB: "indexer"}, clickhouse.Client())
+	server := httptest.NewServer((&WebServer{Domain: dom}).Handler())
+	defer server.Close()
+	res, err := http.Get(server.URL + "/api/media-ops/title-aliases")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(body), "Gajokgyehoek") {
+		t.Fatalf("status=%d body=%s", res.StatusCode, body)
+	}
+	if !strings.Contains(query, "endsWith(path, '/data/media-sort/asnew_title_alias_manual.tsv')") {
+		t.Fatalf("route did not query the exact archived alias artifact: %s", query)
+	}
+}
+
 func TestMediaOpsProgressDoesNotBlockOnClickHouseSync(t *testing.T) {
 	root := t.TempDir()
 	scope := filepath.Join(root, "Example S01 [1of_w0]")

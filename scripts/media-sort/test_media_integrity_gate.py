@@ -10,6 +10,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import zlib
 
 
 SCRIPT = Path(__file__).with_name("media_integrity_gate.py")
@@ -49,7 +50,6 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         progress = root / "decode.progress"
-        stderr_path = root / "decode.log"
         source = root / "sample.mkv"
         source.touch()
         command = [
@@ -57,14 +57,13 @@ def main() -> None:
             "-c",
             "from pathlib import Path; import sys,time; "
             "Path(sys.argv[1]).write_text('out_time=00:00:05.000000\\nspeed=2.0x\\nprogress=continue\\n'); "
-            "time.sleep(0.2)",
+            "sys.stderr.buffer.write(b'diagnostic sample\\n'); sys.stderr.flush(); time.sleep(0.2)",
             str(progress),
         ]
         output = io.StringIO()
-        with stderr_path.open("w") as stderr, contextlib.redirect_stdout(output):
+        with contextlib.redirect_stdout(output):
             result = MODULE.run_ffmpeg_with_progress(
                 command,
-                stderr,
                 progress,
                 source,
                 10,
@@ -73,7 +72,9 @@ def main() -> None:
                 poll_interval=0.02,
             )
         assert result.returncode == 0
+        assert result.stderr == b"diagnostic sample\n"
         assert not progress.exists()
+        assert not (root / "decode.log").exists()
         assert "FULL DECODE PROGRESS 50% time=5s speed=2.0x" in output.getvalue()
         assert str(source) in output.getvalue()
 
@@ -102,15 +103,12 @@ def main() -> None:
         MODULE.ROOT = cache
         stat = source.stat()
         digest = "a" * 64
-        log = cache / f"{digest}.log"
-        log.touch()
         receipt = {
             "path": str(source),
             "size": stat.st_size,
             "mtime_ns": stat.st_mtime_ns,
             "sha256": digest,
             "decode_exit": 0,
-            "decode_log": str(log),
             "probe": {"streams": [{"codec_type": "video"}]},
         }
         db = cache / "receipts.sqlite"
@@ -151,15 +149,12 @@ def main() -> None:
         MODULE.ROOT = cache
         stat = source.stat()
         digest = "d" * 64
-        log = cache / f"{digest}.log"
-        log.touch()
         receipt = {
             "path": str(root / "old" / "cached.mkv"),
             "size": stat.st_size,
             "mtime_ns": stat.st_mtime_ns,
             "sha256": digest,
             "decode_exit": 0,
-            "decode_log": str(log),
             "probe": {
                 "streams": [
                     {"index": 0, "codec_type": "video"},
@@ -195,6 +190,23 @@ def main() -> None:
         finally:
             MODULE.content_hash = old_hash
             MODULE.ROOT = old_root
+
+    with tempfile.TemporaryDirectory() as temp:
+        database = Path(temp) / "receipts.sqlite"
+        message = b"decode failed: damaged packet at frame 27\n"
+        digest = "e" * 64
+        with sqlite3.connect(database) as connection:
+            MODULE.ensure_receipt_schema(connection)
+            MODULE.store_decode_diagnostic(connection, digest, "final", 1, message)
+            row = connection.execute(
+                "SELECT content_zlib,uncompressed_bytes,sha256 FROM decode_diagnostics WHERE hash=? AND stage=?",
+                (digest, "final"),
+            ).fetchone()
+        assert row is not None
+        assert row[0] != message
+        assert zlib.decompress(row[0]) == message
+        assert row[1] == len(message)
+        assert row[2] == MODULE.hashlib.sha256(message).hexdigest()
 
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)

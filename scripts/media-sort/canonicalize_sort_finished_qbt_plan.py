@@ -3,10 +3,10 @@
 
 from __future__ import annotations
 
-import csv
 import os
-import tempfile
 from pathlib import Path
+
+from sort_finished_qbt_current import has_state, read_rows, sorter_state_db, write_rows
 
 
 PLAN = Path(os.environ.get("MEDIA_SORT_STATE_DIR", "state/media-sort/sorter")) / "sort_finished_qbt_current_plan.tsv"
@@ -46,13 +46,10 @@ def replace_path_text(value: str, old: str, new: str) -> str:
 
 
 def main() -> int:
-    if not PLAN.is_file():
-        print(f"missing_plan\t{PLAN}")
+    if not has_state(PLAN):
+        print(f"missing_plan\tSQLite:{sorter_state_db(PLAN)}#{PLAN.name}")
         return 2
-    with PLAN.open("r", encoding="utf-8", newline="") as handle:
-        reader = csv.DictReader(handle, delimiter="\t")
-        fieldnames = reader.fieldnames or []
-        rows = list(reader)
+    rows = read_rows(PLAN)
 
     changes: list[tuple[str, str, str]] = []
     for row in rows:
@@ -69,15 +66,9 @@ def main() -> int:
         changes.append((row.get("qbt_name", ""), old_text, new_text))
 
     if os.environ.get("PLAN_MODE", "plan") == "apply" and changes:
-        PLAN.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="", dir=PLAN.parent, delete=False) as handle:
-            writer = csv.DictWriter(handle, fieldnames=fieldnames, delimiter="\t", lineterminator="\n")
-            writer.writeheader()
-            writer.writerows(rows)
-            staged = Path(handle.name)
-        staged.replace(PLAN)
+        write_rows(PLAN, rows)
 
-    print(f"plan\t{PLAN}")
+    print(f"plan\tSQLite:{sorter_state_db(PLAN)}#{PLAN.name}")
     print(f"changes\t{len(changes)}")
     for name, old, new in changes:
         print(f"change\t{name}\t{old}\t{new}")

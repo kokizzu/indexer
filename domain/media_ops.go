@@ -41,6 +41,13 @@ func (d *Domain) MediaLibrarySnapshot(roots []string) ([]model.LibraryIndexEntry
 	return entries, nil
 }
 
+func (d *Domain) MediaSortManualTitleAliases() (string, error) {
+	if d.Store == nil {
+		return "", fmt.Errorf("index store unavailable")
+	}
+	return d.Store.MediaTextArtifactBySuffix("/data/media-sort/asnew_title_alias_manual.tsv")
+}
+
 func mediaLibrarySnapshotKey(roots, extensions []string) string {
 	cleanRoots := make([]string, 0, len(roots))
 	for _, root := range roots {

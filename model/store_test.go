@@ -168,6 +168,32 @@ func TestLibrarySnapshotQueriesOnlyRequestedRootsAndMediaEntries(t *testing.T) {
 	}
 }
 
+func TestMediaTextArtifactBySuffixLoadsOnlyRequestedCompressedArtifact(t *testing.T) {
+	var query string
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		query = string(raw)
+		body := `{"content":"alias\tcanonical_title\tactive\nFamily\tFamily, Gajokgyehoek\tyes\n"}`
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	})}
+	store := NewStore(conf.Config{ClickHouseURL: "http://127.0.0.1:8127", ClickHouseDB: "indexer"}, client)
+	content, err := store.MediaTextArtifactBySuffix("/data/media-sort/asnew_title_alias_manual.tsv")
+	if err != nil || !strings.Contains(content, "Family, Gajokgyehoek") {
+		t.Fatalf("content=%q err=%v", content, err)
+	}
+	for _, expected := range []string{
+		"FROM media_text_artifacts FINAL", "endsWith(path, '/data/media-sort/asnew_title_alias_manual.tsv')",
+		"ORDER BY archive_version DESC LIMIT 1", "FORMAT JSONEachRow",
+	} {
+		if !strings.Contains(query, expected) {
+			t.Fatalf("artifact query missing %q: %s", expected, query)
+		}
+	}
+}
+
 func TestLoadEntriesUnderUsesPathScopedQuery(t *testing.T) {
 	var query string
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {

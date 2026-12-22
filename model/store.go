@@ -866,6 +866,22 @@ func (s *Store) Query(query string) ([]map[string]any, error) {
 	return out, nil
 }
 
+func (s *Store) MediaTextArtifactBySuffix(suffix string) (string, error) {
+	suffix = strings.TrimSpace(suffix)
+	if suffix == "" || !strings.HasPrefix(suffix, "/") {
+		return "", fmt.Errorf("artifact suffix must be an absolute path suffix")
+	}
+	rows, err := s.Query("SELECT content FROM media_text_artifacts FINAL WHERE endsWith(path, " + quoteSQL(suffix) +
+		") ORDER BY archive_version DESC LIMIT 1 FORMAT JSONEachRow")
+	if err != nil {
+		return "", err
+	}
+	if len(rows) == 0 {
+		return "", nil
+	}
+	return X.ToS(rows[0]["content"]), nil
+}
+
 func (s *Store) newRequest(query, db string) (*http.Request, error) {
 	return s.newRequestWithBody(query, "", db)
 }

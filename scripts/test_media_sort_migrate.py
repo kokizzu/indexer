@@ -89,7 +89,7 @@ class MediaSortMigrationTest(unittest.TestCase):
 
         manifest = legacy_manifest(legacy)
         plan = create_plan_from_manifest(self.repo, manifest, self.plan_path)
-        self.assertEqual(len(plan["items"]), 6)
+        self.assertEqual(len(plan["items"]), 5)
         self.assertEqual(
             {item["destination"] for item in plan["items"]},
             {
@@ -98,7 +98,6 @@ class MediaSortMigrationTest(unittest.TestCase):
                 "scripts/media-sort/media_library_roots.py",
                 "scripts/media-sort/test_sort_finished_qbt_current.py",
                 "scripts/media-sort/canonicalize_sort_finished_qbt_plan.py",
-                "data/media-sort/asnew_title_alias_manual.tsv",
             },
         )
 

@@ -6,8 +6,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
+import zlib
 
 
 SCRIPT = Path(__file__).with_name("sort_finished_qbt_current.py")
@@ -19,6 +21,21 @@ SPEC.loader.exec_module(MODULE)
 
 
 def main() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        plan = Path(temp) / "sort_finished_qbt_current_plan.tsv"
+        rows = [{"hash": "a" * 40, "qbt_name": "Example S01" * 100}]
+        MODULE.write_rows(plan, rows)
+        assert not plan.exists(), "sorter state must not emit a loose TSV plan"
+        assert MODULE.read_rows(plan) == rows
+        database = MODULE.sorter_state_db(plan)
+        with sqlite3.connect(database) as connection:
+            codec, compressed, raw_size, digest = connection.execute(
+                "SELECT codec,payload,uncompressed_bytes,sha256 FROM sorter_state WHERE name=?",
+                (plan.name,),
+            ).fetchone()
+        assert codec == "zlib" and len(zlib.decompress(compressed)) == raw_size
+        assert digest == hashlib.sha256(zlib.decompress(compressed)).hexdigest()
+
     indexed_root = Path("/not-mounted/_as")
     indexed_folder = indexed_root / "Indexed Show S01 [2of_w0]"
     MODULE.install_library_index([
@@ -97,6 +114,42 @@ def main() -> None:
         else:
             os.environ["MEDIA_OPS_URL"] = original_media_ops_url
         MODULE.reset_library_index()
+
+    original_manual_rows = MODULE._MANUAL_ALIAS_ROWS
+    original_urlopen = MODULE.urlopen
+    original_media_ops_url = os.environ.get("MEDIA_OPS_URL")
+
+    class AliasResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self):
+            return json.dumps({"content": (
+                "alias\tcanonical_title\tseason\tmapping_type\tactive\n"
+                "Family\tFamily, Gajokgyehoek\t1\talias_append\tyes\n"
+            )}).encode("utf-8")
+
+    def fake_alias_urlopen(request, timeout):
+        assert request.full_url == "http://127.0.0.1:18080/api/media-ops/title-aliases"
+        assert request.method == "GET" and timeout == 30
+        return AliasResponse()
+
+    try:
+        os.environ["MEDIA_OPS_URL"] = "http://127.0.0.1:18080"
+        MODULE.urlopen = fake_alias_urlopen
+        MODULE._MANUAL_ALIAS_ROWS = None
+        aliases = MODULE.manual_alias_rows()
+        assert aliases[0]["canonical_title"] == "Family, Gajokgyehoek", aliases
+    finally:
+        MODULE.urlopen = original_urlopen
+        MODULE._MANUAL_ALIAS_ROWS = original_manual_rows
+        if original_media_ops_url is None:
+            os.environ.pop("MEDIA_OPS_URL", None)
+        else:
+            os.environ["MEDIA_OPS_URL"] = original_media_ops_url
 
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -653,14 +706,7 @@ def main() -> None:
         nested.mkdir(parents=True)
         for episode in range(1, 7):
             (nested / f"Family Matters S01E{episode:02d}.mkv").write_bytes(b"episode")
-        alias_file = base / "data" / "media-sort" / "asnew_title_alias_manual.tsv"
-        alias_file.parent.mkdir(parents=True)
-        alias_file.write_text(
-            "alias\tcanonical_title\tseason\tenglish_title\tmapping_type\tepisode_offset\tnote\tactive\n"
-            "Family Matters\tFamily Matters, Gajokgyehoek\t1\tFamily Matters\talias_append\t\t"
-            "Existing bilingual S01 folder\tyes\n",
-            encoding="utf-8",
-        )
+        original_alias_rows = MODULE.manual_alias_rows
         original_roots = {
             "EASTERN_FINAL": MODULE.EASTERN_FINAL,
             "EASTERN_STAGING": MODULE.EASTERN_STAGING,
@@ -669,6 +715,13 @@ def main() -> None:
         MODULE.EASTERN_FINAL = eastern_final
         MODULE.EASTERN_STAGING = eastern_staging
         MODULE.REPO = base
+        MODULE.manual_alias_rows = lambda: [{
+            "alias": "Family Matters",
+            "canonical_title": "Family Matters, Gajokgyehoek",
+            "season": "1",
+            "mapping_type": "alias_append",
+            "active": "yes",
+        }]
         MODULE.existing_season_folders.cache_clear()
         try:
             info = {"name": "Family Matters [S01] (2024) WEB-DL 1080p"}
@@ -748,6 +801,7 @@ def main() -> None:
                 MODULE.time.sleep = original_sleep
         finally:
             MODULE.existing_season_folders.cache_clear()
+            MODULE.manual_alias_rows = original_alias_rows
             for name, value in original_roots.items():
                 setattr(MODULE, name, value)
     with tempfile.TemporaryDirectory() as temp:
@@ -1611,7 +1665,25 @@ def main() -> None:
         1,
         1,
     )
-    i_want_rule = MODULE.expand_manual_rule_aliases(i_want_rule)
+    old_manual_alias_rows = MODULE.manual_alias_rows
+    MODULE.manual_alias_rows = lambda: [
+        {
+            "alias": alias,
+            "canonical_title": "Aishiteru Game wo Owarasetai, I Want to End This Love Game",
+            "season": "1",
+            "mapping_type": "alias_append",
+            "active": "yes",
+        }
+        for alias in (
+            "I Want to End this Love Game",
+            "Aishiteru Game wo Owarasetai",
+            "Aishiteru Game",
+        )
+    ]
+    try:
+        i_want_rule = MODULE.expand_manual_rule_aliases(i_want_rule)
+    finally:
+        MODULE.manual_alias_rows = old_manual_alias_rows
     judas_i_want = Path("[Judas] Aishiteru Game - S01E01v2.mkv")
     assert MODULE.merge_member_matches_rule(judas_i_want, i_want_rule)
 
@@ -1941,7 +2013,18 @@ def main() -> None:
             "my_girlfriends_friend_s01", "anime_episode", root,
             "My Girlfriends Friend", ("My Girlfriends Friend",), 1, 5,
         )
-        rule = MODULE.expand_manual_rule_aliases(rule)
+        old_manual_alias_rows = MODULE.manual_alias_rows
+        MODULE.manual_alias_rows = lambda: [{
+            "alias": "My Girlfriends Friend",
+            "canonical_title": "My Girlfriends Friend, Kanojo no Tomodachi, Kanotomo",
+            "season": "1",
+            "mapping_type": "alias_append",
+            "active": "yes",
+        }]
+        try:
+            rule = MODULE.expand_manual_rule_aliases(rule)
+        finally:
+            MODULE.manual_alias_rows = old_manual_alias_rows
         assert "Kanotomo" in rule.aliases
         assert "Kanojo no Tomodachi" in rule.display
         items, conflicts, count, _, losers = MODULE.build_merge_plan(
@@ -2325,6 +2408,17 @@ def main() -> None:
 
         old_verify = MODULE.verify_media_integrity
         MODULE.verify_media_integrity = lambda path: hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        old_manual_alias_rows = MODULE.manual_alias_rows
+        MODULE.manual_alias_rows = lambda: [
+            {
+                "alias": alias,
+                "canonical_title": "Reincarnation no Kaben, Petals of Reincarnation",
+                "season": "1",
+                "mapping_type": "alias_append",
+                "active": "yes",
+            }
+            for alias in ("Reincarnation", "Reincarnation no Kaben", "Petals of Reincarnation")
+        ]
         try:
             client = PetalsBatchQbt()
             expanded_rule = MODULE.expand_manual_rule_aliases(batch_rule)
@@ -2360,6 +2454,7 @@ def main() -> None:
             assert [path.stat().st_size for path in sorted(final_keeper_dir.iterdir())] == [100, 100]
         finally:
             MODULE.verify_media_integrity = old_verify
+            MODULE.manual_alias_rows = old_manual_alias_rows
             MODULE.rule_for = original_rule_for
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = original_roots
 

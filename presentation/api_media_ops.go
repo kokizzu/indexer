@@ -76,6 +76,22 @@ func mediaOpsProgressHandler(d *domain.Domain) fiber.Handler {
 	}
 }
 
+func mediaSortTitleAliasesHandler(d *domain.Domain) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		if !mediaOpsLoopbackPeer(c) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "loopback access required"})
+		}
+		content, err := d.MediaSortManualTitleAliases()
+		if err != nil {
+			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": "title alias archive unavailable"})
+		}
+		if content == "" {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "title alias archive not found"})
+		}
+		return c.JSON(fiber.Map{"content": content})
+	}
+}
+
 func mediaOpsSyncHandler(d *domain.Domain) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		if !mediaOpsLoopbackPeer(c) {

@@ -61,13 +61,6 @@ def file_record(path: Path, root: Path) -> dict[str, Any]:
     }
 
 
-def resolve_receipt_log(raw: str, source_root: Path) -> Path:
-    log = Path(raw)
-    if not log.is_absolute():
-        log = source_root.parents[2] / log
-    return log.resolve(strict=True)
-
-
 def receipt_failure_reason(raw: str, digest: str, size: int, source_root: Path) -> str | None:
     try:
         receipt = json.loads(raw)
@@ -79,15 +72,6 @@ def receipt_failure_reason(raw: str, digest: str, size: int, source_root: Path) 
             return "decode failed"
         if not any(stream.get("codec_type") == "video" for stream in receipt["probe"]["streams"]):
             return "video stream missing"
-        log = Path(receipt["decode_log"])
-        candidate_log = log if log.is_absolute() else source_root.parents[2] / log
-        resolved_log = resolve_receipt_log(str(log), source_root)
-        if not resolved_log.is_relative_to(source_root):
-            return "log outside cache root"
-        if not candidate_log.is_file() or candidate_log.is_symlink():
-            return "log missing or symlinked"
-        if resolved_log.read_bytes().strip():
-            return "log contains diagnostics"
         return None
     except json.JSONDecodeError:
         return "invalid receipt JSON"
@@ -122,7 +106,6 @@ def make_plan(repo: Path, source_root: Path, target_root: Path, plan_path: Path)
     database = source_root / "receipts.sqlite"
     if database.is_symlink() or not database.is_file():
         raise ValueError(f"legacy receipt database is missing or not regular: {database}")
-    logs = regular_files(source_root, "*.log")
     progress = regular_files(source_root, "*.progress*")
     rows = cacheable_rows(database, source_root)
     failure_counts = Counter(
@@ -165,7 +148,7 @@ def make_plan(repo: Path, source_root: Path, target_root: Path, plan_path: Path)
         "source_root": str(source_root),
         "target_root": str(target_root),
         "database": database_record,
-        "logs": records_for(logs, "logs"),
+        "logs": [],
         "stale_progress": records_for(progress, "stale_progress"),
         "source_row_count": len(sqlite_rows(database)),
         "cacheable_row_count": len(rows),
@@ -251,17 +234,12 @@ def copy_database(plan: dict[str, Any]) -> None:
         try:
             source_db.backup(target_db)
             rows = target_db.execute("SELECT hash,size,result FROM receipts ORDER BY hash").fetchall()
-            log_names = {record["relative"] for record in plan["logs"]}
             for digest, size, raw in rows:
                 if not receipt_is_valid(raw, digest, size, source_root):
                     target_db.execute("DELETE FROM receipts WHERE hash=?", (digest,))
                     continue
                 receipt = json.loads(raw)
-                relative = str(resolve_receipt_log(receipt["decode_log"], source_root).relative_to(source_root))
-                if relative not in log_names:
-                    target_db.execute("DELETE FROM receipts WHERE hash=?", (digest,))
-                    continue
-                receipt["decode_log"] = str(target_root / relative)
+                receipt.pop("decode_log", None)
                 target_db.execute(
                     "UPDATE receipts SET result=? WHERE hash=?",
                     (json.dumps(receipt, separators=(",", ":")), digest),
@@ -298,38 +276,25 @@ def verify_destination(plan: dict[str, Any]) -> None:
             raise ValueError(f"migrated receipt database integrity check failed: {integrity}")
     if count != plan["cacheable_row_count"]:
         raise ValueError(f"migrated cacheable receipt count changed: expected {plan['cacheable_row_count']}, got {count}")
-    for record in plan["logs"]:
-        destination = target_root / record["relative"]
-        if destination.is_symlink() or not destination.is_file() or destination.stat().st_size != record["size"] or sha256_file(destination) != record["sha256"]:
-            raise ValueError(f"migrated decode log failed verification: {destination}")
     for digest, size, raw in sqlite_rows(database):
         receipt = json.loads(raw)
-        log = Path(receipt["decode_log"])
-        if not log.is_relative_to(target_root) or not log.is_file() or log.is_symlink() or log.read_bytes().strip():
-            raise ValueError(f"migrated successful receipt has no empty verified log: {digest}")
-        if receipt.get("sha256") != digest or receipt.get("size") != size or receipt.get("decode_exit") != 0:
+        if receipt_failure_reason(raw, digest, size, source_root):
             raise ValueError(f"migrated receipt metadata mismatch: {digest}")
 
 
 def verify_full_plan(plan: dict[str, Any]) -> None:
     source_root = Path(plan["source_root"])
     verify_source_record(source_root, plan["database"])
-    for record in plan["logs"]:
-        verify_source_record(source_root, record)
     for record in plan["stale_progress"]:
         verify_source_record(source_root, record, verify_hash=False)
     if len(sqlite_rows(source_root / "receipts.sqlite")) != plan["source_row_count"]:
         raise ValueError("legacy receipt row count changed since inventory")
     expected = []
-    log_names = {record["relative"] for record in plan["logs"]}
     for digest, size, raw in sqlite_rows(source_root / "receipts.sqlite"):
         if not receipt_is_valid(raw, digest, size, source_root):
             continue
         receipt = json.loads(raw)
-        relative = str(resolve_receipt_log(receipt["decode_log"], source_root).relative_to(source_root))
-        if relative not in log_names:
-            continue
-        receipt["decode_log"] = str(Path(plan["target_root"]) / relative)
+        receipt.pop("decode_log", None)
         expected.append((digest, size, json.dumps(receipt, separators=(",", ":"))))
     if expected != sqlite_rows(Path(plan["target_root"]) / "receipts.sqlite"):
         raise ValueError("migrated receipts differ from the frozen successful source receipts")
@@ -338,11 +303,8 @@ def verify_full_plan(plan: dict[str, Any]) -> None:
 
 def copy_cache(plan: dict[str, Any]) -> None:
     source_root = Path(plan["source_root"])
-    for record in [plan["database"], *plan["logs"], *plan["stale_progress"]]:
+    for record in [plan["database"], *plan["stale_progress"]]:
         verify_source_record(source_root, record, verify_hash=record not in plan["stale_progress"])
-    for record in plan["logs"]:
-        source_file = source_root / record["relative"]
-        copy_file(source_file, Path(plan["target_root"]) / record["relative"], record)
     copy_database(plan)
     verify_full_plan(plan)
 
@@ -368,7 +330,7 @@ def retire_sources(plan: dict[str, Any]) -> None:
     verify_destination(plan)
     ensure_no_decoder()
     source_root = Path(plan["source_root"])
-    records = [plan["database"], *plan["logs"], *plan["stale_progress"]]
+    records = [plan["database"], *plan["stale_progress"]]
     for record in records:
         source = source_root / record["relative"]
         if not source.exists() and not source.is_symlink():
@@ -380,7 +342,7 @@ def retire_sources(plan: dict[str, Any]) -> None:
     if remaining:
         raise ValueError("legacy cache retirement incomplete: " + ", ".join(map(str, remaining[:10])))
     verify_destination(plan)
-    print("legacy receipt DB, decode logs, and frozen stale progress files retired")
+    print("legacy receipt DB and frozen stale progress files retired; decode logs remain for the ClickHouse archive")
 
 
 def main() -> int:
@@ -399,11 +361,10 @@ def main() -> int:
         if args.action == "plan":
             plan = make_plan(repo, source, target, plan_path)
             progress_bytes = sum(record["size"] for record in plan["stale_progress"])
-            log_bytes = sum(record["size"] for record in plan["logs"])
             print(f"planned {plan['cacheable_row_count']}/{plan['source_row_count']} reusable receipts")
             for reason, count in Counter(plan["receipt_failures"]).most_common(5):
                 print(f"receipt hold: {reason} ({count})")
-            print(f"planned {len(plan['logs'])} logs ({log_bytes} bytes) and {len(plan['stale_progress'])} stale progress files ({progress_bytes} bytes)")
+            print(f"legacy decode logs are reserved for the ClickHouse archive; planned {len(plan['stale_progress'])} stale progress files ({progress_bytes} bytes)")
             print(f"planned database {plan['database']['size']} bytes; destination {plan['target_root']}")
             print(f"plan saved: {plan_path}")
         else:

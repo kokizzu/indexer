@@ -19,6 +19,7 @@ import re
 import sqlite3
 import sys
 import time
+import zlib
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable
@@ -38,6 +39,8 @@ if not STATE_DIR.is_absolute():
 PLAN = STATE_DIR / "sort_finished_qbt_current_plan.tsv"
 RESULTS = STATE_DIR / "sort_finished_qbt_current_results.tsv"
 SELECTION = STATE_DIR / "sort_finished_qbt_current_selection.tsv"
+SORTER_STATE_DB = STATE_DIR / "sorter-state.sqlite"
+_MANUAL_ALIAS_ROWS: list[dict[str, str]] | None = None
 
 ANIME_FINAL = Path("/media/kyz/sshflashtor/_as")
 ANIME_STAGING = Path("/media/kyz/sshflashtor/_as-new")
@@ -759,14 +762,10 @@ def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
 
 def expand_manual_rule_aliases(rule: Rule) -> Rule:
     """Expand a routing rule from the approved alias database, scoped by season."""
-    mapping = REPO / "data/media-sort/asnew_title_alias_manual.tsv"
-    if not mapping.is_file():
-        return rule
     try:
-        with mapping.open("r", encoding="utf-8-sig", newline="") as handle:
-            rows = list(csv.DictReader(handle, delimiter="\t"))
-    except (OSError, csv.Error):
-        return rule
+        rows = manual_alias_rows()
+    except (OSError, ValueError, URLError) as exc:
+        raise ValueError(f"ClickHouse-backed title alias lookup failed ({type(exc).__name__})") from exc
 
     def in_scope(row: dict[str, str]) -> bool:
         value = clean_text(row.get("season"))
@@ -805,6 +804,27 @@ def expand_manual_rule_aliases(rule: Rule) -> Rule:
         if norm(alias) not in norm(display):
             display += ", " + alias
     return replace(rule, display=display, aliases=tuple(aliases))
+
+
+def manual_alias_rows() -> list[dict[str, str]]:
+    global _MANUAL_ALIAS_ROWS
+    if _MANUAL_ALIAS_ROWS is not None:
+        return _MANUAL_ALIAS_ROWS
+    api_url = os.environ.get("MEDIA_OPS_URL", "").strip().rstrip("/")
+    if not api_url:
+        _MANUAL_ALIAS_ROWS = []
+        return _MANUAL_ALIAS_ROWS
+    request = Request(api_url + "/api/media-ops/title-aliases", method="GET")
+    try:
+        with urlopen(request, timeout=30) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (HTTPError, URLError, OSError, ValueError) as exc:
+        raise ValueError("ClickHouse-backed title alias lookup is unavailable") from exc
+    content = payload.get("content") if isinstance(payload, dict) else None
+    if not isinstance(content, str):
+        raise ValueError("ClickHouse-backed title alias response has no content")
+    _MANUAL_ALIAS_ROWS = list(csv.DictReader(content.splitlines(), delimiter="\t"))
+    return _MANUAL_ALIAS_ROWS
 
 
 def torrent_member_paths(client: QbtClient, info: dict[str, Any], *, entries=None) -> list[tuple[dict[str, Any], Path]]:
@@ -3533,28 +3553,85 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
 
 
 def write_rows(path: Path, rows: list[dict[str, str]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    with temporary.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=FIELDS, delimiter="\t", extrasaction="ignore")
-        writer.writeheader()
-        writer.writerows(rows)
-    temporary.replace(path)
+    write_state_payload(path, json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
 
 def write_results(path: Path, rows: list[dict[str, str]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    with temporary.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=RESULT_FIELDS, delimiter="\t", extrasaction="ignore")
-        writer.writeheader()
-        writer.writerows(rows)
-    temporary.replace(path)
+    write_rows(path, rows)
 
 
 def read_rows(path: Path) -> list[dict[str, str]]:
+    payload = read_state_payload(path)
+    if payload is not None:
+        value = json.loads(payload.decode("utf-8"))
+        if not isinstance(value, list) or any(not isinstance(row, dict) for row in value):
+            raise ValueError(f"invalid SQLite sorter state: {path.name}")
+        return value
+    if not path.is_file():
+        raise FileNotFoundError(path)
     with path.open(encoding="utf-8", newline="") as handle:
-        return list(csv.DictReader(handle, delimiter="\t"))
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    write_rows(path, rows)
+    return rows
+
+
+def sorter_state_db(path: Path) -> Path:
+    return path.parent / "sorter-state.sqlite"
+
+
+def ensure_sorter_state_schema(connection: sqlite3.Connection) -> None:
+    connection.execute("PRAGMA synchronous=FULL")
+    connection.execute("""CREATE TABLE IF NOT EXISTS sorter_state (
+        name TEXT PRIMARY KEY,
+        codec TEXT NOT NULL,
+        payload BLOB NOT NULL,
+        uncompressed_bytes INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+    )""")
+
+
+def write_state_payload(path: Path, payload: bytes) -> None:
+    database = sorter_state_db(path)
+    database.parent.mkdir(parents=True, exist_ok=True)
+    compressed = zlib.compress(payload, level=6)
+    digest = hashlib.sha256(payload).hexdigest()
+    with sqlite3.connect(database, timeout=60) as connection:
+        ensure_sorter_state_schema(connection)
+        connection.execute("""INSERT OR REPLACE INTO sorter_state
+            (name,codec,payload,uncompressed_bytes,sha256,updated_at) VALUES (?,?,?,?,?,?)""",
+            (path.name, "zlib", compressed, len(payload), digest, time.time_ns()))
+
+
+def read_state_payload(path: Path) -> bytes | None:
+    database = sorter_state_db(path)
+    if database.is_file():
+        with sqlite3.connect(database, timeout=60) as connection:
+            ensure_sorter_state_schema(connection)
+            row = connection.execute("SELECT codec,payload,uncompressed_bytes,sha256 FROM sorter_state WHERE name=?",
+                                     (path.name,)).fetchone()
+        if row is not None:
+            codec, compressed, expected_size, expected_digest = row
+            if codec != "zlib":
+                raise ValueError(f"unsupported SQLite sorter-state codec for {path.name}: {codec}")
+            payload = zlib.decompress(compressed)
+            if len(payload) != expected_size or hashlib.sha256(payload).hexdigest() != expected_digest:
+                raise ValueError(f"SQLite sorter-state integrity mismatch: {path.name}")
+            return payload
+    if path.is_file():
+        payload = path.read_bytes()
+        write_state_payload(path, payload)
+        return payload
+    return None
+
+
+def has_state(path: Path) -> bool:
+    return read_state_payload(path) is not None
+
+
+def read_state_text(path: Path) -> str | None:
+    payload = read_state_payload(path)
+    return payload.decode("utf-8") if payload is not None else None
 
 
 def qbt_has_hash(client: QbtClient, torrent_hash: str) -> bool:
@@ -4869,8 +4946,9 @@ def select_rows_for_hashes(
     rows: list[dict[str, str]], required: bool = False
 ) -> list[dict[str, str]]:
     raw = os.environ.get("QBT_SORT_HASHES", "").strip()
-    if not raw and SELECTION.is_file():
-        raw = SELECTION.read_text(encoding="utf-8").strip()
+    selection_text = read_state_text(SELECTION) if not raw else None
+    if not raw and selection_text is not None:
+        raw = selection_text.strip()
         if raw.casefold().startswith("hash\n"):
             raw = raw.splitlines()[1].strip() if len(raw.splitlines()) > 1 else ""
     if not raw:
@@ -4894,7 +4972,7 @@ def select_rows_for_hashes(
 
 def recover_cleanup_rows(client: QbtClient, rows: list[dict[str, str]]) -> int:
     """Finish exact duplicate cleanup after a verified move removed its qB record."""
-    if not RESULTS.is_file():
+    if not has_state(RESULTS):
         raise ValueError(f"missing apply receipt: {RESULTS}")
     result_rows = read_rows(RESULTS)
     results_by_hash = {item.get("hash", "").lower(): item for item in result_rows}
@@ -4934,7 +5012,7 @@ def recover_cleanup_rows(client: QbtClient, rows: list[dict[str, str]]) -> int:
 
 
 def flatten_mixed_selected_rows(client: QbtClient, rows: list[dict[str, str]]) -> int:
-    if not RESULTS.is_file():
+    if not has_state(RESULTS):
         raise ValueError(f"missing apply receipt: {RESULTS}")
     result_rows = read_rows(RESULTS)
     results_by_hash = {item.get("hash", "").lower(): item for item in result_rows}
@@ -5331,7 +5409,7 @@ def main(argv: list[str]) -> int:
             write_rows(PLAN, rows)
             apply_rows_count = sum(row.get("status") == "apply" for row in rows)
             review_count = len(rows) - apply_rows_count
-            print(f"plan={PLAN}")
+            print(f"plan=SQLite:{sorter_state_db(PLAN)}#{PLAN.name}")
             print(f"completed_qbt_rows={len(rows)} apply_rows={apply_rows_count} review_rows={review_count}")
             for row in rows:
                 print(
@@ -5346,8 +5424,8 @@ def main(argv: list[str]) -> int:
                     for item in filter(None, row.get("merge_plan", "").split("|")):
                         print(f"  {item}")
             return 0
-        if not PLAN.exists():
-            print(f"missing plan: {PLAN}", file=sys.stderr)
+        if not has_state(PLAN):
+            print(f"missing SQLite sorter plan: {sorter_state_db(PLAN)}#{PLAN.name}", file=sys.stderr)
             return 2
         rows = read_rows(PLAN)
         if mode.endswith("-selected"):
@@ -5362,10 +5440,10 @@ def main(argv: list[str]) -> int:
             counts: dict[str, int] = {}
             for result in results:
                 counts[result.get("result", "error")] = counts.get(result.get("result", "error"), 0) + 1
-            print(f"results={RESULTS}")
+            print(f"results=SQLite:{sorter_state_db(RESULTS)}#{RESULTS.name}")
             print(" ".join(f"{key}={value}" for key, value in sorted(counts.items())))
             return 0 if not counts.get("error") else 1
-        results = read_rows(RESULTS) if RESULTS.exists() else None
+        results = read_rows(RESULTS) if has_state(RESULTS) else None
         failures = verify_rows(client, rows, results)
         print(f"verification_failures={failures}")
         return 0 if failures == 0 else 1

@@ -30,17 +30,24 @@ def main():
             "probe": {"streams": [{"codec_type": "video"}]},
         }
         alias_receipt = dict(receipt, sha256="c" * 64, size=124, decode_log=str(legacy_alias / ".tsv" / "library_playability" / "full_decode" / log.name))
+        current_receipt = {
+            "sha256": "d" * 64,
+            "size": 125,
+            "decode_exit": 0,
+            "probe": {"streams": [{"codec_type": "video"}]},
+        }
         invalid = dict(receipt, sha256="b" * 64, decode_exit=1, decode_log=str(source_root / "missing.log"))
         with sqlite3.connect(database) as connection:
             connection.execute("CREATE TABLE receipts(hash TEXT PRIMARY KEY,size INTEGER,result TEXT)")
             connection.execute("INSERT INTO receipts VALUES (?,?,?)", (digest, 123, json.dumps(receipt)))
             connection.execute("INSERT INTO receipts VALUES (?,?,?)", ("c" * 64, 124, json.dumps(alias_receipt)))
+            connection.execute("INSERT INTO receipts VALUES (?,?,?)", ("d" * 64, 125, json.dumps(current_receipt)))
             connection.execute("INSERT INTO receipts VALUES (?,?,?)", ("b" * 64, 456, json.dumps(invalid)))
 
         plan_path = repo / "state" / "media-sort" / "integrity-cache-migration.json"
         plan = make_plan(repo, source_root, target_root, plan_path)
-        assert plan["source_row_count"] == 3
-        assert plan["cacheable_row_count"] == 2, plan["receipt_failures"]
+        assert plan["source_row_count"] == 4
+        assert plan["cacheable_row_count"] == 3, plan["receipt_failures"]
         copy_cache(plan)
         verify_full_plan(plan)
         assert database.is_file() and log.is_file() and progress.is_file()
@@ -48,12 +55,12 @@ def main():
         migrated = target_root / "receipts.sqlite"
         with sqlite3.connect(migrated) as connection:
             rows = connection.execute("SELECT hash,size,result FROM receipts").fetchall()
-        assert len(rows) == 2 and {row[0] for row in rows} == {digest, "c" * 64}
+        assert len(rows) == 3 and {row[0] for row in rows} == {digest, "c" * 64, "d" * 64}
         migrated_receipt = json.loads(next(row[2] for row in rows if row[0] == digest))
-        assert migrated_receipt["decode_log"] == str(target_root / log.name)
+        assert "decode_log" not in migrated_receipt
 
         retire_sources(plan)
-        assert not database.exists() and not log.exists() and not progress.exists()
+        assert not database.exists() and log.is_file() and not progress.exists()
         assert migrated.is_file()
 
     print("PASS exact cache copy, successful-receipt filter, rebasing, verification, resumable retirement")

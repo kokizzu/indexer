@@ -8,7 +8,9 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
+import zlib
 
 ROOT=Path(os.environ.get('MEDIA_INTEGRITY_ROOT','state/media-sort/full_decode'))
 def input_options(path):
@@ -33,6 +35,23 @@ def ensure_receipt_schema(connection):
         sha256 TEXT NOT NULL,
         PRIMARY KEY(path, device, inode, size, mtime_ns, ctime_ns)
     )''')
+    connection.execute('''CREATE TABLE IF NOT EXISTS decode_diagnostics (
+        hash TEXT NOT NULL, stage TEXT NOT NULL, exit_code INTEGER NOT NULL,
+        content_zlib BLOB NOT NULL, uncompressed_bytes INTEGER NOT NULL,
+        sha256 TEXT NOT NULL, created REAL NOT NULL,
+        PRIMARY KEY(hash, stage)
+    )''')
+
+def store_decode_diagnostic(connection, digest, stage, exit_code, content):
+    if isinstance(content, str):
+        content = content.encode('utf-8', errors='replace')
+    if not content:
+        content = f'ffmpeg exited {exit_code} without stderr output'.encode()
+    connection.execute('''INSERT OR REPLACE INTO decode_diagnostics
+        (hash,stage,exit_code,content_zlib,uncompressed_bytes,sha256,created)
+        VALUES (?,?,?,?,?,?,?)''',
+        (digest, stage, exit_code, zlib.compress(content, 9), len(content),
+         hashlib.sha256(content).hexdigest(), time.time()))
 
 def remember_file_identity(connection, path, stat_result, digest):
     identity=stat_identity(path,stat_result)
@@ -58,11 +77,9 @@ def cached_digest_for_identity(path, stat_result):
 def valid_cached_receipt(raw,digest,size):
     try:
         receipt=json.loads(raw)
-        log=Path(receipt['decode_log'])
         return (receipt.get('sha256')==digest and receipt.get('size')==size
                 and type(receipt.get('decode_exit')) is int and receipt['decode_exit']==0
-                and any(s.get('codec_type')=='video' for s in receipt['probe']['streams'])
-                and log.is_file() and not log.is_symlink() and not log.read_bytes().strip())
+                and any(s.get('codec_type')=='video' for s in receipt['probe']['streams']))
     except (ValueError,KeyError,TypeError,OSError):
         return False
 
@@ -231,43 +248,45 @@ def format_progress(values, duration):
     return ' '.join(fields)
 
 
-def run_ffmpeg_with_progress(command, stderr, progress_path, source_path, duration,
+def run_ffmpeg_with_progress(command, progress_path, source_path, duration,
                              timeout=3600, report_interval=5, poll_interval=1):
     progress_path = Path(progress_path)
     progress_path.unlink(missing_ok=True)
-    process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr)
-    started = time.monotonic()
-    last_report = time.monotonic()
-    last_line = ''
-    try:
-        while process.poll() is None:
-            remaining = timeout - (time.monotonic() - started)
-            if remaining <= 0:
-                raise subprocess.TimeoutExpired(command, timeout)
-            time.sleep(min(poll_interval, remaining))
-            now = time.monotonic()
+    with tempfile.TemporaryFile(mode='w+b') as stderr:
+        process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr)
+        started = time.monotonic()
+        last_report = time.monotonic()
+        last_line = ''
+        try:
+            while process.poll() is None:
+                remaining = timeout - (time.monotonic() - started)
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                time.sleep(min(poll_interval, remaining))
+                now = time.monotonic()
+                values = read_progress_values(progress_path)
+                summary = format_progress(values, duration)
+                if summary and (now - last_report >= report_interval or values.get('progress') == 'end'):
+                    line = f'FULL DECODE PROGRESS {summary} {source_path}'
+                    if line != last_line:
+                        print(line, flush=True)
+                        last_line = line
+                    last_report = now
+            return_code = process.wait()
             values = read_progress_values(progress_path)
             summary = format_progress(values, duration)
-            if summary and (now - last_report >= report_interval or values.get('progress') == 'end'):
-                line = f'FULL DECODE PROGRESS {summary} {source_path}'
-                if line != last_line:
-                    print(line, flush=True)
-                    last_line = line
-                last_report = now
-        return_code = process.wait()
-        values = read_progress_values(progress_path)
-        summary = format_progress(values, duration)
-        line = f'FULL DECODE PROGRESS {summary} {source_path}' if summary else ''
-        if line and line != last_line:
-            print(line, flush=True)
-        return subprocess.CompletedProcess(command, return_code)
-    except BaseException:
-        if process.poll() is None:
-            process.kill()
-        process.wait()
-        raise
-    finally:
-        progress_path.unlink(missing_ok=True)
+            line = f'FULL DECODE PROGRESS {summary} {source_path}' if summary else ''
+            if line and line != last_line:
+                print(line, flush=True)
+            stderr.seek(0)
+            return subprocess.CompletedProcess(command, return_code, stderr=stderr.read())
+        except BaseException:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+            raise
+        finally:
+            progress_path.unlink(missing_ok=True)
 
 
 def duplicate_mpeg4_raw_clock_only(lines, metadata):
@@ -336,14 +355,14 @@ def _verify_locked(p,before,digest):
         # Keep codec explode checks; OGM container headers need a separate demux policy.
         options=['-f_err_detect','careful',*options]
         sink_options=['-vf','setpts=N/FRAME_RATE/TB','-af','asetpts=N/SR/TB']
-    log=ROOT/(digest+'.log');progress=ROOT/(digest+'.progress')
+    progress=ROOT/(digest+'.progress')
     print('FULL DECODE START',p,before.st_size,flush=True)
-    with log.open('w') as err:
-        result=run_ffmpeg_with_progress(
-            ['ffmpeg','-v','error','-xerror','-nostdin','-threads','2','-err_detect','explode',*options,'-i',str(p),'-map','0:v','-map','0:a?',*sink_options,'-fps_mode:v','passthrough','-enc_time_base:v','-1','-progress',str(progress),'-f','null','-'],
-            err,progress,p,metadata.get('format',{}).get('duration'))
+    result=run_ffmpeg_with_progress(
+        ['ffmpeg','-v','error','-xerror','-nostdin','-threads','2','-err_detect','explode',*options,'-i',str(p),'-map','0:v','-map','0:a?',*sink_options,'-fps_mode:v','passthrough','-enc_time_base:v','-1','-progress',str(progress),'-f','null','-'],
+        progress,p,metadata.get('format',{}).get('duration'))
     chapter_retry=False
-    lines=log.read_text().splitlines()
+    lines=result.stderr.decode('utf-8',errors='replace').splitlines()
+    diagnostic_stage='initial'
     mov_format='mov' in metadata.get('format',{}).get('format_name','').split(',')
     chapter_only=bool(lines) and all(re.fullmatch(
         r'\[mov,mp4,m4a,3gp,3g2,mj2 @ (?:0x)?[0-9a-fA-F]+\] Referenced QT chapter track not found',line)
@@ -351,81 +370,77 @@ def _verify_locked(p,before,digest):
     if result.returncode==0 and mov_format and chapter_only:
         # Retry AV decoding without chapter parsing; never accept the noisy pass itself.
         chapter_retry=True
-        clean_log=ROOT/(digest+'.chapters-ignored.log')
         clean_progress=ROOT/(digest+'.chapters-ignored.progress')
         print('FULL DECODE RETRY CHAPTER METADATA',p,flush=True)
-        with clean_log.open('w') as err:
-            result=run_ffmpeg_with_progress(['ffmpeg','-v','error','-xerror','-nostdin','-threads','2',
-                '-err_detect','explode','-ignore_chapters','1','-i',str(p),'-map','0:v','-map','0:a?',
-                '-fps_mode:v','passthrough','-enc_time_base:v','-1','-progress',str(clean_progress),
-                '-f','null','-'],err,clean_progress,p,metadata.get('format',{}).get('duration'))
-        log=clean_log
+        result=run_ffmpeg_with_progress(['ffmpeg','-v','error','-xerror','-nostdin','-threads','2',
+            '-err_detect','explode','-ignore_chapters','1','-i',str(p),'-map','0:v','-map','0:a?',
+            '-fps_mode:v','passthrough','-enc_time_base:v','-1','-progress',str(clean_progress),
+            '-f','null','-'],clean_progress,p,metadata.get('format',{}).get('duration'))
+        lines=result.stderr.decode('utf-8',errors='replace').splitlines()
+        diagnostic_stage='chapters-ignored'
     audio_clock_retry=False
     if not chapter_retry and result.returncode==0 and tiny_audio_clock_only(lines,metadata):
         audio_clock_retry=True
-        clean_log=ROOT/(digest+'.audio-clock.log')
         clean_progress=ROOT/(digest+'.audio-clock.progress')
         print('FULL DECODE RETRY AUDIO SAMPLE CLOCK',p,flush=True)
-        with clean_log.open('w') as err:
-            result=run_ffmpeg_with_progress(['ffmpeg','-v','error','-xerror','-nostdin','-threads','2',
-                '-err_detect','explode',*options,'-i',str(p),'-map','0:v','-map','0:a?',
-                '-fps_mode:v','passthrough','-enc_time_base:v','-1','-af','asetpts=N/SR/TB',
-                '-progress',str(clean_progress),'-f','null','-'],
-                err,clean_progress,p,metadata.get('format',{}).get('duration'))
-        log=clean_log
+        result=run_ffmpeg_with_progress(['ffmpeg','-v','error','-xerror','-nostdin','-threads','2',
+            '-err_detect','explode',*options,'-i',str(p),'-map','0:v','-map','0:a?',
+            '-fps_mode:v','passthrough','-enc_time_base:v','-1','-af','asetpts=N/SR/TB',
+            '-progress',str(clean_progress),'-f','null','-'],
+            clean_progress,p,metadata.get('format',{}).get('duration'))
+        lines=result.stderr.decode('utf-8',errors='replace').splitlines()
+        diagnostic_stage='audio-clock'
     video_clock_retry=False
     if (not chapter_retry and not audio_clock_retry and result.returncode==0
             and duplicate_mpeg4_video_clock_only(lines,metadata)):
         video_clock_retry=True
-        clean_log=ROOT/(digest+'.raw-video.log')
         clean_progress=ROOT/(digest+'.raw-video.progress')
         print('FULL DECODE RETRY RAW VIDEO SINK',p,flush=True)
-        with clean_log.open('w') as err:
-            result=run_ffmpeg_with_progress(['ffmpeg','-v','error','-xerror','-nostdin','-threads','2',
-                '-err_detect','explode',*options,'-i',str(p),'-map','0:v',
-                '-fps_mode:v','passthrough','-enc_time_base:v','-1','-f','rawvideo','pipe:1',
-                '-map','0:a?','-progress',str(clean_progress),'-f','null','-'],
-                err,clean_progress,p,metadata.get('format',{}).get('duration'))
-        log=clean_log
+        result=run_ffmpeg_with_progress(['ffmpeg','-v','error','-xerror','-nostdin','-threads','2',
+            '-err_detect','explode',*options,'-i',str(p),'-map','0:v',
+            '-fps_mode:v','passthrough','-enc_time_base:v','-1','-f','rawvideo','pipe:1',
+            '-map','0:a?','-progress',str(clean_progress),'-f','null','-'],
+            clean_progress,p,metadata.get('format',{}).get('duration'))
+        lines=result.stderr.decode('utf-8',errors='replace').splitlines()
+        diagnostic_stage='raw-video'
     normalized_video_clock_retry=False
-    if video_clock_retry and result.returncode==0 and duplicate_mpeg4_raw_clock_only(log.read_text().splitlines(),metadata):
+    if video_clock_retry and result.returncode==0 and duplicate_mpeg4_raw_clock_only(lines,metadata):
         normalized_video_clock_retry=True
-        clean_log=ROOT/(digest+'.normalized-video-clock.log')
         clean_progress=ROOT/(digest+'.normalized-video-clock.progress')
         print('FULL DECODE RETRY DIAGNOSTIC VIDEO CLOCK',p,flush=True)
-        with clean_log.open('w') as err:
-            result=run_ffmpeg_with_progress(['ffmpeg','-v','error','-xerror','-nostdin','-threads','2',
-                '-err_detect','explode',*options,'-i',str(p),'-map','0:v','-map','0:a?',
-                '-vf','setpts=N/FRAME_RATE/TB','-progress',str(clean_progress),'-f','null','-'],
-                err,clean_progress,p,metadata.get('format',{}).get('duration'))
-        log=clean_log
+        result=run_ffmpeg_with_progress(['ffmpeg','-v','error','-xerror','-nostdin','-threads','2',
+            '-err_detect','explode',*options,'-i',str(p),'-map','0:v','-map','0:a?',
+            '-vf','setpts=N/FRAME_RATE/TB','-progress',str(clean_progress),'-f','null','-'],
+            clean_progress,p,metadata.get('format',{}).get('duration'))
+        lines=result.stderr.decode('utf-8',errors='replace').splitlines()
+        diagnostic_stage='normalized-video-clock'
     independent_stream_retry=False
-    if result.returncode!=0 and output_mux_buffer_only(log.read_text().splitlines()):
+    if result.returncode!=0 and output_mux_buffer_only(lines):
         independent_stream_retry=True
-        clean_log=ROOT/(digest+'.independent-streams.log')
         reports=[]
         for stream in metadata['streams']:
             if stream['codec_type'] not in ('video','audio'):
                 continue
             index=stream['index']
-            stream_log=ROOT/(digest+f'.stream-{index}.log')
             stream_progress=ROOT/(digest+f'.stream-{index}.progress')
             print('FULL DECODE RETRY INDEPENDENT STREAM',p,index,flush=True)
-            with stream_log.open('w') as err:
-                result=run_ffmpeg_with_progress(['ffmpeg','-v','error','-xerror','-nostdin','-threads','2',
-                    '-err_detect','explode',*options,'-i',str(p),'-map',f'0:{index}',
-                    '-fps_mode:v','passthrough','-enc_time_base:v','-1',
-                    '-progress',str(stream_progress),'-f','null','-'],
-                    err,stream_progress,p,metadata.get('format',{}).get('duration'))
-            message=stream_log.read_text()
+            result=run_ffmpeg_with_progress(['ffmpeg','-v','error','-xerror','-nostdin','-threads','2',
+                '-err_detect','explode',*options,'-i',str(p),'-map',f'0:{index}',
+                '-fps_mode:v','passthrough','-enc_time_base:v','-1',
+                '-progress',str(stream_progress),'-f','null','-'],
+                stream_progress,p,metadata.get('format',{}).get('duration'))
+            message=result.stderr.decode('utf-8',errors='replace')
             if result.returncode!=0 or message.strip():
                 reports.append(f'Stream {index} failed with exit {result.returncode}:\n'+message)
                 break
-        clean_log.write_text(''.join(reports))
-        log=clean_log
+        lines=''.join(reports).splitlines()
+        diagnostic_stage='independent-streams'
     after=p.stat()
     assert (before.st_size,before.st_mtime_ns)==(after.st_size,after.st_mtime_ns),'File changed during decode'
-    assert result.returncode==0 and not log.read_text().strip(),'Decode requires review: '+str(log)
+    if result.returncode!=0 or lines:
+        store_decode_diagnostic(c,digest,diagnostic_stage,result.returncode,'\n'.join(lines))
+        c.commit();c.close()
+        raise AssertionError('Decode requires review: '+str(p))
     assert content_hash(p)==digest,'File content changed during decode'
     receipt=dict(path=str(p),size=before.st_size,mtime_ns=before.st_mtime_ns,sha256=digest,
                  checked=time.time(),probe=metadata,chapter_metadata_retry=chapter_retry,audio_clock_retry=audio_clock_retry,
@@ -433,7 +448,7 @@ def _verify_locked(p,before,digest):
                  normalized_video_clock_retry=normalized_video_clock_retry,
                  independent_stream_retry=independent_stream_retry,
                  legacy_ogm_demux_compatibility=legacy_ogm,
-                 decode_exit=result.returncode,decode_log=str(log))
+                 decode_exit=result.returncode)
     c.execute('INSERT OR REPLACE INTO receipts VALUES (?,?,?)',(digest,before.st_size,json.dumps(receipt)));c.commit();c.close()
     with sqlite3.connect(ROOT/'receipts.sqlite',timeout=60) as identities:
         ensure_receipt_schema(identities)
