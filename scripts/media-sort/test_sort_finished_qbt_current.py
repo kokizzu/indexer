@@ -2084,7 +2084,10 @@ def main() -> None:
         qbt_content = staging_root
         qbt_files = []
         for episode, size in ((1, 100), (2, 150)):
-            name = f"[Trix] I Want to End this Love Game S01E{episode:02d}.mkv"
+            name = (
+                existing_e02.name if episode == 2
+                else f"[Trix] I Want to End this Love Game S01E{episode:02d}.mkv"
+            )
             (qbt_content / name).write_bytes(bytes([episode]) * size)
             qbt_files.append({"name": name, "size": size, "priority": 1})
         batch_rule = MODULE.Rule(
@@ -2160,6 +2163,7 @@ def main() -> None:
                 assert (planned[0]["destination_dir"] and Path(planned[0]["destination_dir"]).is_dir())
                 assert not existing_e01.exists()
                 assert not existing_e02.exists()
+                assert (Path(planned[0]["destination_dir"]) / existing_e02.name).read_bytes() == bytes(100)
                 assert existing_e03.is_file()
                 assert not staging_existing_dir.exists()
                 assert MODULE.verify_rows(qbt, planned, applied) == 0

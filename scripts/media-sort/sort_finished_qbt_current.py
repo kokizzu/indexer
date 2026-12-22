@@ -2519,9 +2519,17 @@ def plan_qbt_batch_keepers(
         if keeper is None:
             return None
         keeper_destination = destination_dir / keeper.name
-        if (
-            keeper_destination.exists() and keeper_destination != keeper
-            or any(Path(str(source["destination"])) == keeper_destination for source in manifest)
+        matching_member = source_by_episode[episode]
+        colliding_members = [
+            source for source in manifest
+            if Path(str(source["destination"])) == keeper_destination
+        ]
+        if keeper_destination.exists() and keeper_destination != keeper:
+            return None
+        if colliding_members and (
+            len(colliding_members) != 1
+            or Path(str(colliding_members[0]["destination"]))
+            != Path(str(matching_member["destination"]))
         ):
             return None
         keepers.append({
@@ -4051,7 +4059,7 @@ def apply_qbt_batch_mixed(
             or sha256_file(source) != digest
             or not digest
             or destination.parent != destination_dir
-            or destination in qbt_destinations
+            or (destination in qbt_destinations and destination != Path(str(member["destination"])))
             or (destination.exists() and destination != source)
             or any(path_under(managed, source) or path_under(source, managed) for managed in other_managed)
         ):
@@ -4095,6 +4103,20 @@ def apply_qbt_batch_mixed(
         client, row, info, verify_names=qbt_keeper_names,
     )
     qbt_receipt_by_name = {str(item["name"]): item for item in qbt_receipts}
+
+    qbt_loser_paths: list[Path] = []
+    for name, episode in episode_by_name.items():
+        if keeper_by_episode[int(episode)].get("origin") != "existing":
+            continue
+        receipt = qbt_receipt_by_name.get(name)
+        if receipt is None:
+            raise ValueError(f"qB losing episode receipt is missing: {name}")
+        path = Path(str(receipt["destination"]))
+        if not path.is_file() or path.stat().st_size != int(receipt["size"]):
+            raise OSError(f"qB losing episode changed after native move: {path}")
+        qbt_loser_paths.append(path)
+    removed_qbt = delete_cleanup_entries(cleanup_snapshot(qbt_loser_paths), client)
+
     final_receipts: list[dict[str, Any]] = []
     for keeper in sorted(keepers, key=lambda item: int(item["episode"])):
         episode = int(keeper["episode"])
@@ -4149,22 +4171,6 @@ def apply_qbt_batch_mixed(
             "sha256": receipt["sha256"],
         })
 
-    qbt_loser_paths: list[Path] = []
-    for name, episode in episode_by_name.items():
-        if keeper_by_episode[int(episode)].get("origin") != "existing":
-            continue
-        receipt = qbt_receipt_by_name.get(name)
-        if receipt is None:
-            raise ValueError(f"qB losing episode receipt is missing: {name}")
-        path = Path(str(receipt["destination"]))
-        if (
-            not path.is_file()
-            or path.stat().st_size != int(receipt["size"])
-        ):
-            raise OSError(f"qB losing episode changed after native move: {path}")
-        qbt_loser_paths.append(path)
-
-    removed_qbt = delete_cleanup_entries(cleanup_snapshot(qbt_loser_paths), client)
     flattened = flatten_mixed_qbt_keepers(client, destination_dir, final_receipts, row["hash"])
     for receipt in final_receipts:
         path = Path(str(receipt["path"]))
@@ -4946,6 +4952,8 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
                     str(planned_by_name[str(keeper["name"])]["destination"])
                     for keeper in keepers
                     if keeper.get("origin") == "existing"
+                    and Path(str(planned_by_name[str(keeper["name"])]["destination"]))
+                    != Path(str(keeper.get("destination") or ""))
                 }
                 ok = (
                     bool(planned)
