@@ -393,6 +393,7 @@ def move_selected(client: Any, torrent_hashes: list[str], source: Path,
 def remove_verified_duplicate(
     client: Any, torrent_hash: str, source: Path, source_size: int,
     keeper: Path, keeper_size: int, *, english_confirmation: str,
+    canonical_identity: str = "",
     timeout: float = 30, sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     digest = torrent_hash.strip().lower()
@@ -402,10 +403,16 @@ def remove_verified_duplicate(
     keeper = Path(keeper)
     if not source.is_absolute() or not keeper.is_absolute():
         raise ValueError("source and keeper paths must be absolute")
-    if source.parent != keeper.parent or source == keeper:
-        raise ValueError("duplicate source and keeper must be distinct files in the same folder")
-    if english_confirmation != "confirmed":
-        raise ValueError("explicit English-subtitle confirmation is required for the keeper")
+    same_folder = source.parent == keeper.parent
+    if source == keeper:
+        raise ValueError("duplicate source and keeper must be distinct files")
+    if same_folder:
+        if english_confirmation != "confirmed":
+            raise ValueError("explicit English-subtitle confirmation is required for the keeper")
+    else:
+        identity = sorter.norm(canonical_identity)
+        if len(identity) < 12 or identity not in sorter.norm(source.name) or identity not in sorter.norm(keeper.name):
+            raise ValueError("cross-folder duplicate requires the same explicit canonical title/year in both filenames")
     if source_size <= 0 or keeper_size <= 0:
         raise ValueError("source and keeper sizes must be positive")
 
@@ -437,10 +444,10 @@ def remove_verified_duplicate(
     if sorter.same_file_identity(source, keeper):
         raise ValueError("duplicate source and keeper are the same physical file")
 
-    source_hash = sorter.verify_media_integrity(source)
+    source_hash = sorter.verify_media_integrity(source) if same_folder else None
     keeper_hash = sorter.verify_media_integrity(keeper)
-    if not source_hash or not keeper_hash:
-        raise ValueError("source and keeper must both pass the full-decode integrity gate")
+    if not keeper_hash or (same_folder and not source_hash):
+        raise ValueError("the retained keeper must pass full decode; same-folder sources must also pass")
 
     client.delete(digest, True)
     deadline = time.monotonic() + timeout
@@ -540,10 +547,23 @@ def main(argv: list[str]) -> int:
         except (sorter.QbtError, OSError, ValueError, TimeoutError, KeyError) as exc:
             print(str(exc), file=sys.stderr)
             return 1
+    if len(argv) == 8 and argv[1] == "remove-identified-duplicate":
+        try:
+            client = sorter.QbtClient()
+            result = remove_verified_duplicate(
+                client, argv[2], Path(argv[3]), int(argv[4]), Path(argv[5]), int(argv[6]),
+                english_confirmation="", canonical_identity=argv[7],
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        except (sorter.QbtError, OSError, ValueError, TimeoutError, KeyError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
     print("usage: qbt_search_queue.py search TITLE | queue SEARCH_ID RESULT_INDEX DESTINATION | "
           "queue-selected SEARCH_ID RESULT_INDEX DESTINATION KEEP_TOKEN EXPECTED_COUNT | "
           "release-metadata-limit HASH | move-selected HASH[,HASH...] SOURCE DESTINATION | "
-          "remove-verified-duplicate HASH SOURCE SOURCE_SIZE KEEPER KEEPER_SIZE confirmed", file=sys.stderr)
+          "remove-verified-duplicate HASH SOURCE SOURCE_SIZE KEEPER KEEPER_SIZE confirmed | "
+          "remove-identified-duplicate HASH SOURCE SOURCE_SIZE KEEPER KEEPER_SIZE CANONICAL_TITLE_YEAR", file=sys.stderr)
     return 2
 
 

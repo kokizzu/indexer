@@ -318,6 +318,62 @@ def main():
         delete_call = [call for call in client.calls if call[1] == "/api/v2/torrents/delete"][-1]
         assert delete_call[2] == {"hashes": digest, "deleteFiles": "true"}
 
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        downloads = root / "Downloads"
+        library = root / "Jurassic Park and World Collection"
+        downloads.mkdir()
+        library.mkdir()
+        duplicate = downloads / "Jurassic.World.2015.TRUEFRENCH.avi"
+        keeper = library / "Jurassic World (2015) KartiKing.mkv"
+        duplicate.write_bytes(b"larger foreign-language duplicate")
+        keeper.write_bytes(b"smaller playable keeper")
+        digest = "e" * 40
+        client.infos = [{
+            "hash": digest,
+            "name": "Jurassic.World.2015.TRUEFRENCH",
+            "state": "stalledUP",
+            "progress": 1,
+            "amount_left": 0,
+            "save_path": str(downloads),
+            "content_path": str(duplicate),
+        }]
+        client.torrent_files = [{
+            "index": 0,
+            "name": duplicate.name,
+            "size": duplicate.stat().st_size,
+            "priority": 1,
+        }]
+        client.defer_delete_files = False
+        original_verify = MODULE.sorter.verify_media_integrity
+        MODULE.sorter.verify_media_integrity = lambda path: "verified" if Path(path).is_file() else None
+        try:
+            try:
+                MODULE.remove_verified_duplicate(
+                    client, digest, duplicate, duplicate.stat().st_size,
+                    keeper, keeper.stat().st_size, english_confirmation="",
+                    canonical_identity="Jurassic Park 1993",
+                )
+            except ValueError as exc:
+                assert "canonical title/year" in str(exc)
+            else:
+                raise AssertionError("cross-folder duplicate accepted a mismatched title identity")
+            assert duplicate.is_file() and keeper.is_file()
+            removed = MODULE.remove_verified_duplicate(
+                client, digest, duplicate, duplicate.stat().st_size,
+                keeper, keeper.stat().st_size, english_confirmation="",
+                canonical_identity="Jurassic World 2015",
+            )
+        finally:
+            MODULE.sorter.verify_media_integrity = original_verify
+        assert removed["deleted"] is True
+        assert removed["deleted_bytes"] == len(b"larger foreign-language duplicate")
+        assert removed["keeper_bytes"] == len(b"smaller playable keeper")
+        assert not duplicate.exists() and keeper.is_file()
+        assert client.infos == []
+        delete_call = [call for call in client.calls if call[1] == "/api/v2/torrents/delete"][-1]
+        assert delete_call[2] == {"hashes": digest, "deleteFiles": "true"}
+
 
 if __name__ == "__main__":
     main()
