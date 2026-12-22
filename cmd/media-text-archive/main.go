@@ -22,7 +22,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) < 2 {
-		return errors.New("usage: media-text-archive <plan|archive|verify|prepare-retire|retire-preview|retire|status> <sqlite-state> [roots|retire-id]")
+		return errors.New("usage: media-text-archive <plan|archive|verify|prepare-retire|cancel-retire|retire-preview|retire|status> <sqlite-state> [roots|retire-id]")
 	}
 	mode, statePath := args[0], args[1]
 	cfg, err := conf.LoadConfig(".env")
@@ -71,6 +71,15 @@ func run(args []string) error {
 			return err
 		}
 		return printJSON(map[string]any{"retire_batch_id": batchID, "summary": summary})
+	case "cancel-retire":
+		if len(args) != 3 {
+			return errors.New("cancel-retire requires the exact retire_batch_id from prepare-retire")
+		}
+		summary, err := manager.CancelRetirementPreview(args[2])
+		if err != nil {
+			return err
+		}
+		return printJSON(summary)
 	case "retire":
 		if len(args) != 3 {
 			return errors.New("retire requires the exact retire_batch_id from prepare-retire")

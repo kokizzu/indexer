@@ -103,10 +103,17 @@ func TestArchiveVerifiesCompressionAndRetiresExactFrozenSelection(t *testing.T) 
 	root := t.TempDir()
 	textPath := filepath.Join(root, "aliases.tsv")
 	logPath := filepath.Join(root, "diagnostic.log")
+	hiddenPath := filepath.Join(root, ".recovery", "previous.log")
 	if err := os.WriteFile(textPath, []byte("alias\tapi_key\nfilm\tprivate-key\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(logPath, []byte("worker done\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(hiddenPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hiddenPath, []byte("recovery record\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ch := &fakeClickHouse{}
@@ -117,15 +124,15 @@ func TestArchiveVerifiesCompressionAndRetiresExactFrozenSelection(t *testing.T) 
 	defer manager.Close()
 
 	planned, err := manager.Plan([]string{root})
-	if err != nil || planned.Planned != 2 {
+	if err != nil || planned.Planned != 3 {
 		t.Fatalf("plan summary=%+v err=%v", planned, err)
 	}
 	archived, err := manager.Archive()
-	if err != nil || archived.Archived != 2 || archived.Failed != 0 {
+	if err != nil || archived.Archived != 3 || archived.Failed != 0 {
 		t.Fatalf("archive summary=%+v err=%v", archived, err)
 	}
 	codecSummary, codec, compressed, uncompressed, err := manager.Verify()
-	if err != nil || codec != "CODEC(ZSTD(3))" || codecSummary.Archived != 2 || compressed >= uncompressed {
+	if err != nil || codec != "CODEC(ZSTD(3))" || codecSummary.Archived != 3 || compressed >= uncompressed {
 		t.Fatalf("verify summary=%+v codec=%q compressed=%d uncompressed=%d err=%v", codecSummary, codec, compressed, uncompressed, err)
 	}
 	if strings.Contains(ch.rows[textPath].Content, "private-key") || ch.rows[textPath].Redactions != 1 {
@@ -141,13 +148,16 @@ func TestArchiveVerifiesCompressionAndRetiresExactFrozenSelection(t *testing.T) 
 		t.Fatalf("exact retirement files=%+v err=%v", items, err)
 	}
 	retired, err := manager.Retire(batchID)
-	if err != nil || retired.Retired != 2 || retired.Archived != 0 {
+	if err != nil || retired.Retired != 2 || retired.Archived != 1 {
 		t.Fatalf("retirement summary=%+v err=%v", retired, err)
 	}
 	for _, path := range []string{textPath, logPath} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("verified source still exists: %s (err=%v)", path, err)
 		}
+	}
+	if _, err := os.Stat(hiddenPath); err != nil {
+		t.Fatalf("hidden recovery source must not be retired: %s (err=%v)", hiddenPath, err)
 	}
 }
 
@@ -177,6 +187,39 @@ func TestArchiveRefusesSourceChangedAfterPlan(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("changed source was deleted: %v", err)
+	}
+}
+
+func TestCancelRetirementPreviewClearsOnlyExactSelection(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "pending.tsv")
+	if err := os.WriteFile(path, []byte("alias\tvalue\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := Open(filepath.Join(t.TempDir(), "archive.sqlite"), &fakeClickHouse{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	if _, err := manager.Plan([]string{root}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Archive(); err != nil {
+		t.Fatal(err)
+	}
+	batchID, preview, err := manager.PrepareRetire()
+	if err != nil || preview.RetireReady != 1 {
+		t.Fatalf("retirement preview=%+v id=%q err=%v", preview, batchID, err)
+	}
+	status, err := manager.CancelRetirementPreview(batchID)
+	if err != nil || status.RetireReady != 0 || status.Archived != 1 {
+		t.Fatalf("cancel summary=%+v err=%v", status, err)
+	}
+	if _, err := manager.RetirementPreview(batchID); err == nil {
+		t.Fatal("canceled retirement preview unexpectedly remains valid")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("canceling preview changed source file: %v", err)
 	}
 }
 

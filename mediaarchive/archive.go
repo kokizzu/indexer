@@ -304,6 +304,7 @@ func (m *Manager) PrepareRetire() (string, Summary, error) {
 	if err != nil {
 		return "", Summary{}, err
 	}
+	items = visibleRetirementItems(items)
 	if len(items) == 0 {
 		return "", Summary{}, errors.New("no verified source files are ready for retirement")
 	}
@@ -319,6 +320,7 @@ func (m *Manager) PrepareRetire() (string, Summary, error) {
 	if err != nil {
 		return "", Summary{}, err
 	}
+	items = visibleRetirementItems(items)
 	if len(items) == 0 {
 		return "", Summary{}, errors.New("no verified source files are ready for retirement")
 	}
@@ -338,9 +340,20 @@ func (m *Manager) PrepareRetire() (string, Summary, error) {
 	if err != nil {
 		return "", Summary{}, err
 	}
-	if _, err := tx.Exec(`UPDATE archive_sources SET retire_batch=? WHERE status='verified' AND retire_batch=''`, batchID); err != nil {
-		_ = tx.Rollback()
-		return "", Summary{}, err
+	for _, item := range items {
+		result, err := tx.Exec(`UPDATE archive_sources SET retire_batch=? WHERE path=? AND status='verified' AND retire_batch=''`, batchID, item.Path)
+		if err != nil {
+			_ = tx.Rollback()
+			return "", Summary{}, err
+		}
+		updated, err := result.RowsAffected()
+		if err != nil || updated != 1 {
+			_ = tx.Rollback()
+			if err != nil {
+				return "", Summary{}, err
+			}
+			return "", Summary{}, fmt.Errorf("retirement selection changed while freezing %s", item.Path)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return "", Summary{}, err
@@ -349,6 +362,45 @@ func (m *Manager) PrepareRetire() (string, Summary, error) {
 	summary.RetireReady = int64(len(items))
 	summary.Bytes = bytes
 	return batchID, summary, err
+}
+
+func (m *Manager) CancelRetirementPreview(batchID string) (Summary, error) {
+	if len(batchID) != 64 {
+		return Summary{}, errors.New("cancel-retire requires the exact 64-character preview id")
+	}
+	items, err := m.sources("retire_batch=" + quoteSQLite(batchID))
+	if err != nil {
+		return Summary{}, err
+	}
+	if len(items) == 0 || selectionDigest(items) != batchID {
+		return Summary{}, errors.New("retirement selection is empty or changed after preview")
+	}
+	for _, item := range items {
+		if item.Status != "verified" {
+			return Summary{}, fmt.Errorf("cannot cancel retirement selection containing %s status for %s", item.Status, item.Path)
+		}
+	}
+	tx, err := m.db.Begin()
+	if err != nil {
+		return Summary{}, err
+	}
+	result, err := tx.Exec(`UPDATE archive_sources SET retire_batch='' WHERE retire_batch=? AND status='verified'`, batchID)
+	if err != nil {
+		_ = tx.Rollback()
+		return Summary{}, err
+	}
+	updated, err := result.RowsAffected()
+	if err != nil || updated != int64(len(items)) {
+		_ = tx.Rollback()
+		if err != nil {
+			return Summary{}, err
+		}
+		return Summary{}, errors.New("retirement selection changed while canceling preview")
+	}
+	if err := tx.Commit(); err != nil {
+		return Summary{}, err
+	}
+	return m.Status()
 }
 
 func (m *Manager) Retire(batchID string) (Summary, error) {
@@ -364,6 +416,11 @@ func (m *Manager) Retire(batchID string) (Summary, error) {
 	}
 	if selectionDigest(items) != batchID {
 		return Summary{}, errors.New("retirement selection changed after preview")
+	}
+	for _, item := range items {
+		if hasHiddenPathComponent(item.Path) {
+			return Summary{}, fmt.Errorf("refusing retirement selection containing hidden path %s", item.Path)
+		}
 	}
 	var firstErr error
 	for _, item := range items {
@@ -437,6 +494,9 @@ func (m *Manager) RetirementPreview(batchID string) ([]RetireItem, error) {
 	}
 	preview := make([]RetireItem, 0, len(items))
 	for _, item := range items {
+		if hasHiddenPathComponent(item.Path) {
+			return nil, fmt.Errorf("refusing retirement preview containing hidden path %s", item.Path)
+		}
 		if err := validateArchivePath(item.Path); err != nil {
 			return nil, err
 		}
@@ -772,6 +832,25 @@ func collectTextArtifacts(roots []string) ([]string, error) {
 func isTextArtifact(path string) bool {
 	extension := strings.ToLower(filepath.Ext(path))
 	return extension == ".tsv" || extension == ".log"
+}
+
+func visibleRetirementItems(items []source) []source {
+	visible := make([]source, 0, len(items))
+	for _, item := range items {
+		if !hasHiddenPathComponent(item.Path) {
+			visible = append(visible, item)
+		}
+	}
+	return visible
+}
+
+func hasHiddenPathComponent(path string) bool {
+	for _, component := range strings.Split(filepath.Clean(path), string(filepath.Separator)) {
+		if strings.HasPrefix(component, ".") {
+			return true
+		}
+	}
+	return false
 }
 
 func validateArchivePath(path string) error {
