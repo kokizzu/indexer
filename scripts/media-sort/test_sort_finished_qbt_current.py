@@ -1476,6 +1476,15 @@ def main() -> None:
         "Sayonara, Zetsubou-Sensei",
         "Zoku Sayonara Zetsubou Sensei",
     )
+    original_matching_dirs = MODULE.matching_dirs
+    MODULE.matching_dirs = lambda *_args: []
+    try:
+        zoku_destination = MODULE.destination_for(zoku_rule, zoku_source)[0]
+    finally:
+        MODULE.matching_dirs = original_matching_dirs
+    assert zoku_destination == MODULE.ANIME_FINAL / (
+        "Sayonara, Zetsubou-Sensei, Zoku Sayonara Zetsubou Sensei S02 2008 [13Ew0]"
+    )
     assert [MODULE.episode_key_for_rule(Path(str(entry["name"])), zoku_rule) for entry in zoku_entries] == list(
         range(1, 14)
     )

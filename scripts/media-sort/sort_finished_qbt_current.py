@@ -2812,7 +2812,14 @@ def destination_for(
             scored.sort(key=lambda item: (len(item[0]), item[1], item[2].name), reverse=True)
             old = scored[0][2]
             merge_sources = [path for path in matches if path != old]
-        target = ANIME_FINAL / f"{rule.display} S{rule.season or 1:02d} [{rule.episode or 0}Ew0]"
+        year_suffix = (
+            f" {rule.year}"
+            if rule.key == "zoku_sayonara_zetsubou_sensei_s02" and rule.year is not None
+            else ""
+        )
+        target = ANIME_FINAL / (
+            f"{rule.display} S{rule.season or 1:02d}{year_suffix} [{rule.episode or 0}Ew0]"
+        )
         return target, target, old if old and old != target else None, set(), merge_sources
 
     assert rule.season is not None and rule.episode is not None
