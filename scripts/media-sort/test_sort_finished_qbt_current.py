@@ -35,6 +35,14 @@ def main() -> None:
             ).fetchone()
         assert codec == "zlib" and len(zlib.decompress(compressed)) == raw_size
         assert digest == hashlib.sha256(zlib.decompress(compressed)).hexdigest()
+        results = Path(temp) / "sort_finished_qbt_current_results.tsv"
+        result_rows = [
+            {"hash": "A" * 40, "result": "failed", "detail": "delete verification failed"},
+            {"hash": "b" * 40, "result": "moved", "detail": "verified"},
+        ]
+        MODULE.write_results(results, result_rows)
+        assert MODULE.result_rows_for_hash(results, "a" * 40) == [result_rows[0]]
+        assert MODULE.result_rows_for_hash(results, "c" * 40) == []
 
     indexed_root = Path("/not-mounted/_as")
     indexed_folder = indexed_root / "Indexed Show S01 [2of_w0]"
@@ -197,6 +205,22 @@ def main() -> None:
     }
     ordered_apply_rows = MODULE.order_apply_rows([keeper_move, unrelated_move, duplicate_delete])
     assert [row["hash"] for row in ordered_apply_rows] == ["duplicate", "keeper", "unrelated"]
+    qbt_keeper_delete = {
+        "action": "delete_qbt_duplicate",
+        "hash": "qbt-keeper",
+        "source": "/library/qbt-keeper.mkv",
+        "cleanup_path": "/library/subsplease-keeper.mkv",
+    }
+    dependent_duplicate_delete = {
+        "action": "delete_qbt_duplicate",
+        "hash": "qbt-dependent",
+        "source": "/library/qbt-dependent.mkv",
+        "cleanup_path": "/library/qbt-keeper.mkv",
+    }
+    ordered_qbt_deletes = MODULE.order_apply_rows([qbt_keeper_delete, dependent_duplicate_delete])
+    assert [row["hash"] for row in ordered_qbt_deletes] == [
+        "qbt-dependent", "qbt-keeper",
+    ], "duplicate relying on a qB-managed keeper must be removed before that keeper"
 
     black_clover_181 = MODULE.global_anime_episode(
         "[SubsPlease] Black Clover - 181 (480p) [hash].mkv"

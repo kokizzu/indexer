@@ -4181,6 +4181,13 @@ def read_rows(path: Path) -> list[dict[str, str]]:
     return rows
 
 
+def result_rows_for_hash(path: Path, torrent_hash: str) -> list[dict[str, str]]:
+    if not has_state(path):
+        return []
+    wanted = torrent_hash.strip().lower()
+    return [row for row in read_rows(path) if row.get("hash", "").lower() == wanted]
+
+
 def sorter_state_db(path: Path) -> Path:
     return path.parent / "sorter-state.sqlite"
 
@@ -5213,18 +5220,19 @@ def apply_qbt_batch_duplicate(
 
 
 def order_apply_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
-    """Delete duplicates before moving a qB keeper referenced by their frozen cleanup path."""
-    moving_sources = {
+    """Process qB duplicates before any planned action removes their keeper file."""
+    managed_sources = {
         str(Path(row["source"]))
         for row in rows
-        if row.get("action") == "move_remove_qbt" and row.get("source")
+        if row.get("action") in {"move_remove_qbt", "delete_qbt_duplicate"} and row.get("source")
     }
     indexed = list(enumerate(rows))
     indexed.sort(
         key=lambda item: (
             0
             if item[1].get("action") == "delete_qbt_duplicate"
-            and item[1].get("cleanup_path") in moving_sources
+            and item[1].get("cleanup_path") in managed_sources
+            and item[1].get("cleanup_path") != item[1].get("source")
             else 1,
             item[0],
         )
@@ -6039,6 +6047,13 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 3 and argv[1] == "inspect-results":
+        matches = result_rows_for_hash(RESULTS, argv[2])
+        if not matches:
+            print(f"sorter result not found: {argv[2]}", file=sys.stderr)
+            return 1
+        print(json.dumps(matches, ensure_ascii=False, indent=2))
+        return 0
     if len(argv) == 3 and argv[1] == "inspect-hash":
         try:
             client = QbtClient()
@@ -6127,7 +6142,7 @@ def main(argv: list[str]) -> int:
         "flatten-mixed-selected",
     }:
         print(
-            "usage: sort_finished_qbt_current.py plan|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|inspect-hash HASH|inspect-path ABSOLUTE_PATH|inspect-title TITLE",
+            "usage: sort_finished_qbt_current.py plan|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|inspect-hash HASH|inspect-path ABSOLUTE_PATH|inspect-title TITLE|inspect-results HASH",
             file=sys.stderr,
         )
         return 2
