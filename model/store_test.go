@@ -284,16 +284,23 @@ func TestRenameEntriesManyUsesScopedClickHouseMutation(t *testing.T) {
 	if err := store.RenameEntriesMany([]PathMove{{SourcePath: "/incoming/Show", DestinationPath: "/library/Show"}}); err != nil {
 		t.Fatal(err)
 	}
-	if len(seen) != 1 {
-		t.Fatalf("expected one scoped mutation request, got %d", len(seen))
+	if len(seen) != 2 {
+		t.Fatalf("expected an insert followed by a scoped delete, got %d requests: %#v", len(seen), seen)
 	}
-	for _, expected := range []string{"ALTER TABLE entries UPDATE", "path = multiIf", "dir =", "base =", "ext =", "startsWith(path, concat('/incoming/Show', '/'))", "SETTINGS mutations_sync=2"} {
+	for _, expected := range []string{"INSERT INTO entries (path, dir, base, ext, root, rootKind, is_dir, size, modified_at, fingerprint, content)", "SELECT multiIf", "startsWith(path, concat('/incoming/Show', '/'))", "FROM entries"} {
 		if !strings.Contains(seen[0], expected) {
-			t.Fatalf("rename mutation missing %q: %s", expected, seen[0])
+			t.Fatalf("renamed subtree insert missing %q: %s", expected, seen[0])
 		}
 	}
-	if strings.Contains(seen[0], "SELECT") || strings.Contains(seen[0], "TRUNCATE") {
-		t.Fatalf("rename must not load or replace the full index: %s", seen[0])
+	for _, expected := range []string{"ALTER TABLE entries DELETE WHERE path = '/incoming/Show'", "startsWith(path, concat('/incoming/Show', '/'))", "SETTINGS mutations_sync=2"} {
+		if !strings.Contains(seen[1], expected) {
+			t.Fatalf("old subtree delete missing %q: %s", expected, seen[1])
+		}
+	}
+	for _, query := range seen {
+		if strings.Contains(query, "ALTER TABLE entries UPDATE path") || strings.Contains(query, "TRUNCATE") {
+			t.Fatalf("rename must not update an ordering key or replace the full index: %s", query)
+		}
 	}
 }
 

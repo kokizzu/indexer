@@ -364,8 +364,14 @@ func (s *Store) RenameEntriesMany(moves []PathMove) error {
 	extExpr := "lowerUTF8(extract(" + baseExpr + ", '\\\\.[^.]+$'))"
 	contentValue := "if(is_dir = 1, " + baseExpr + ", if(" + rootExpr + " = '/', substring(" + pathExpr + ", 2), substring(" + pathExpr + ", length(" + rootExpr + ") + 2)))"
 	contentExpr := clickHouseIndexableText(contentValue)
-	query := "ALTER TABLE entries UPDATE path = " + pathExpr + ", dir = " + dirExpr + ", base = " + baseExpr + ", ext = " + extExpr + ", root = " + rootExpr + ", rootKind = " + rootKindExpr + ", content = " + contentExpr + " WHERE " + strings.Join(conditions, " OR ") + " SETTINGS mutations_sync=2"
-	return s.Exec(query)
+	columns := "path, dir, base, ext, root, rootKind, is_dir, size, modified_at, fingerprint, content"
+	selectValues := strings.Join([]string{pathExpr, dirExpr, baseExpr, extExpr, rootExpr, rootKindExpr, "is_dir", "size", "modified_at", "fingerprint", contentExpr}, ", ")
+	where := strings.Join(conditions, " OR ")
+	insertQuery := "INSERT INTO entries (" + columns + ") SELECT " + selectValues + " FROM entries WHERE " + where
+	if err := s.Exec(insertQuery); err != nil {
+		return err
+	}
+	return s.Exec("ALTER TABLE entries DELETE WHERE " + where + " SETTINGS mutations_sync=2")
 }
 
 func (s *Store) RemoveEntries(paths []string) error {
