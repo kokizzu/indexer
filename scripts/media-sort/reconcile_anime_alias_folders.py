@@ -525,6 +525,7 @@ def build_marker_plan(
     total: int | None = 24,
     focus_episode: int = 24,
     qbt_infos: list[dict[str, Any]] | None = None,
+    destination_root: Path | None = None,
 ) -> dict[str, Any]:
     qbt_client = None
     if qbt_infos is None:
@@ -574,7 +575,14 @@ def build_marker_plan(
     )
     marker = sorter.format_episode_marker(by_episode, watch_state=watch_state, total=total)
     base = sorter.re.sub(r"\s+\[[^\]]*\].*$", "", folder.name)
-    destination = folder.with_name(f"{base} {marker}{suffix}")
+    destination_parent = destination_root if destination_root is not None else folder.parent
+    if not destination_parent.is_absolute():
+        raise ValueError(f"marker destination root must be absolute: {destination_parent}")
+    if not destination_parent.is_dir():
+        raise FileNotFoundError(f"marker destination root is not present: {destination_parent}")
+    if destination_parent == folder or folder in destination_parent.parents:
+        raise ValueError(f"marker destination root cannot be inside the source folder: {destination_parent}")
+    destination = destination_parent / f"{base} {marker}{suffix}"
     if destination.exists() and destination != folder:
         raise FileExistsError(f"marker-corrected folder already exists: {destination}")
     return {
@@ -791,8 +799,12 @@ def main(argv: list[str]) -> int:
                 print(f"  REMOVE_EMPTY_ALIAS {record['source']}")
             return 0
         if argv[1] == "marker-plan":
-            sorter.preflight_media_paths([Path(argv[2])], False)
-            value = build_marker_plan(*parse_marker_plan_args(argv))
+            folder, season, total, focus_episode = parse_marker_plan_args(argv)
+            destination_root_value = os.environ.get("MEDIA_SORT_MARKER_DESTINATION_ROOT", "").strip()
+            destination_root = Path(destination_root_value) if destination_root_value else None
+            mount_paths = [folder] + ([destination_root] if destination_root is not None else [])
+            sorter.preflight_media_paths(mount_paths, False)
+            value = build_marker_plan(folder, season, total, focus_episode, destination_root=destination_root)
             atomic_json(MARKER_PLAN, value)
             episodes = sorted({item["episode"] for item in value["keepers"]})
             print(f"plan={MARKER_PLAN}")

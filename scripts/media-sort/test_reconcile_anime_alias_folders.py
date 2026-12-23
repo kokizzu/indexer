@@ -247,6 +247,43 @@ def main() -> None:
             assert len(MODULE.sorter.iter_videos(final_folder)) == 2
             assert not duplicate_marker.exists()
 
+            staging_root = root / "_as-new"
+            completed_root = root / "_as"
+            staging_root.mkdir()
+            completed_root.mkdir()
+            promote_folder = staging_root / "Sample Promote S01 2026 [3of_w0]=check"
+            for episode in range(1, 4):
+                video = write(promote_folder / f"[ASW] Sample Promote - {episode:02d}.mkv", 300 + episode)
+                with sqlite3.connect(receipts_dir / "receipts.sqlite") as connection:
+                    connection.execute(
+                        "INSERT OR REPLACE INTO receipts (hash, result) VALUES (?, ?)",
+                        (MODULE.file_hash(video), json.dumps({"probe": {"streams": [
+                            {"codec_type": "subtitle", "tags": {"language": "eng"}},
+                        ]}})),
+                    )
+            old_destination_root = os.environ.get("MEDIA_SORT_MARKER_DESTINATION_ROOT")
+            try:
+                os.environ["MEDIA_SORT_MARKER_DESTINATION_ROOT"] = str(completed_root)
+                assert MODULE.main([
+                    "reconcile_anime_alias_folders.py", "marker-plan",
+                    str(promote_folder), "1", "3", "3",
+                ]) == 0
+                promote_plan = json.loads(marker_plan_path.read_text(encoding="utf-8"))
+            finally:
+                if old_destination_root is None:
+                    os.environ.pop("MEDIA_SORT_MARKER_DESTINATION_ROOT", None)
+                else:
+                    os.environ["MEDIA_SORT_MARKER_DESTINATION_ROOT"] = old_destination_root
+            assert Path(promote_plan["destination"]).parent == completed_root
+            MODULE.atomic_json(marker_plan_path, promote_plan)
+            MODULE.verify_marker()
+            MODULE.apply_marker()
+            promoted = json.loads(marker_plan_path.read_text(encoding="utf-8"))
+            MODULE.current_marker_matches(promoted)
+            assert Path(promoted["destination"]).is_dir()
+            assert Path(promoted["destination"]).parent == completed_root
+            assert not promote_folder.exists()
+
             raw_marker = root / "Sample Raw S01 2026 [-2of3Ew0]=check=raw"
             raw_e01 = write(raw_marker / "Sample.Raw.S01E01.720p-MeGusta.mkv", 130)
             raw_e02 = write(raw_marker / "Sample.Raw.S01E02.1080p-ToonsHub.mkv", 140)
