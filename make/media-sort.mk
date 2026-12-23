@@ -300,6 +300,14 @@ media-ops-sort-start:
 media-ops-sort-status:
 	curl --fail --silent --show-error "$(MEDIA_OPS_URL)/api/media-ops/progress"
 
+MEDIA_OPS_DB ?= state/media-sort/progress.sqlite
+.PHONY: media-ops-inventory-review media-ops-inventory-review-test
+media-ops-inventory-review:
+	python3 -B scripts/media-sort/report_unresolved_mediaops.py "$(MEDIA_OPS_DB)"
+
+media-ops-inventory-review-test:
+	python3 -B scripts/media-sort/test_report_unresolved_mediaops.py
+
 media-ops-sort-sync:
 	curl --fail --silent --show-error --request POST "$(MEDIA_OPS_URL)/api/media-ops/sync"
 

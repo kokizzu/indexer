@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Regression tests for the read-only unresolved Media Ops report."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+SCRIPT = Path(__file__).with_name("report_unresolved_mediaops.py")
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class UnresolvedMediaOpsReportTests(unittest.TestCase):
+    def make_database(self, path: Path) -> None:
+        with sqlite3.connect(path) as database:
+            database.executescript("""
+                CREATE TABLE media_ops_runs (
+                    id TEXT PRIMARY KEY,
+                    task TEXT NOT NULL,
+                    queue_name TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE media_ops_items (
+                    run_id TEXT NOT NULL,
+                    item_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    source_path TEXT NOT NULL DEFAULT '',
+                    destination_path TEXT NOT NULL DEFAULT '',
+                    destination_scope TEXT NOT NULL DEFAULT '',
+                    category TEXT NOT NULL DEFAULT '',
+                    size_bytes INTEGER NOT NULL DEFAULT 0,
+                    reason TEXT NOT NULL DEFAULT '',
+                    error TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (run_id, item_id)
+                );
+                INSERT INTO media_ops_runs VALUES
+                    ('old-run', 'completed-qbt-sort', 'qbt-sort', 'partial', '1', '2'),
+                    ('live-run', 'audit', 'default', 'running', '3', '4');
+                INSERT INTO media_ops_items VALUES
+                    ('old-run', 'held-1', 'Alias Hold', 'held', '/library/alias', '', '', 'anime', 10, 'ambiguous alias', '', '1', '2'),
+                    ('old-run', 'failed-1', 'Offline Hold', 'failed', '/offline/path', '', '', 'western', 20, '', 'mount unavailable', '1', '2'),
+                    ('live-run', 'pending-1', 'Pending Review', 'pending', '/library/pending', '', '', 'anime', 30, 'awaiting check', '', '3', '4'),
+                    ('live-run', 'running-1', 'Active Review', 'running', '/library/active', '', '', 'anime', 40, '', '', '3', '4'),
+                    ('old-run', 'moved-1', 'Resolved Move', 'moved', '/old', '/new', '/new', 'anime', 50, '', '', '1', '2'),
+                    ('old-run', 'deleted-1', 'Resolved Delete', 'deleted', '/gone', '', '', 'anime', 60, '', '', '1', '2');
+            """)
+
+    def test_reports_only_unresolved_rows_across_all_runs_without_mutating_database(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            database_path = Path(temporary) / "progress.sqlite"
+            self.make_database(database_path)
+            before = digest(database_path)
+
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), str(database_path)],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["counts"]["items"], 4)
+            self.assertEqual(report["counts"]["by_state"], {
+                "failed": 1, "held": 1, "pending": 1, "running": 1,
+            })
+            self.assertEqual(
+                {(item["run_id"], item["item_id"], item["state"]) for item in report["items"]},
+                {
+                    ("old-run", "held-1", "held"),
+                    ("old-run", "failed-1", "failed"),
+                    ("live-run", "pending-1", "pending"),
+                    ("live-run", "running-1", "running"),
+                },
+            )
+            self.assertEqual(
+                next(item for item in report["items"] if item["item_id"] == "failed-1")["error"],
+                "mount unavailable",
+            )
+            self.assertEqual(digest(database_path), before)
+
+    def test_missing_database_is_not_created(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            database_path = Path(temporary) / "missing.sqlite"
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), str(database_path)],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(database_path.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
