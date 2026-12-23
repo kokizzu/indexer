@@ -474,6 +474,58 @@ def remove_verified_duplicate(
     }
 
 
+def detach_completed_keep_files(
+    client: Any,
+    torrent_hash: str,
+    content_path: Path,
+    expected_size: int,
+    *,
+    timeout: float = 30,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    digest = torrent_hash.strip().lower()
+    content_path = Path(content_path)
+    if not re.fullmatch(r"[0-9a-f]{40}", digest):
+        raise ValueError("provide one exact 40-character qBittorrent hash")
+    if not content_path.is_absolute() or expected_size <= 0:
+        raise ValueError("an absolute content path and positive exact size are required")
+    sorter.preflight_media_paths([content_path], True)
+    matches = client.info(digest)
+    if len(matches) != 1 or str(matches[0].get("hash") or "").lower() != digest:
+        raise ValueError("the exact qBittorrent hash is not present exactly once")
+    info = matches[0]
+    if not sorter.complete(info):
+        raise ValueError("refusing to detach an incomplete qBittorrent torrent")
+    if Path(str(info.get("content_path") or "")) != content_path:
+        raise ValueError("qBittorrent content path does not match the reviewed file")
+    if Path(str(info.get("save_path") or "")) != content_path.parent:
+        raise ValueError("qBittorrent save path does not match the reviewed folder")
+    if not content_path.is_file() or content_path.stat().st_size != expected_size:
+        raise ValueError("the retained file is missing or its size changed")
+    selected = [row for row in client.files(digest) if int(row.get("priority") or 0) > 0]
+    if (
+        len(selected) != 1
+        or Path(str(selected[0].get("name") or "")).name != content_path.name
+        or int(selected[0].get("size") or 0) != expected_size
+    ):
+        raise ValueError("qBittorrent's selected file manifest does not match the reviewed file")
+    if not sorter.verify_media_integrity(content_path):
+        raise ValueError("the retained file has no successful full-decode verification")
+
+    client.delete(digest, False)
+    deadline = time.monotonic() + timeout
+    while client.info(digest):
+        if time.monotonic() >= deadline:
+            raise TimeoutError("qBittorrent did not remove the exact detached record")
+        sleep(0.25)
+    sorter.preflight_media_paths([content_path], True)
+    if not content_path.is_file() or content_path.stat().st_size != expected_size:
+        raise OSError("qBittorrent record was removed but the retained file changed")
+    if not sorter.verify_media_integrity(content_path):
+        raise OSError("the retained file failed its post-detach full-decode check")
+    return {"detached": True, "hash": digest, "path": str(content_path), "size": expected_size}
+
+
 def main(argv: list[str]) -> int:
     if len(argv) >= 3 and argv[1] == "search":
         try:
@@ -538,6 +590,15 @@ def main(argv: list[str]) -> int:
         except (sorter.QbtError, OSError, ValueError, TimeoutError, KeyError) as exc:
             print(str(exc), file=sys.stderr)
             return 1
+    if len(argv) == 5 and argv[1] == "detach-completed-keep-files":
+        try:
+            client = sorter.QbtClient()
+            result = detach_completed_keep_files(client, argv[2], Path(argv[3]), int(argv[4]))
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        except (sorter.QbtError, OSError, ValueError, TimeoutError, KeyError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
     if len(argv) == 8 and argv[1] == "remove-verified-duplicate":
         try:
             sorter.preflight_media_paths([Path(argv[3]), Path(argv[5])], True)
@@ -567,6 +628,7 @@ def main(argv: list[str]) -> int:
     print("usage: qbt_search_queue.py search TITLE | queue SEARCH_ID RESULT_INDEX DESTINATION | "
           "queue-selected SEARCH_ID RESULT_INDEX DESTINATION KEEP_TOKEN EXPECTED_COUNT | "
           "release-metadata-limit HASH | move-selected HASH[,HASH...] SOURCE DESTINATION | "
+          "detach-completed-keep-files HASH ABSOLUTE_FILE_PATH EXPECTED_SIZE | "
           "remove-verified-duplicate HASH SOURCE SOURCE_SIZE KEEPER KEEPER_SIZE confirmed | "
           "remove-identified-duplicate HASH SOURCE SOURCE_SIZE KEEPER KEEPER_SIZE CANONICAL_TITLE_YEAR", file=sys.stderr)
     return 2

@@ -5,6 +5,7 @@ import importlib.util
 import json
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).with_name("qbt_search_queue.py")
@@ -111,6 +112,52 @@ def main():
     assert MODULE.matches_search_title("白日梦我 第01集", "白日梦我")
     assert not MODULE.matches_search_title("Spider-Man Brand New Day", "白日梦我")
     assert client.calls[-1][1] == "/api/v2/search/delete"
+
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp) / "King of Painting.mkv"
+        path.write_bytes(b"decoded movie")
+        digest = "f" * 40
+        client.infos = [{
+            "hash": digest,
+            "state": "stalledUP",
+            "progress": 1,
+            "amount_left": 0,
+            "save_path": str(path.parent),
+            "content_path": str(path),
+        }]
+        client.torrent_files = [{
+            "index": 0,
+            "name": path.name,
+            "size": path.stat().st_size,
+            "priority": 1,
+        }]
+        with patch.object(MODULE.sorter, "preflight_media_paths") as preflight, patch.object(
+            MODULE.sorter, "verify_media_integrity", return_value="verified",
+        ):
+            detached = MODULE.detach_completed_keep_files(client, digest, path, path.stat().st_size)
+        assert detached["detached"] is True
+        assert detached["path"] == str(path)
+        assert path.is_file()
+        delete_call = [call for call in client.calls if call[1] == "/api/v2/torrents/delete"][-1]
+        assert delete_call[2] == {"hashes": digest, "deleteFiles": "false"}
+        assert preflight.call_count == 2
+
+        client.infos = [{
+            "hash": digest,
+            "state": "downloading",
+            "progress": 0.5,
+            "amount_left": 1,
+            "save_path": str(path.parent),
+            "content_path": str(path),
+        }]
+        with patch.object(MODULE.sorter, "preflight_media_paths"):
+            try:
+                MODULE.detach_completed_keep_files(client, digest, path, path.stat().st_size)
+            except ValueError as exc:
+                assert "incomplete" in str(exc)
+            else:
+                raise AssertionError("an incomplete torrent was detached")
+        assert path.is_file()
 
     with tempfile.TemporaryDirectory() as temp:
         MODULE.STATE_DIR = Path(temp)
