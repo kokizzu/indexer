@@ -16,6 +16,29 @@ assert SPEC and SPEC.loader
 MODULE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
+PIN_CALLS = []
+
+
+class RecordingPinnedPaths:
+    def __init__(self, paths, write=False):
+        self.paths = [Path(path) for path in paths]
+        self.write = write
+        self.active = False
+
+    def __enter__(self):
+        PIN_CALLS.append((self.paths, self.write))
+        self.active = True
+        return self
+
+    def resolve(self, path):
+        return Path(path)
+
+    def recheck(self):
+        assert self.active
+
+    def __exit__(self, _exc_type, _exc, _traceback):
+        self.active = False
+        return False
 
 
 def write(path: Path, size: int) -> Path:
@@ -26,6 +49,7 @@ def write(path: Path, size: int) -> Path:
 
 def main() -> None:
     MODULE.sorter.preflight_media_paths = lambda *_args, **_kwargs: []
+    MODULE.PinnedPaths = RecordingPinnedPaths
     assert MODULE.episode_for(
         Path("[Judas] ACCA 13-ku Kansatsu-ka - 01.mkv"), 1, allow_extension_suffix=True,
     ) == 1
@@ -286,6 +310,17 @@ def main() -> None:
             MODULE.verify_marker()
             promote_destination = Path(promote_plan["destination"])
             promote_destination.mkdir()
+            PIN_CALLS.clear()
+            old_marker_matches = MODULE.current_marker_matches
+            verification_pins = []
+
+            def recording_marker_matches(plan, pinned=None):
+                if pinned is not None:
+                    assert pinned.active
+                    verification_pins.append(pinned)
+                return old_marker_matches(plan, pinned)
+
+            MODULE.current_marker_matches = recording_marker_matches
             try:
                 MODULE.apply_marker()
             except FileExistsError as exc:
@@ -294,8 +329,14 @@ def main() -> None:
                 raise AssertionError("marker apply must refuse a destination created after planning")
             assert promote_folder.is_dir()
             assert promote_destination.is_dir() and not any(promote_destination.iterdir())
+            assert PIN_CALLS and PIN_CALLS[-1] == ([promote_folder, promote_destination], True)
             promote_destination.rmdir()
-            MODULE.apply_marker()
+            try:
+                MODULE.apply_marker()
+                assert PIN_CALLS[-1] == ([promote_folder, promote_destination], True)
+            finally:
+                MODULE.current_marker_matches = old_marker_matches
+            assert len(verification_pins) == 1 and not verification_pins[0].active
             MODULE.verify_marker()
             promoted = json.loads(marker_plan_path.read_text(encoding="utf-8"))
             MODULE.current_marker_matches(promoted)

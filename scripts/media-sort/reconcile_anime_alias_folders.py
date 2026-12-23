@@ -18,6 +18,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 import sort_finished_qbt_current as sorter
 from media_integrity_gate import verify as verify_media_integrity
+from media_mount_guard import PinnedPaths
 
 STATE_DIR = Path(os.environ.get("MEDIA_SORT_ALIAS_RECONCILE_STATE", "state/media-sort/anime-alias-reconcile"))
 if not STATE_DIR.is_absolute():
@@ -621,25 +622,34 @@ def parse_marker_plan_args(argv: list[str]) -> tuple[Path, int, int | None, int]
     raise ValueError("marker-plan expects either no arguments or FOLDER SEASON TOTAL|unknown FOCUS_EPISODE")
 
 
-def current_marker_path(plan: dict[str, Any], path: Path) -> Path:
+def current_marker_path(
+    plan: dict[str, Any], path: Path, pinned: PinnedPaths | None = None,
+) -> Path:
     old = Path(plan["folder"])
     new = Path(plan["destination"])
-    renamed = plan.get("renamed") or (not old.exists() and new.is_dir())
-    return new / path.relative_to(old) if renamed else path
+    old_check = pinned.resolve(old) if pinned is not None else old
+    new_check = pinned.resolve(new) if pinned is not None else new
+    renamed = plan.get("renamed") or (not old_check.exists() and new_check.is_dir())
+    current = new / path.relative_to(old) if renamed else path
+    return pinned.resolve(current) if pinned is not None else current
 
 
-def current_marker_matches(plan: dict[str, Any]) -> None:
+def current_marker_matches(plan: dict[str, Any], pinned: PinnedPaths | None = None) -> None:
     old = Path(plan["folder"])
     new = Path(plan["destination"])
-    renamed = plan.get("renamed") or (not old.exists() and new.is_dir())
+    old_check = pinned.resolve(old) if pinned is not None else old
+    new_check = pinned.resolve(new) if pinned is not None else new
+    renamed = plan.get("renamed") or (not old_check.exists() and new_check.is_dir())
     current_root = new if renamed else old
+    if pinned is not None:
+        current_root = pinned.resolve(current_root)
     deleted = set(plan.get("completed_deletes", []))
     expected = set()
     for item in plan["inventory"]:
         original = Path(item["path"])
         if str(original) in deleted:
             continue
-        path = current_marker_path(plan, original)
+        path = current_marker_path(plan, original, pinned)
         if not path.is_file() or path.stat().st_size != item["size"] or path.stat().st_mtime_ns != item["mtime_ns"]:
             raise ValueError(f"marker plan file changed: {path}")
         expected.add(str(path))
@@ -768,26 +778,34 @@ def apply_marker() -> None:
         path = Path(loser["path"])
         if str(path) in completed_deletes:
             continue
-        if not path.is_file() or file_hash(path) != loser["sha256"]:
-            raise ValueError(f"duplicate changed since marker plan: {path}")
         sorter.preflight_media_paths([path], True)
-        path.unlink()
+        with PinnedPaths([path], write=True) as pinned:
+            pinned_path = pinned.resolve(path)
+            if not pinned_path.is_file() or file_hash(pinned_path) != loser["sha256"]:
+                raise ValueError(f"duplicate changed since marker plan: {path}")
+            pinned_path.unlink()
+            pinned.recheck()
         completed_deletes.add(str(path))
         plan["completed_deletes"] = sorted(completed_deletes)
         atomic_json(MARKER_PLAN, plan)
         print(f"DELETED VERIFIED DUPLICATE\t{path}\t{loser['size']} bytes\t{loser['sha256']}", flush=True)
     old, new = Path(plan["folder"]), Path(plan["destination"])
-    if old != new and not plan.get("renamed"):
-        if old.exists() and new.exists():
-            raise FileExistsError(f"marker destination appeared after planning: {new}")
-        if old.exists():
-            sorter.preflight_media_paths([old, new], True)
-            old.rename(new)
-        elif not new.is_dir():
-            raise ValueError(f"marker-corrected folder missing: {new}")
-        plan["renamed"] = True
-        atomic_json(MARKER_PLAN, plan)
-    current_marker_matches(plan)
+    sorter.preflight_media_paths([old, new], True)
+    with PinnedPaths([old, new], write=True) as pinned:
+        old_pinned = pinned.resolve(old)
+        new_pinned = pinned.resolve(new)
+        if old != new and not plan.get("renamed"):
+            if old_pinned.exists() and new_pinned.exists():
+                raise FileExistsError(f"marker destination appeared after planning: {new}")
+            if old_pinned.exists():
+                old_pinned.rename(new_pinned)
+            elif not new_pinned.is_dir():
+                raise ValueError(f"marker-corrected folder missing: {new}")
+            plan["renamed"] = True
+            atomic_json(MARKER_PLAN, plan)
+        pinned.recheck()
+        current_marker_matches(plan, pinned)
+        pinned.recheck()
     print(f"MARKER RENAMED\t{old}\t{new}", flush=True)
 
 
