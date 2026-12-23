@@ -3,6 +3,9 @@ package domain
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +14,7 @@ import (
 	"time"
 
 	"indexer/conf"
+	"indexer/mediamount"
 	"indexer/model"
 )
 
@@ -79,6 +83,113 @@ func TestValidateSortedMoveAcceptsCompletedAndStagingMarkers(t *testing.T) {
 	}
 	if err := dom.ValidateSortedMove(filepath.Join(root, "Show Name S01"), sorted); err == nil {
 		t.Fatal("expected validation error for folder without a sorted marker")
+	}
+}
+
+func TestDoMoveUpdatesClickHousePathsAndRootKind(t *testing.T) {
+	root := t.TempDir()
+	sourceRoot := filepath.Join(root, "_as-new")
+	destinationRoot := filepath.Join(root, "_as")
+	source := filepath.Join(sourceRoot, "Show S01 [12Ew0]")
+	destination := filepath.Join(destinationRoot, filepath.Base(source))
+	if err := os.MkdirAll(source, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(destinationRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "Show S01E01.mkv"), []byte("fixture"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var queries []string
+	failInsertOnce := false
+	failDeleteOnce := false
+	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			http.Error(w, "read query", http.StatusInternalServerError)
+			return
+		}
+		queries = append(queries, string(query))
+		if failInsertOnce && strings.HasPrefix(string(query), "INSERT INTO entries") {
+			failInsertOnce = false
+			http.Error(w, "insert failed", http.StatusInternalServerError)
+			return
+		}
+		if failDeleteOnce && strings.HasPrefix(string(query), "ALTER TABLE entries DELETE WHERE") {
+			failDeleteOnce = false
+			http.Error(w, "delete failed", http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer clickhouse.Close()
+	cfg := conf.Config{
+		UnsortedRoots: []string{sourceRoot},
+		SortedRoots:   []string{destinationRoot},
+		ClickHouseURL: clickhouse.URL,
+		ClickHouseDB:  "indexer",
+	}
+	dom := &Domain{
+		Cfg:             cfg,
+		Store:           model.NewStore(cfg, clickhouse.Client()),
+		mediaMountGuard: mediamount.New(""),
+		mediaMountPins:  map[string]*mediamount.PinnedPath{},
+	}
+	if err := dom.doMove(source, destinationRoot, destination); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(destination); err != nil {
+		t.Fatalf("destination folder missing after move: %v", err)
+	}
+	if _, err := os.Stat(source); !os.IsNotExist(err) {
+		t.Fatalf("source folder remains after move: err=%v", err)
+	}
+	if len(queries) != 2 {
+		t.Fatalf("expected insert and delete path updates, got %d requests: %#v", len(queries), queries)
+	}
+	for _, expected := range []string{"INSERT INTO entries", destination, destinationRoot, "'sorted'"} {
+		if !strings.Contains(queries[0], expected) {
+			t.Fatalf("destination index update missing %q: %s", expected, queries[0])
+		}
+	}
+	for _, expected := range []string{"ALTER TABLE entries DELETE WHERE", source} {
+		if !strings.Contains(queries[1], expected) {
+			t.Fatalf("source index cleanup missing %q: %s", expected, queries[1])
+		}
+	}
+	failDeleteOnce = true
+	if err := dom.doMove(destination, sourceRoot, source); err == nil {
+		t.Fatal("expected a ClickHouse delete failure during the reverse move")
+	}
+	if _, err := os.Stat(destination); err != nil {
+		t.Fatalf("failed partial index update did not roll the folder back to its prior location: %v", err)
+	}
+	if _, err := os.Stat(source); !os.IsNotExist(err) {
+		t.Fatalf("failed partial index update left a folder at the unindexed destination: err=%v", err)
+	}
+	if len(queries) != 6 {
+		t.Fatalf("expected failed update and compensating insert/delete, got %d requests: %#v", len(queries), queries)
+	}
+	if !strings.HasPrefix(queries[4], "INSERT INTO entries") || !strings.Contains(queries[4], destination) ||
+		!strings.HasPrefix(queries[5], "ALTER TABLE entries DELETE WHERE") || !strings.Contains(queries[5], source) {
+		t.Fatalf("expected compensating index move back to the original path, got %#v", queries[4:])
+	}
+
+	failInsertOnce = true
+	if err := dom.doMove(destination, sourceRoot, source); err == nil {
+		t.Fatal("expected a ClickHouse insert failure during the reverse move")
+	}
+	if _, err := os.Stat(destination); err != nil {
+		t.Fatalf("failed index insert did not roll the folder back to its prior location: %v", err)
+	}
+	if _, err := os.Stat(source); !os.IsNotExist(err) {
+		t.Fatalf("failed index insert left a folder at the unindexed destination: err=%v", err)
+	}
+	if len(queries) != 9 {
+		t.Fatalf("expected failed insert and compensating index move, got %d requests: %#v", len(queries), queries)
 	}
 }
 

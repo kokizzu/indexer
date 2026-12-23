@@ -796,6 +796,20 @@ func (d *Domain) DeleteNowResult(req RequestCommon, password, path, confirm stri
 }
 
 func (d *Domain) doMove(srcPath, dstDir, dstPath string) error {
+	updateIndex := d.Store != nil && strings.TrimSpace(d.Cfg.ClickHouseURL) != ""
+	var destinationRoot RootInfo
+	var sourceRoot RootInfo
+	if updateIndex {
+		var ok bool
+		destinationRoot, ok = d.mediaIndexRootFor(dstPath)
+		if !ok {
+			return fmt.Errorf("move destination outside configured roots: %s", dstPath)
+		}
+		sourceRoot, ok = d.mediaIndexRootFor(srcPath)
+		if !ok {
+			return fmt.Errorf("move source outside configured roots: %s", srcPath)
+		}
+	}
 	sourcePin, sourcePath, err := d.mediaPinnedPath(srcPath, true)
 	if err != nil {
 		return fmt.Errorf("media mount preflight for move source: %w", err)
@@ -845,6 +859,36 @@ func (d *Domain) doMove(srcPath, dstDir, dstPath string) error {
 	if destinationPin != nil {
 		if err := destinationPin.Recheck(dstDir, true); err != nil {
 			return fmt.Errorf("move completed on pinned mount but it is no longer mounted: %w", err)
+		}
+	}
+	if updateIndex {
+		if err := d.Store.RenameEntriesMany([]model.PathMove{{
+			SourcePath:          srcPath,
+			DestinationPath:     dstPath,
+			DestinationRoot:     destinationRoot.Path,
+			DestinationRootKind: destinationRoot.Kind,
+		}}); err != nil {
+			indexRollbackErr := d.Store.RenameEntriesMany([]model.PathMove{{
+				SourcePath:          dstPath,
+				DestinationPath:     srcPath,
+				DestinationRoot:     sourceRoot.Path,
+				DestinationRootKind: sourceRoot.Kind,
+			}})
+			rollbackOldPath := pinnedDstPath
+			rollbackNewPath := sourcePath
+			if destinationPin != nil {
+				rollbackOldPath, _ = destinationPin.Resolve(dstPath)
+			}
+			if sourcePin != nil {
+				rollbackNewPath, _ = sourcePin.Resolve(srcPath)
+			}
+			if rollbackErr := os.Rename(rollbackOldPath, rollbackNewPath); rollbackErr != nil {
+				return fmt.Errorf("update index after move: %w (filesystem rollback failed: %v, index rollback: %v)", err, rollbackErr, indexRollbackErr)
+			}
+			if indexRollbackErr != nil {
+				return fmt.Errorf("update index after move: %w (filesystem rolled back; index rollback failed: %v)", err, indexRollbackErr)
+			}
+			return fmt.Errorf("update index after move: %w", err)
 		}
 	}
 	d.invalidateMediaLibrarySnapshot()
