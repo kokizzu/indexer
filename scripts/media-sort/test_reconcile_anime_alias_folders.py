@@ -284,6 +284,17 @@ def main() -> None:
             assert Path(promote_plan["destination"]).name == "Sample English, Sample Japanese, SampleAlias S01 2026 [3Ew0]=check"
             MODULE.atomic_json(marker_plan_path, promote_plan)
             MODULE.verify_marker()
+            promote_destination = Path(promote_plan["destination"])
+            promote_destination.mkdir()
+            try:
+                MODULE.apply_marker()
+            except FileExistsError as exc:
+                assert str(promote_destination) in str(exc)
+            else:
+                raise AssertionError("marker apply must refuse a destination created after planning")
+            assert promote_folder.is_dir()
+            assert promote_destination.is_dir() and not any(promote_destination.iterdir())
+            promote_destination.rmdir()
             MODULE.apply_marker()
             promoted = json.loads(marker_plan_path.read_text(encoding="utf-8"))
             MODULE.current_marker_matches(promoted)

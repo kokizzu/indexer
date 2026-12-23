@@ -770,7 +770,9 @@ def apply_marker() -> None:
         print(f"DELETED VERIFIED DUPLICATE\t{path}\t{loser['size']} bytes\t{loser['sha256']}", flush=True)
     old, new = Path(plan["folder"]), Path(plan["destination"])
     if old != new and not plan.get("renamed"):
-        if old.exists() and not new.exists():
+        if old.exists() and new.exists():
+            raise FileExistsError(f"marker destination appeared after planning: {new}")
+        if old.exists():
             sorter.preflight_media_paths([old, new], True)
             old.rename(new)
         elif not new.is_dir():
