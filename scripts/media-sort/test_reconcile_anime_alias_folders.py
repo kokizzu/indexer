@@ -296,9 +296,11 @@ def main() -> None:
             assert promote_destination.is_dir() and not any(promote_destination.iterdir())
             promote_destination.rmdir()
             MODULE.apply_marker()
+            MODULE.verify_marker()
             promoted = json.loads(marker_plan_path.read_text(encoding="utf-8"))
             MODULE.current_marker_matches(promoted)
             assert Path(promoted["destination"]).is_dir()
+            assert len(promoted["verified_keepers"]) == 3
             assert Path(promoted["destination"]).parent == completed_root
             assert not promote_folder.exists()
 

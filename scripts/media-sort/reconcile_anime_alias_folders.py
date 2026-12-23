@@ -621,6 +621,13 @@ def parse_marker_plan_args(argv: list[str]) -> tuple[Path, int, int | None, int]
     raise ValueError("marker-plan expects either no arguments or FOLDER SEASON TOTAL|unknown FOCUS_EPISODE")
 
 
+def current_marker_path(plan: dict[str, Any], path: Path) -> Path:
+    old = Path(plan["folder"])
+    new = Path(plan["destination"])
+    renamed = plan.get("renamed") or (not old.exists() and new.is_dir())
+    return new / path.relative_to(old) if renamed else path
+
+
 def current_marker_matches(plan: dict[str, Any]) -> None:
     old = Path(plan["folder"])
     new = Path(plan["destination"])
@@ -632,7 +639,7 @@ def current_marker_matches(plan: dict[str, Any]) -> None:
         original = Path(item["path"])
         if str(original) in deleted:
             continue
-        path = current_root / original.relative_to(old) if renamed else original
+        path = current_marker_path(plan, original)
         if not path.is_file() or path.stat().st_size != item["size"] or path.stat().st_mtime_ns != item["mtime_ns"]:
             raise ValueError(f"marker plan file changed: {path}")
         expected.add(str(path))
@@ -665,6 +672,7 @@ def verify_marker() -> None:
         sample = next((item for item in plan.get("keepers", [plan["focus"]]) if item["path"] == sample_path), None)
         if sample is None or sample_seconds < 0:
             raise ValueError("hard-sub sample must name a keeper and a nonnegative frame timestamp")
+        sample_path = str(current_marker_path(plan, Path(sample_path)))
         hardsub_sample = {
             "path": sample_path,
             "sha256": sample["sha256"],
@@ -676,7 +684,7 @@ def verify_marker() -> None:
         qbt_client = sorter.QbtClient()
         qbt_infos = qbt_client.info()
         for keeper in plan.get("keepers", [plan["focus"]]):
-            focus_path = Path(keeper["path"])
+            focus_path = current_marker_path(plan, Path(keeper["path"]))
             digest = verify_media_integrity(focus_path)
             if digest != keeper["sha256"]:
                 raise ValueError(f"keeper content changed during decode: {focus_path}")
@@ -693,7 +701,7 @@ def verify_marker() -> None:
                         raise ValueError(f"no explicitly tagged English subtitle stream: {focus_path}")
                     if str(focus_path) == hardsub_sample["path"] and digest != hardsub_sample["sha256"]:
                         raise ValueError(f"hard-sub sample content changed: {focus_path}")
-                    verified_hardsubs[str(focus_path)] = {
+                    verified_hardsubs[keeper["path"]] = {
                         "sha256": digest,
                         "sample_path": hardsub_sample["path"],
                         "sample_seconds": hardsub_sample["seconds"],
@@ -710,7 +718,7 @@ def verify_marker() -> None:
                 flush=True,
             )
         for extra in plan.get("preserved_extras", []):
-            path = Path(extra["path"])
+            path = current_marker_path(plan, Path(extra["path"]))
             digest = verify_media_integrity(path)
             if digest != extra["sha256"]:
                 raise ValueError(f"preserved extra content changed during decode: {path}")
