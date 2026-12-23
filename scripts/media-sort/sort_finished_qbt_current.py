@@ -1376,6 +1376,31 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
                 total=13,
             )
 
+    if client is not None and "zansayonarazetsubousensei" in norm(name):
+        entries = qbt_video_entries(client, info)
+        episodes = {
+            int(match.group(1))
+            for entry in entries
+            if (match := re.search(
+                r"(?:\s[-–—]\s*|[-_]_?)0*(\d{1,2})(?:v\d+)?(?=[\s._\[]|$)",
+                Path(str(entry.get("name") or "")).name,
+                flags=re.IGNORECASE,
+            ))
+        }
+        if len(entries) == 13 and episodes == set(range(1, 14)):
+            aliases = ("Sayonara Zetsubou Sensei", "Zan Sayonara Zetsubou Sensei")
+            return Rule(
+                "zan_sayonara_zetsubou_sensei_s03",
+                "anime_batch",
+                ANIME_FINAL,
+                ", ".join(aliases),
+                aliases,
+                3,
+                13,
+                year=2009,
+                total=13,
+            )
+
     if client is not None and (
         "sorawokakerushoujo" in norm(name) or "thegirlwholeaptthroughspace" in norm(name)
     ):
@@ -2984,6 +3009,7 @@ def destination_for(
             f" {rule.year}"
             if rule.key in {
                 "zoku_sayonara_zetsubou_sensei_s02",
+                "zan_sayonara_zetsubou_sensei_s03",
                 "the_girl_who_leapt_through_space_s01",
                 "robot_girls_z_plus_s01",
             } and rule.year is not None
@@ -3957,6 +3983,18 @@ def episode_key_for_rule(path: Path, rule: Rule) -> int | None:
             return None
         match = re.search(
             r"\s[-–—]\s*e0*(\d{1,3})(?!\d)",
+            path.name,
+            flags=re.IGNORECASE,
+        )
+        if match:
+            episode = int(match.group(1))
+            return episode if 1 <= episode <= 13 else None
+    if rule.key == "zan_sayonara_zetsubou_sensei_s03":
+        normalized = norm(path.as_posix())
+        if not any(norm(alias) in normalized for alias in rule.aliases):
+            return None
+        match = re.search(
+            r"(?:\s[-–—]\s*|[-_]_?)0*(\d{1,2})(?:v\d+)?(?=[\s._\[]|$)",
             path.name,
             flags=re.IGNORECASE,
         )

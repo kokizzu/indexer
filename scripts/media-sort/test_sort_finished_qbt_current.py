@@ -1627,6 +1627,67 @@ def main() -> None:
         range(1, 14)
     )
 
+    zan_entries = [
+        {
+            "name": (
+                "[gg] Zan Sayonara Zetsubou sensei - 01-13 Batch/"
+                f"[gg] Zan Sayonara Zetsubou sensei - {episode:02d}"
+                f"{'v2' if episode == 6 else ''} [{episode:08X}].mkv"
+            ),
+            "size": 100,
+            "priority": 1,
+        }
+        for episode in range(1, 14)
+    ]
+
+    class ZanBatchQbt:
+        @staticmethod
+        def files(_torrent_hash: str) -> list[dict[str, object]]:
+            return zan_entries
+
+    zan_source = Path(
+        "/media/kyz/sshflashtor/_as-new/Sayonara Zetsubou Sensei, "
+        "Zan Sayonara Zetsubou Sensei S03 2009=check/"
+        "[gg] Zan Sayonara Zetsubou sensei - 01-13 Batch/"
+        "[gg] Zan Sayonara Zetsubou sensei - 01 [00000001].mkv"
+    )
+    zan_rule = MODULE.rule_for(
+        ZanBatchQbt(),
+        {"hash": "zan-sayonara-s03", "name": "[gg] Zan Sayonara Zetsubou sensei - 01-13 Batch"},
+        zan_source,
+    )
+    assert zan_rule is not None
+    assert (
+        zan_rule.key,
+        zan_rule.kind,
+        zan_rule.season,
+        zan_rule.episode,
+        zan_rule.year,
+        zan_rule.total,
+        zan_rule.root,
+    ) == (
+        "zan_sayonara_zetsubou_sensei_s03",
+        "anime_batch",
+        3,
+        13,
+        2009,
+        13,
+        MODULE.ANIME_FINAL,
+    )
+    assert zan_rule.aliases == ("Sayonara Zetsubou Sensei", "Zan Sayonara Zetsubou Sensei")
+    assert [MODULE.episode_key_for_rule(Path(str(entry["name"])), zan_rule) for entry in zan_entries] == list(
+        range(1, 14)
+    )
+    original_matching_dirs = MODULE.matching_dirs
+    MODULE.matching_dirs = lambda *_args: []
+    try:
+        zan_destination = MODULE.destination_for(zan_rule, zan_source)[0]
+    finally:
+        MODULE.matching_dirs = original_matching_dirs
+    assert zan_destination == MODULE.ANIME_FINAL / (
+        "Sayonara Zetsubou Sensei, Zan Sayonara Zetsubou Sensei S03 2009 [13Ew0]"
+    )
+
     sora_entries = [
         {
             "name": (
