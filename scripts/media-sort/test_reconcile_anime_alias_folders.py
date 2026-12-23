@@ -262,8 +262,10 @@ def main() -> None:
                         ]}})),
                     )
             old_destination_root = os.environ.get("MEDIA_SORT_MARKER_DESTINATION_ROOT")
+            old_destination_base = os.environ.get("MEDIA_SORT_MARKER_DESTINATION_BASE")
             try:
                 os.environ["MEDIA_SORT_MARKER_DESTINATION_ROOT"] = str(completed_root)
+                os.environ["MEDIA_SORT_MARKER_DESTINATION_BASE"] = "Sample English, Sample Japanese, SampleAlias S01 2026"
                 assert MODULE.main([
                     "reconcile_anime_alias_folders.py", "marker-plan",
                     str(promote_folder), "1", "3", "3",
@@ -274,7 +276,12 @@ def main() -> None:
                     os.environ.pop("MEDIA_SORT_MARKER_DESTINATION_ROOT", None)
                 else:
                     os.environ["MEDIA_SORT_MARKER_DESTINATION_ROOT"] = old_destination_root
+                if old_destination_base is None:
+                    os.environ.pop("MEDIA_SORT_MARKER_DESTINATION_BASE", None)
+                else:
+                    os.environ["MEDIA_SORT_MARKER_DESTINATION_BASE"] = old_destination_base
             assert Path(promote_plan["destination"]).parent == completed_root
+            assert Path(promote_plan["destination"]).name == "Sample English, Sample Japanese, SampleAlias S01 2026 [3Ew0]=check"
             MODULE.atomic_json(marker_plan_path, promote_plan)
             MODULE.verify_marker()
             MODULE.apply_marker()

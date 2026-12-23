@@ -526,6 +526,7 @@ def build_marker_plan(
     focus_episode: int = 24,
     qbt_infos: list[dict[str, Any]] | None = None,
     destination_root: Path | None = None,
+    destination_base: str | None = None,
 ) -> dict[str, Any]:
     qbt_client = None
     if qbt_infos is None:
@@ -574,7 +575,10 @@ def build_marker_plan(
         sorter.re.search(r"(?:^|=)raw(?:=|$)", suffix, flags=sorter.re.I)
     )
     marker = sorter.format_episode_marker(by_episode, watch_state=watch_state, total=total)
-    base = sorter.re.sub(r"\s+\[[^\]]*\].*$", "", folder.name)
+    current_base = sorter.re.sub(r"\s+\[[^\]]*\].*$", "", folder.name)
+    base = (destination_base or current_base).strip()
+    if not base or Path(base).name != base or base in {".", ".."}:
+        raise ValueError(f"marker destination base must be a non-empty folder name: {base!r}")
     destination_parent = destination_root if destination_root is not None else folder.parent
     if not destination_parent.is_absolute():
         raise ValueError(f"marker destination root must be absolute: {destination_parent}")
@@ -802,9 +806,17 @@ def main(argv: list[str]) -> int:
             folder, season, total, focus_episode = parse_marker_plan_args(argv)
             destination_root_value = os.environ.get("MEDIA_SORT_MARKER_DESTINATION_ROOT", "").strip()
             destination_root = Path(destination_root_value) if destination_root_value else None
+            destination_base = os.environ.get("MEDIA_SORT_MARKER_DESTINATION_BASE", "").strip() or None
             mount_paths = [folder] + ([destination_root] if destination_root is not None else [])
             sorter.preflight_media_paths(mount_paths, False)
-            value = build_marker_plan(folder, season, total, focus_episode, destination_root=destination_root)
+            value = build_marker_plan(
+                folder,
+                season,
+                total,
+                focus_episode,
+                destination_root=destination_root,
+                destination_base=destination_base,
+            )
             atomic_json(MARKER_PLAN, value)
             episodes = sorted({item["episode"] for item in value["keepers"]})
             print(f"plan={MARKER_PLAN}")
