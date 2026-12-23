@@ -167,6 +167,37 @@ def main() -> None:
         ) == Path(black_clover["destination"]) / "[SubsPlease] Black Clover - 181 (480p).mkv"
         MODULE.current_matches(black_clover)
 
+        prince_spec = next(spec for spec in MODULE.SPECS if spec["key"] == "prince-tennis-u17-final-s05")
+        assert prince_spec["season"] == 5 and prince_spec["total"] == 13
+        prince_canonical = root / "prince-canonical" / "The Prince of Tennis II U-17 Final S05 [11of_w0]=check"
+        prince_source = root / "prince-source" / "The Prince of Tennis II U-17 Final S01 [12-13of_w0]"
+        prince_destination_root = root / "prince-final"
+        prince_destination_root.mkdir()
+        for episode in range(1, 12):
+            write(prince_canonical / f"[SubsPlease] Prince of Tennis II - {episode:02d} (480p).mkv", 200 + episode)
+        write(prince_source / "[ASW] Prince of Tennis II - 12 [1080p].mkv", 212)
+        write(prince_source / "[SubsPlease] Prince of Tennis II - 13 (480p).mkv", 213)
+        prince_fixture = {
+            **prince_spec,
+            "source": str(prince_source),
+            "canonical": str(prince_canonical),
+            "destination_root": str(prince_destination_root),
+            "destination_base": "Shin Tennis no Ouji-sama, The Prince of Tennis II U-17 Final S05 2026",
+            "destination_suffix": "",
+        }
+        prince_plan = MODULE.build_plan((prince_fixture,), qbt_infos=[])["records"][0]
+        assert prince_plan["episodes"] == list(range(1, 14))
+        assert len(prince_plan["moves"]) == 2 and not prince_plan["losers"]
+        assert Path(prince_plan["destination"]).name == (
+            "Shin Tennis no Ouji-sama, The Prince of Tennis II U-17 Final S05 2026 [13Ew0]"
+        )
+        assert [Path(item["path"]).name for item in prince_plan["keepers"] if item["episode"] == 12] == [
+            "[ASW] Prince of Tennis II - 12 [1080p].mkv"
+        ]
+        assert [Path(item["path"]).name for item in prince_plan["keepers"] if item["episode"] == 13] == [
+            "[SubsPlease] Prince of Tennis II - 13 (480p).mkv"
+        ]
+
         short_judas = root / "[Judas] Tensei Kizoku - S03E12.mkv"
         eligible = root / "[Judas] Tensei Kizoku Kantei Skill de Nariagaru As a Reincarnated Aristocrat Ill Use My Appraisal Skill to Rise in the World S03E12.mkv"
         small_preferred = root / "[SubsPlease] Tensei Kizoku - 36.mkv"

@@ -56,6 +56,18 @@ SPECS = (
         "canonical": "/media/kyz/sshflashtor/_as-new/Kikansha no Mahou wa Tokubetsu desu, A Returners Magic Should Be Special S02 2026 [10of_w0]=check",
     },
     {
+        "key": "prince-tennis-u17-final-s05",
+        "season": 5,
+        "total": 13,
+        "verify_all_episodes": True,
+        "display": "Shin Tennis no Ouji-sama, The Prince of Tennis II U-17 World Cup Final Member Selection Match",
+        "source": "/media/kyz/sshflashtor/_as-new/The Prince of Tennis II - U-17 World Cup Final Member Selection Match S01 [12-13of_w0]",
+        "canonical": "/media/kyz/sshflashtor/_as-new/Shin Tennis no Ouji-sama, The Prince of Tennis II - U-17 World Cup Final Member Selection Match S05 2026 [11of_w0]=check",
+        "destination_root": "/media/kyz/sshflashtor/_as",
+        "destination_base": "Shin Tennis no Ouji-sama, The Prince of Tennis II - U-17 World Cup Final Member Selection Match S05 2026",
+        "destination_suffix": "",
+    },
+    {
         "key": "black-clover-s02",
         "season": 2,
         "total": 12,
