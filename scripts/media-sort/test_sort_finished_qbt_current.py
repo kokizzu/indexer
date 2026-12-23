@@ -3669,6 +3669,158 @@ def main() -> None:
             MODULE.verify_media_integrity = original_integrity
             MODULE.time.sleep = original_sleep
 
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        final_root, staging_root, qbt_root = base / "_as", base / "_as-new", base / "download"
+        for root in (final_root, staging_root, qbt_root):
+            root.mkdir()
+        season = final_root / (
+            "The World's Strongest Witch, Sekai Saikyou no Majo, Sekamajo S01 2026 [12Ew0]"
+        )
+        season.mkdir()
+        existing_episode = None
+        for episode in range(1, 13):
+            path = season / f"[ASW] The World's Strongest Witch - {episode:02d} [1080p HEVC].mkv"
+            path.write_bytes(bytes([episode]) * 100)
+            if episode == 12:
+                existing_episode = path
+        assert existing_episode is not None
+        source = qbt_root / "[Judas] Sekamajo - S01E12.mkv"
+        source.write_bytes(b"Judas is more than 10% smaller, but the title is shortened")
+        rule = MODULE.Rule(
+            "sekamajo_s01", "anime_episode", staging_root,
+            "The World's Strongest Witch, Sekai Saikyou no Majo, Sekamajo",
+            ("The World's Strongest Witch", "Sekai Saikyou no Majo, Hajimemashita", "Sekamajo"),
+            1, 12, year=2026,
+        )
+
+        class ShortJudasQbt:
+            @staticmethod
+            def info(_torrent_hash: str | None = None) -> list[dict[str, object]]:
+                row = {
+                    "hash": "short-judas-sekamajo-e12",
+                    "name": "[Judas] Sekamajo - S01E12",
+                    "progress": 1,
+                    "amount_left": 0,
+                    "save_path": str(qbt_root),
+                    "content_path": str(source),
+                }
+                return [row] if _torrent_hash in (None, row["hash"]) else []
+
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return [{"name": source.name, "size": source.stat().st_size, "priority": 1}]
+
+        old_roots = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        old_rule_for = MODULE.rule_for
+        old_load_library_index = MODULE.load_library_index
+        old_integrity = MODULE.verify_media_integrity
+        old_alias_rows = MODULE.manual_alias_rows
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = final_root, staging_root
+        MODULE.rule_for = lambda _client, _info, _source: rule
+        MODULE.load_library_index = lambda _infos: 0
+        MODULE.verify_media_integrity = MODULE.sha256_file
+        MODULE.manual_alias_rows = lambda: []
+        MODULE.reset_library_index()
+        try:
+            planned = MODULE.build_plan(ShortJudasQbt())
+            assert len(planned) == 1, planned
+            row = planned[0]
+            assert row["action"] == "delete_qbt_duplicate", row
+            assert row["destination_dir"] == str(season), row
+            assert row["cleanup_path"] == str(existing_episode), row
+            assert not row["rename_from"] and not row["merge_sources"] and not row["merge_plan"], row
+            assert row["merge_count"] == "0", row
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_roots
+            MODULE.rule_for = old_rule_for
+            MODULE.load_library_index = old_load_library_index
+            MODULE.verify_media_integrity = old_integrity
+            MODULE.manual_alias_rows = old_alias_rows
+            MODULE.reset_library_index()
+            MODULE.existing_season_folders.cache_clear()
+
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        final_root, staging_root, qbt_root = base / "_as", base / "_as-new", base / "download"
+        for root in (final_root, staging_root, qbt_root):
+            root.mkdir()
+        season = staging_root / (
+            "Mahou no Shimai Lulutto Lilly, Magical Sisters LuluttoLilly S01 2026 [21of24Ew0]=check"
+        )
+        season.mkdir()
+        for episode in range(1, 22):
+            path = season / f"[ASW] Mahou no Shimai Lulutto Lilly - {episode:02d} [1080p HEVC].mkv"
+            path.write_bytes(bytes([episode]) * 100)
+        infos: list[dict[str, object]] = []
+        files_by_hash: dict[str, dict[str, object]] = {}
+        for episode in (22, 23):
+            torrent_hash = f"lulutto-e{episode}"
+            source = qbt_root / f"Magical.Sisters.LuluttoLilly.S01E{episode:02d}.mkv"
+            source.write_bytes(bytes([episode]) * 120)
+            infos.append({
+                "hash": torrent_hash,
+                "name": f"Magical Sisters LuluttoLilly S01E{episode:02d}",
+                "progress": 1,
+                "amount_left": 0,
+                "save_path": str(qbt_root),
+                "content_path": str(source),
+            })
+            files_by_hash[torrent_hash] = {
+                "name": source.name, "size": source.stat().st_size, "priority": 1,
+            }
+
+        class LuluttoQbt:
+            @staticmethod
+            def info(_torrent_hash: str | None = None) -> list[dict[str, object]]:
+                if _torrent_hash is None:
+                    return infos
+                return [row for row in infos if row["hash"] == _torrent_hash]
+
+            @staticmethod
+            def files(torrent_hash: str) -> list[dict[str, object]]:
+                return [files_by_hash[torrent_hash]]
+
+        old_roots = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        old_rule_for = MODULE.rule_for
+        old_load_library_index = MODULE.load_library_index
+        old_integrity = MODULE.verify_media_integrity
+        old_alias_rows = MODULE.manual_alias_rows
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = final_root, staging_root
+        MODULE.rule_for = lambda _client, info, _source: MODULE.Rule(
+            "lulutto_lilly_s01", "anime_episode", staging_root,
+            "Mahou no Shimai Lulutto Lilly, Magical Sisters LuluttoLilly",
+            ("Mahou no Shimai Lulutto Lilly", "Magical Sisters LuluttoLilly"),
+            1, int(str(info["name"])[-2:]), year=2026, total=24,
+        )
+        MODULE.load_library_index = lambda _infos: 0
+        MODULE.verify_media_integrity = MODULE.sha256_file
+        MODULE.manual_alias_rows = lambda: []
+        MODULE.reset_library_index()
+        try:
+            planned = MODULE.build_plan(LuluttoQbt())
+            assert len(planned) == 2, planned
+            destinations = {row["destination_dir"] for row in planned}
+            assert len(destinations) == 1, [row["destination_dir"] for row in planned]
+            destination = Path(next(iter(destinations)))
+            assert destination.name.endswith("S01 2026 [23of24Ew0]=check"), destination
+            merging = [row for row in planned if row["merge_plan"]]
+            assert len(merging) == 1, [(row["qbt_name"], row["merge_count"]) for row in planned]
+            assert merging[0]["merge_count"] == "21", merging[0]
+            assert len(merging[0]["merge_plan"].split("|")) == 21, merging[0]
+            for row in planned:
+                if row is not merging[0]:
+                    assert not row["rename_from"] and not row["merge_sources"], row
+                    assert row["merge_count"] == "0", row
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_roots
+            MODULE.rule_for = old_rule_for
+            MODULE.load_library_index = old_load_library_index
+            MODULE.verify_media_integrity = old_integrity
+            MODULE.manual_alias_rows = old_alias_rows
+            MODULE.reset_library_index()
+            MODULE.existing_season_folders.cache_clear()
+
     print("PASS Kusuriya alias/numbering, title routing, coverage markers and explicit qB hash selection")
 
 

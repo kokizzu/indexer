@@ -2587,7 +2587,7 @@ def english_subtitle_status(path: Path) -> bool | None:
 
 def choose_episode_keeper(
     source_group: str, source_size: int, existing: list[Path], source_name: str = "",
-    source_path: Path | None = None,
+    source_path: Path | None = None, *, judas_expanded_title: bool = True,
 ) -> tuple[str, Path | None, list[Path]]:
     """Choose a canonical copy and return all existing files that should lose."""
     source_edition = release_edition_status(source_name)
@@ -2606,6 +2606,13 @@ def choose_episode_keeper(
         pool = preferred_uncensored or explicitly_uncensored
         keeper = min(pool, key=lambda path: (path.stat().st_size, str(path).casefold()))
         return "existing", keeper, []
+
+    if source_group == "Judas" and existing and not judas_expanded_title:
+        preferred_existing = [
+            path for path in existing if group_of(path.name) in NON_JUDAS_PREFERRED
+        ]
+        keeper, _ = choose_existing_episode_keeper(preferred_existing or existing)
+        return "existing", keeper, [path for path in existing if path != keeper]
 
     original_existing = list(existing)
     source_subtitles = english_subtitle_status(source_path) if source_path is not None else None
@@ -2737,6 +2744,14 @@ def choose_existing_episode_keeper(existing: list[Path]) -> tuple[Path, list[Pat
     candidates = preferred or group_winners
     keeper = min(candidates, key=lambda path: (path.stat().st_size, str(path).casefold()))
     return keeper, [path for path in existing if path != keeper]
+
+
+def judas_has_expanded_title(name: str, aliases: Iterable[str]) -> bool:
+    normalized_name = norm(name)
+    return any(
+        len(alias_key := norm(alias)) >= 12 and alias_key in normalized_name
+        for alias in aliases
+    )
 
 
 def episode_rule_title_keys(rule: Rule) -> frozenset[str]:
@@ -3303,11 +3318,20 @@ def destination_for(
         episode_set(old, rule.season, rule.aliases) if old else set()
     )
     all_eps = existing_eps | {rule.episode} | (additional_episodes or set())
-    target_root = (
-        ANIME_STAGING
-        if rule.kind == "anime_episode"
-        else old.parent if old else rule.root
+    completed_final_duplicate = (
+        rule.kind == "anime_episode"
+        and old is not None
+        and old.parent == ANIME_FINAL
+        and rule.episode in existing_eps
+        and all_eps == existing_eps
+        and re.search(r"\[\d+Ew[A-Za-z0-9]+\]", old.name, flags=re.IGNORECASE) is not None
     )
+    if completed_final_duplicate:
+        target_root = ANIME_FINAL
+    elif rule.kind == "anime_episode":
+        target_root = ANIME_STAGING
+    else:
+        target_root = old.parent if old else rule.root
     year = rule.year
     if old:
         season_markers = list(re.finditer(rf"\sS0*{rule.season}(?=\D|$)", old.name, re.IGNORECASE))
@@ -3490,6 +3514,7 @@ def row_base(info: dict[str, Any], source: Path | None) -> dict[str, str]:
 
 def coalesce_new_episode_destinations(
     planned: list[tuple[dict[str, str], Rule, Path]],
+    managed_paths: list[Path] | None = None,
 ) -> None:
     groups: dict[
         tuple[str, str, str, int, int | None, int | None],
@@ -3502,9 +3527,6 @@ def coalesce_new_episode_destinations(
             or rule.kind not in {"anime_episode", "live_action_episode"}
             or rule.season is None
             or rule.episode is None
-            or row.get("rename_from")
-            or row.get("merge_sources")
-            or row.get("merge_plan")
         ):
             continue
         identity = (
@@ -3521,18 +3543,90 @@ def coalesce_new_episode_destinations(
         episodes = [rule.episode for _, rule, _ in group]
         if len(group) < 2 or len(set(episodes)) != len(episodes):
             continue
-        if len({row.get("destination_dir") for row, _, _ in group}) < 2:
+        merge_signatures = {
+            (row.get("rename_from") or "", row.get("merge_sources") or "")
+            for row, _, _ in group
+        }
+        if len(merge_signatures) != 1:
+            for row, _, _ in group:
+                row["status"] = "review"
+                row["reason"] = (
+                    "review required: same-season qB episodes resolve to different existing-folder merge plans"
+                )
             continue
+
         _, first_rule, first_source = group[0]
         additional = set(episodes) - {first_rule.episode}
-        target, _, rename_from, _, merge_sources = destination_for(
+        target, _, _, _, _ = destination_for(
             first_rule, first_source, additional_episodes=additional,
         )
-        if rename_from is not None or merge_sources:
+
+        rename_from_text, merge_sources_text = next(iter(merge_signatures))
+        merge_sources = list(dict.fromkeys(filter(None, merge_sources_text.split(";"))))
+        merge_plan: list[str] = []
+        merge_count = 0
+        merge_bytes = 0
+        merge_losers: list[Path] = []
+        if merge_sources:
+            merge_plan, conflicts, merge_count, merge_bytes, merge_losers = build_merge_plan(
+                [Path(item) for item in merge_sources],
+                target,
+                managed_paths or [],
+                first_rule,
+                Path(rename_from_text) if rename_from_text else target,
+            )
+            if conflicts:
+                for row, _, _ in group:
+                    row["status"] = "review"
+                    row["reason"] = "review required: " + "; ".join(conflicts[:8])
+                continue
+
+        frozen_cleanup: dict[str, dict[str, Any]] = {}
+        cleanup_conflict = False
+        for row, _, _ in group:
+            for entry in cleanup_entries(row.get("cleanup_extras", "[]")):
+                path = str(entry["path"])
+                previous = frozen_cleanup.get(path)
+                if previous is not None and (
+                    previous.get("size") != entry.get("size")
+                    or previous.get("sha256") != entry.get("sha256")
+                ):
+                    cleanup_conflict = True
+                    break
+                frozen_cleanup[path] = entry
+            if cleanup_conflict:
+                break
+        for path in merge_losers:
+            entry = json.loads(cleanup_snapshot([path]))
+            if not entry:
+                cleanup_conflict = True
+                break
+            previous = frozen_cleanup.get(str(entry[0]["path"]))
+            if previous is not None and (
+                previous.get("size") != entry[0].get("size")
+                or previous.get("sha256") != entry[0].get("sha256")
+            ):
+                cleanup_conflict = True
+                break
+            frozen_cleanup[str(entry[0]["path"])] = entry[0]
+        if cleanup_conflict:
+            for row, _, _ in group:
+                row["status"] = "review"
+                row["reason"] = "review required: grouped qB episodes have conflicting duplicate-cleanup snapshots"
             continue
-        for row, rule, source in group:
+
+        ordered_cleanup = [frozen_cleanup[path] for path in sorted(frozen_cleanup, key=str.casefold)]
+        for index, (row, rule, source) in enumerate(group):
             row["destination_dir"] = str(target)
             row["destination"] = str(target / source.name)
+            row["rename_from"] = rename_from_text if index == 0 else ""
+            row["merge_sources"] = ";".join(merge_sources) if index == 0 else ""
+            row["merge_plan"] = "|".join(merge_plan) if index == 0 else ""
+            row["merge_count"] = str(merge_count if index == 0 else 0)
+            row["merge_bytes"] = str(merge_bytes if index == 0 else 0)
+            row["cleanup_extras"] = (
+                json.dumps(ordered_cleanup, separators=(",", ":")) if index == 0 else "[]"
+            )
             row["reason"] = (
                 f"qB complete; grouped {len(group)} unique episodes for "
                 f"{rule.display} S{rule.season:02d} into one season directory"
@@ -3920,7 +4014,14 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
                 ]
                 source_group = group_of(source.name)
                 winner, winner_path, losers = choose_episode_keeper(
-                    source_group, source.stat().st_size, existing, source.name, source_path=source
+                    source_group,
+                    source.stat().st_size,
+                    existing,
+                    source.name,
+                    source_path=source,
+                    judas_expanded_title=judas_has_expanded_title(
+                        f"{info.get('name') or ''} {source.name}", rule.aliases,
+                    ),
                 )
                 managed_losers = [path for path in losers if path in managed_paths]
                 cleanup_extras = [path for path in losers if path not in managed_paths]
@@ -3938,6 +4039,12 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
                     row["cleanup_path"] = str(winner_path)
                     row["cleanup_size"] = str(winner_path.stat().st_size)
                     row["cleanup_extras"] = cleanup_snapshot(cleanup_extras)
+                    if not rename_from and not merge_sources:
+                        row["rename_from"] = ""
+                        row["merge_sources"] = ""
+                        row["merge_plan"] = ""
+                        row["merge_count"] = "0"
+                        row["merge_bytes"] = "0"
                     row["reason"] = f"duplicate loses to {winner_path.name}; remove larger/nonpreferred copies"
                     if managed_losers:
                         row["reason"] += "; other qB-managed duplicate(s) remain separately tracked"
@@ -4040,7 +4147,7 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
         except (OSError, ValueError) as exc:
             row["reason"] = f"review required: {exc}"
             rows.append(row)
-    coalesce_new_episode_destinations(planned_episode_rows)
+    coalesce_new_episode_destinations(planned_episode_rows, managed_paths)
     return rows
 
 
