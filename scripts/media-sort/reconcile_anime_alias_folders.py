@@ -490,10 +490,18 @@ def apply() -> None:
             source, destination = Path(move["source"]), Path(move["destination"])
             if move["source"] in record["completed_moves"]:
                 continue
-            if not source.is_file() or destination.exists() or file_hash(source) != move["sha256"]:
-                raise ValueError(f"move no longer matches frozen plan: {source} -> {destination}")
             sorter.preflight_media_paths([source, destination], True)
-            source.rename(destination)
+            with PinnedPaths([source, destination], write=True) as pinned:
+                pinned_source = pinned.resolve(source)
+                pinned_destination = pinned.resolve(destination)
+                if (
+                    not pinned_source.is_file()
+                    or pinned_destination.exists()
+                    or file_hash(pinned_source) != move["sha256"]
+                ):
+                    raise ValueError(f"move no longer matches frozen plan: {source} -> {destination}")
+                pinned_source.rename(pinned_destination)
+                pinned.recheck()
             record["completed_moves"].append(move["source"])
             atomic_json(PLAN, plan)
             print(f"MOVED\t{source}\t{destination}\t{move['sha256']}", flush=True)
@@ -501,27 +509,37 @@ def apply() -> None:
             path = Path(loser["path"])
             if loser["path"] in record["completed_deletes"]:
                 continue
-            if file_hash(path) != loser["sha256"]:
-                raise ValueError(f"duplicate changed since plan: {path}")
             sorter.preflight_media_paths([path], True)
-            path.unlink()
+            with PinnedPaths([path], write=True) as pinned:
+                pinned_path = pinned.resolve(path)
+                if not pinned_path.is_file() or file_hash(pinned_path) != loser["sha256"]:
+                    raise ValueError(f"duplicate changed since plan: {path}")
+                pinned_path.unlink()
+                pinned.recheck()
             record["completed_deletes"].append(loser["path"])
             atomic_json(PLAN, plan)
             print(f"DELETED VERIFIED DUPLICATE\t{path}\t{loser['size']} bytes\t{loser['sha256']}", flush=True)
         old, new = Path(record["canonical"]), Path(record["destination"])
         if old != new and not record["renamed"]:
-            if old.exists() and not new.exists():
-                sorter.preflight_media_paths([old, new], True)
-                old.rename(new)
-            elif not new.is_dir():
-                raise ValueError(f"renamed canonical season missing: {new}")
+            sorter.preflight_media_paths([old, new], True)
+            with PinnedPaths([old, new], write=True) as pinned:
+                old_pinned, new_pinned = pinned.resolve(old), pinned.resolve(new)
+                if old_pinned.exists() and not new_pinned.exists():
+                    old_pinned.rename(new_pinned)
+                elif not new_pinned.is_dir():
+                    raise ValueError(f"renamed canonical season missing: {new}")
+                pinned.recheck()
             record["renamed"] = True
             atomic_json(PLAN, plan)
         source = Path(record["source"])
         if source.exists() and not record["source_removed"]:
-            if any(source.iterdir()):
-                raise ValueError(f"source alias still contains files; preserved: {source}")
-            source.rmdir()
+            sorter.preflight_media_paths([source], True)
+            with PinnedPaths([source], write=True) as pinned:
+                pinned_source = pinned.resolve(source)
+                if any(pinned_source.iterdir()):
+                    raise ValueError(f"source alias still contains files; preserved: {source}")
+                pinned_source.rmdir()
+                pinned.recheck()
             record["source_removed"] = True
             atomic_json(PLAN, plan)
         elif not source.exists() and not record["source_removed"]:

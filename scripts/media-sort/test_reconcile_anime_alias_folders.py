@@ -197,6 +197,41 @@ def main() -> None:
         assert [Path(item["path"]).name for item in prince_plan["keepers"] if item["episode"] == 13] == [
             "[SubsPlease] Prince of Tennis II - 13 (480p).mkv"
         ]
+        prince_plan["verified_keepers"] = {
+            item["path"]: item["sha256"] for item in prince_plan["keepers"]
+        }
+        old_plan_path = MODULE.PLAN
+        old_qbt_client = MODULE.sorter.QbtClient
+        prince_apply_plan = root / "prince-apply-plan.json"
+
+        class EmptyQbtClient:
+            def info(self):
+                return []
+
+        try:
+            MODULE.PLAN = prince_apply_plan
+            MODULE.sorter.QbtClient = EmptyQbtClient
+            MODULE.atomic_json(
+                prince_apply_plan,
+                {"version": 1, "verified_keepers": prince_plan["verified_keepers"], "records": [prince_plan]},
+            )
+            PIN_CALLS.clear()
+            MODULE.apply()
+            assert not prince_source.exists()
+            assert not prince_canonical.exists()
+            assert len(list(MODULE.sorter.iter_videos(Path(prince_plan["destination"])))) == 13
+            assert (
+                [
+                    prince_source / "[ASW] Prince of Tennis II - 12 [1080p].mkv",
+                    prince_canonical / "[ASW] Prince of Tennis II - 12 [1080p].mkv",
+                ],
+                True,
+            ) in PIN_CALLS
+            assert ([prince_canonical, Path(prince_plan["destination"])], True) in PIN_CALLS
+            assert ([prince_source], True) in PIN_CALLS
+        finally:
+            MODULE.PLAN = old_plan_path
+            MODULE.sorter.QbtClient = old_qbt_client
 
         short_judas = root / "[Judas] Tensei Kizoku - S03E12.mkv"
         eligible = root / "[Judas] Tensei Kizoku Kantei Skill de Nariagaru As a Reincarnated Aristocrat Ill Use My Appraisal Skill to Rise in the World S03E12.mkv"
