@@ -38,7 +38,7 @@ var (
 	splitterRe     = regexp.MustCompile(`[._]+`)
 	episodicStemRe = regexp.MustCompile(`(?i)^(?P<title>.+?)[ .]S(?P<season>\d{2,4})(?P<episodes>E\d{2,4}(?:(?:E|-)\d{2,4})*)(?P<rest>[ .].+)?$`)
 	prefixNoiseRe  = regexp.MustCompile(`^(?:www\.UIndex\.org|www\.Torrenting\.com|WWW\.SCENETIME\.COM)\s+-\s+`)
-	sortedReadyRe  = regexp.MustCompile(`\[[^\]]*of_w\d+\](?:=missing[\d,\-]+)?$`)
+	sortedReadyRe  = regexp.MustCompile(`\[[^\]]*(?:of_w\d+|\d+Ew(?:\d+|[EXD]))\](?:=missing[\d,\-]+)?$`)
 )
 
 const manageHistoryTimeLayout = "2006-01-02 15:04:05.999"

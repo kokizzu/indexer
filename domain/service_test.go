@@ -65,20 +65,20 @@ func TestSuggestPathFromEpisodeFiles(t *testing.T) {
 	}
 }
 
-func TestValidateSortedMoveRequiresFinalOfPattern(t *testing.T) {
+func TestValidateSortedMoveAcceptsCompletedAndStagingMarkers(t *testing.T) {
 	root := t.TempDir()
 	sorted := filepath.Join(root, "sorted")
 	if err := os.MkdirAll(sorted, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	dom := New(conf.Config{SortedRoots: []string{sorted}})
-	err := dom.ValidateSortedMove(filepath.Join(root, "Show Name S01 [12Ew0]"), sorted)
-	if err == nil {
-		t.Fatal("expected validation error for Ew form")
+	for _, name := range []string{"Show Name S01 [12Ew0]", "Show Name S01 [1-12of_w0]"} {
+		if err := dom.ValidateSortedMove(filepath.Join(root, name), sorted); err != nil {
+			t.Errorf("unexpected error for sorted marker %q: %v", name, err)
+		}
 	}
-	err = dom.ValidateSortedMove(filepath.Join(root, "Show Name S01 [12of_w0]"), sorted)
-	if err != nil {
-		t.Fatalf("unexpected error for final sorted form: %v", err)
+	if err := dom.ValidateSortedMove(filepath.Join(root, "Show Name S01"), sorted); err == nil {
+		t.Fatal("expected validation error for folder without a sorted marker")
 	}
 }
 
