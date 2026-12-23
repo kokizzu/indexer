@@ -1337,6 +1337,23 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
     lower = name.lower()
     parsed = parse_season_episode(name)
 
+    if client is not None and norm(name) == norm(
+        "[Tanoshi] Robot Girls Z 01-09 [BD 1080p Hi10P FLAC]"
+    ):
+        details = robot_girls_z_grouped_route_details(client, info, source)
+        if details["eligible"]:
+            return Rule(
+                "robot_girls_z_s01_grouped_batch",
+                "anime_batch",
+                ANIME_FINAL,
+                "Robot Girls Z, Robotto Garuzu Zetto",
+                ("Robot Girls Z", "Robotto Garuzu Zetto"),
+                1,
+                9,
+                year=2014,
+                total=9,
+            )
+
     if client is not None and "robotgirlszspecials" in norm(name):
         entries = qbt_video_entries(client, info)
         specials = [
@@ -2170,6 +2187,169 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
     if existing_library is not None:
         return existing_library
     return None
+
+
+def robot_girls_z_group_range(name: str) -> tuple[int, int] | None:
+    normalized = norm(Path(name).stem)
+    if "robotgirlsz" not in normalized or any(
+        marker in normalized for marker in ("robotgirlszplus", "robotgirlszspecials")
+    ):
+        return None
+    stem = Path(name).stem
+    match = re.search(r"\(\s*0*(\d{1,2})\s*[-–—]\s*0*(\d{1,2})\s*\)", stem)
+    if match is None:
+        match = re.search(
+            r"\s[-–—]\s*0*(\d{1,2})v\d+\s[-–—]\s*0*(\d{1,2})v\d+\s[-–—]\s*batch\b",
+            stem,
+            flags=re.IGNORECASE,
+        )
+    if match is None:
+        return None
+    first, last = int(match.group(1)), int(match.group(2))
+    return (first, last) if (first, last) in {(1, 3), (4, 6), (7, 9)} else None
+
+
+def robot_girls_z_legacy_root(source: Path) -> Path | None:
+    for parent in source.parents:
+        if parent.parent == ANIME_STAGING:
+            return parent
+    return None
+
+
+def robot_girls_z_existing_batch_file(
+    legacy: Path, content: Path, torrent_hash: str | None = None,
+) -> Path | None:
+    details = robot_girls_z_existing_batch_details(legacy, content, torrent_hash)
+    if details["eligible"]:
+        return Path(str(details["existing_batch"]))
+    return None
+
+
+def robot_girls_z_existing_batch_details(
+    legacy: Path, content: Path, torrent_hash: str | None = None,
+) -> dict[str, Any]:
+    outside_files = [
+        path for path in iter_videos(legacy)
+        if not path_under(path, content)
+    ]
+    existing = outside_files[0] if len(outside_files) == 1 else None
+    qbt_wrapper = content.name
+    try:
+        children = list(legacy.iterdir())
+    except OSError:
+        children = []
+    partfiles = [
+        child for child in children
+        if child.is_file() and re.fullmatch(r"\.?[0-9a-f]{40}\.parts", child.name)
+    ]
+    expected_names = {existing.name, qbt_wrapper} if existing is not None else set()
+    if partfiles:
+        expected_names.add(partfiles[0].name)
+    content_videos = list(iter_videos(content))
+    content_spans = {robot_girls_z_group_range(path.name) for path in content_videos}
+    checks = {
+        "legacy_is_regular_dir": not legacy.is_symlink() and legacy.is_dir(),
+        "content_is_regular_dir": not content.is_symlink() and content.is_dir(),
+        "content_under_legacy": under_root(content, legacy),
+        "one_video_outside_content": len(outside_files) == 1,
+        "existing_file_is_01_03_deadfish": existing is not None
+        and robot_girls_z_group_range(existing.name) == (1, 3)
+        and "deadfish" in norm(existing.name),
+        "partfile_count_safe": len(partfiles) <= 1,
+        "partfile_not_symlink": all(not path.is_symlink() for path in partfiles),
+        "partfile_matches_hash": not torrent_hash or not partfiles
+        or partfiles[0].name in {f"{torrent_hash}.parts", f".{torrent_hash}.parts"},
+        "children_are_expected": bool(expected_names)
+        and not any(child.is_symlink() for child in children)
+        and {child.name for child in children} == expected_names,
+        "two_qbt_grouped_videos": len(content_videos) == 2,
+        "qbt_spans_are_04_06_and_07_09": content_spans == {(4, 6), (7, 9)},
+        "qbt_videos_not_symlinks": all(not path.is_symlink() for path in content_videos),
+    }
+    return {
+        "eligible": all(checks.values()),
+        "checks": checks,
+        "outside_videos": [str(path) for path in outside_files],
+        "content_videos": [
+            {"path": str(path), "span": robot_girls_z_group_range(path.name)}
+            for path in content_videos
+        ],
+        "children": sorted(child.name for child in children),
+        "expected_children": sorted(expected_names),
+        "existing_batch": str(existing) if existing is not None else "",
+    }
+
+
+def robot_girls_z_grouped_route_details(
+    client: QbtClient, info: dict[str, Any], source: Path,
+) -> dict[str, Any]:
+    try:
+        entries = client.files(str(info.get("hash") or ""))
+    except QbtError:
+        entries = []
+    video_entries = [
+        entry for entry in entries
+        if Path(str(entry.get("name") or "")).suffix.lower() in VIDEO_EXTENSIONS
+    ]
+    spans = [
+        (robot_girls_z_group_range(str(entry.get("name") or "")), int(entry.get("priority", 1)))
+        for entry in video_entries
+    ]
+    selected_spans = {span for span, priority in spans if priority > 0}
+    skipped_spans = {span for span, priority in spans if priority <= 0}
+    selected_nonvideo = [
+        str(entry.get("name") or "") for entry in entries
+        if int(entry.get("priority", 1)) > 0
+        and Path(str(entry.get("name") or "")).suffix.lower() not in VIDEO_EXTENSIONS
+    ]
+    content = Path(str(info.get("content_path") or ""))
+    legacy = robot_girls_z_legacy_root(source)
+    existing_batch = (
+        robot_girls_z_existing_batch_file(
+            legacy, content, str(info.get("hash") or "").lower(),
+        )
+        if legacy is not None and content.is_dir()
+        else None
+    )
+    checks = {
+        "exact_title": norm(str(info.get("name") or source.name)) == norm(
+            "[Tanoshi] Robot Girls Z 01-09 [BD 1080p Hi10P FLAC]"
+        ),
+        "three_video_entries": len(video_entries) == 3,
+        "valid_spans": all(span is not None for span, _priority in spans),
+        "selected_spans": selected_spans == {(4, 6), (7, 9)},
+        "skipped_spans": skipped_spans == {(1, 3)},
+        "no_selected_nonvideo": not selected_nonvideo,
+        "legacy_root_found": legacy is not None,
+        "legacy_root_name": legacy is not None
+        and norm(legacy.name).startswith("robotgirlsz")
+        and "robotgirlszplus" not in norm(legacy.name)
+        and "robotgirlszspecials" not in norm(legacy.name),
+        "content_under_legacy": legacy is not None and under_root(content, legacy),
+        "existing_01_03_keeper": existing_batch is not None,
+    }
+    return {
+        "eligible": all(checks.values()),
+        "checks": checks,
+        "entries": [
+            {
+                "name": str(entry.get("name") or ""),
+                "priority": int(entry.get("priority", 1)),
+                "span": robot_girls_z_group_range(str(entry.get("name") or "")),
+            }
+            for entry in video_entries
+        ],
+        "selected_nonvideo": selected_nonvideo,
+        "legacy_root": str(legacy) if legacy is not None else "",
+        "existing_batch": str(existing_batch) if existing_batch is not None else "",
+        "keeper_details": (
+            robot_girls_z_existing_batch_details(
+                legacy, content, str(info.get("hash") or "").lower(),
+            )
+            if legacy is not None and content.is_dir()
+            else None
+        ),
+    }
 
 
 def complete(info: dict[str, Any]) -> bool:
@@ -3015,6 +3195,27 @@ def destination_for(
         target = rule.root / f"{rule.display} {suffix}"
         return target, target, old if old and old != target else None, set(), []
 
+    if rule.key == "robot_girls_z_s01_grouped_batch":
+        if source is None:
+            raise ValueError("Robot Girls Z grouped batch source is unresolved")
+        legacy = robot_girls_z_legacy_root(source)
+        if legacy is None or robot_girls_z_existing_batch_file(
+            legacy, source.parent,
+        ) is None:
+            raise ValueError("Robot Girls Z 01-03 keeper is not in its exact staging container")
+        matches = [
+            *matching_dirs(ANIME_FINAL, rule.aliases, None),
+            *matching_dirs(ANIME_STAGING, rule.aliases, None),
+        ]
+        if matches != [legacy]:
+            raise ValueError(
+                "Robot Girls Z has another title/season directory or its existing staging folder changed"
+            )
+        target = ANIME_FINAL / "Robot Girls Z, Robotto Garuzu Zetto S01 2014 [9Ew0]"
+        if target.exists():
+            raise ValueError(f"Robot Girls Z canonical target already exists: {target}")
+        return target, target, None, set(), [legacy]
+
     if rule.key == "robot_girls_z_specials":
         if source is None or not source.is_file() or len(source.parents) < 2:
             raise ValueError("Robot Girls Z Specials source file is unresolved")
@@ -3484,6 +3685,8 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
                     )
             if episode_batch:
                 manifest = qbt_batch_manifest(client, info, destination_dir)
+                for member in manifest:
+                    member["episode"] = episode_key_for_rule(Path(str(member["name"])), rule)
                 row["batch_members"] = json.dumps(manifest, separators=(",", ":"))
                 if (
                     destination_dir == Path(str(info.get("save_path") or ""))
@@ -3512,6 +3715,77 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
                     row["merge_sources"] = ";".join(
                         str(path) for path in existing_dirs if path != destination_dir
                     )
+                    if rule.key == "robot_girls_z_s01_grouped_batch":
+                        legacy_roots = [
+                            path for path in existing_dirs
+                            if path.parent == ANIME_STAGING
+                            and norm(path.name).startswith("robotgirlsz")
+                        ]
+                        content = Path(str(info.get("content_path") or ""))
+                        old_batch = (
+                            robot_girls_z_existing_batch_file(
+                                legacy_roots[0], content, row["hash"],
+                            )
+                            if len(legacy_roots) == 1
+                            else None
+                        )
+                        qbt_keepers = plan_qbt_batch_keepers(
+                            manifest, rule, [], row_managed_paths, destination_dir,
+                        )
+                        if (
+                            old_batch is None
+                            or qbt_keepers is None
+                            or (destination_dir / old_batch.name).exists()
+                        ):
+                            row["reason"] = (
+                                "review required: Robot Girls Z grouped batch or existing 01-03 keeper changed"
+                            )
+                            rows.append(row)
+                            continue
+                        keepers, _existing_losers, qbt_losers = qbt_keepers
+                        if qbt_losers:
+                            row["reason"] = (
+                                "review required: Robot Girls Z grouped batch has a duplicate keeper conflict"
+                            )
+                            rows.append(row)
+                            continue
+                        keepers.append({
+                            "episode": 1,
+                            "origin": "existing",
+                            "name": old_batch.name,
+                            "path": str(old_batch),
+                            "destination": str(destination_dir / old_batch.name),
+                            "size": old_batch.stat().st_size,
+                            "group": group_of(old_batch.name),
+                            "sha256": sha256_file(old_batch),
+                        })
+                        keepers.sort(key=lambda item: int(item["episode"]))
+                        partfiles = [
+                            legacy_roots[0] / f"{prefix}{row['hash']}.parts"
+                            for prefix in ("", ".")
+                            if (legacy_roots[0] / f"{prefix}{row['hash']}.parts").is_file()
+                        ]
+                        if len(partfiles) > 1 or any(path.is_symlink() for path in partfiles):
+                            row["reason"] = "review required: unexpected or duplicate Robot Girls Z qB partfile"
+                            rows.append(row)
+                            continue
+                        if partfiles:
+                            partfile = partfiles[0]
+                            append_cleanup_snapshot(row, [partfile])
+                        row["action"] = "merge_qbt_batch"
+                        row["status"] = "apply"
+                        row["batch_keeper_plan"] = json.dumps(keepers, separators=(",", ":"))
+                        row["batch_cleanup_dirs"] = json.dumps(
+                            batch_empty_directory_plan(legacy_roots, [old_batch]),
+                            separators=(",", ":"),
+                        )
+                        row["reason"] = (
+                            "exact Robot Girls Z 01-03/04-06/07-09 spans verified; retain the existing "
+                            "01-03 batch, move selected 04-09 through qB, then remove only the exact "
+                            "hash-named qB partfile"
+                        )
+                        rows.append(row)
+                        continue
                     batch_keeper_plan = plan_qbt_batch_duplicate_keepers(
                         manifest,
                         rule,
@@ -4008,6 +4282,9 @@ def merge_member_matches_rule(path: Path, rule: Rule) -> bool:
 
 
 def episode_key_for_rule(path: Path, rule: Rule) -> int | None:
+    if rule.key == "robot_girls_z_s01_grouped_batch":
+        span = robot_girls_z_group_range(path.name)
+        return span[0] if span is not None else None
     parsed = parse_season_episode(path.name)
     if parsed is not None:
         return parsed[1] if rule.season is None or parsed[0] == rule.season else None
@@ -4360,6 +4637,41 @@ def flatten_mixed_qbt_keepers(
     if qbt_has_hash(client, torrent_hash):
         raise ValueError(f"qB still manages mixed batch; flatten refused: {torrent_hash}")
     managed_paths = current_qbt_paths(client)
+    grouped: dict[Path, list[dict[str, Any]]] = {}
+    for receipt in receipts:
+        if receipt.get("origin") != "qbt":
+            continue
+        current = Path(str(receipt.get("path") or ""))
+        relative = current.relative_to(destination_dir)
+        if len(relative.parts) == 1:
+            continue
+        if len(relative.parts) != 2:
+            raise ValueError(f"mixed qB keeper has an unexpected nested path: {current}")
+        grouped.setdefault(current.parent, []).append(receipt)
+
+    for wrapper, members in grouped.items():
+        if wrapper.is_symlink() or not wrapper.is_dir():
+            if all(
+                not Path(str(item.get("path") or "")).exists()
+                and (destination_dir / Path(str(item.get("path") or "")).name).is_file()
+                for item in members
+            ):
+                continue
+            raise ValueError(f"mixed qB wrapper directory is missing or unsafe: {wrapper}")
+        if any(path_under(managed, wrapper) or path_under(wrapper, managed) for managed in managed_paths):
+            raise ValueError(f"mixed qB wrapper is still owned by another torrent: {wrapper}")
+        planned_children = {
+            Path(str(item.get("path") or "")).resolve()
+            for item in members
+            if Path(str(item.get("path") or "")).exists()
+        }
+        children = list(wrapper.iterdir())
+        if any(child.is_symlink() for child in children):
+            raise ValueError(f"mixed qB wrapper contains a symlink: {wrapper}")
+        actual_files = {child.resolve() for child in children if child.is_file()}
+        if actual_files != planned_children or any(child.is_dir() for child in children):
+            raise ValueError(f"mixed qB wrapper contains unplanned files: {wrapper}")
+
     flattened = 0
     for receipt in receipts:
         if receipt.get("origin") != "qbt":
@@ -4383,8 +4695,6 @@ def flatten_mixed_qbt_keepers(
                 flattened += 1
                 continue
             raise ValueError(f"mixed qB wrapper directory is missing or unsafe: {wrapper}")
-        if any(path_under(managed, wrapper) or path_under(wrapper, managed) for managed in managed_paths):
-            raise ValueError(f"mixed qB wrapper is still owned by another torrent: {wrapper}")
         if current.exists():
             if current.is_symlink() or not current.is_file() or current.stat().st_size != int(receipt["size"]):
                 raise ValueError(f"mixed qB keeper changed before flattening: {current}")
@@ -4392,9 +4702,6 @@ def flatten_mixed_qbt_keepers(
                 raise ValueError(f"mixed qB keeper failed pre-flatten verification: {current}")
             if target.exists():
                 raise FileExistsError(f"mixed qB flat destination is occupied: {target}")
-            children = list(wrapper.iterdir())
-            if any(child.is_symlink() for child in children) or {child.resolve() for child in children} != {current.resolve()}:
-                raise ValueError(f"mixed qB wrapper contains unplanned files: {wrapper}")
             current.rename(target)
         elif not target.is_file():
             raise FileNotFoundError(f"mixed qB keeper missing at wrapper and flat paths: {current}")
@@ -4404,12 +4711,46 @@ def flatten_mixed_qbt_keepers(
             or verify_media_integrity(target) != receipt.get("sha256")
         ):
             raise OSError(f"mixed qB keeper verification failed after flattening: {target}")
-        if wrapper.exists():
+        if wrapper.exists() and not any(wrapper.iterdir()):
             wrapper.rmdir()
         receipt["path"] = str(target)
         flattened += 1
         print(f"FLATTENED_MIXED_QBT_KEEPER\t{torrent_hash}\t{target}", flush=True)
     return flattened
+
+
+def remove_robot_girls_z_qbt_partfile(client: QbtClient, row: dict[str, str]) -> int:
+    entries = cleanup_entries(row.get("cleanup_extras", "[]"))
+    if not entries:
+        return 0
+    if len(entries) != 1:
+        raise ValueError("Robot Girls Z partfile cleanup plan is not singular")
+    entry = entries[0]
+    original = Path(str(entry["path"]))
+    expected_names = {f"{row['hash']}.parts", f".{row['hash']}.parts"}
+    roots = [Path(item) for item in filter(None, row.get("merge_sources", "").split(";"))]
+    destination_dir = Path(row["destination_dir"])
+    if (
+        original.name not in expected_names
+        or len(roots) != 1
+        or not path_under(original, roots[0])
+    ):
+        raise ValueError("Robot Girls Z cleanup is not the exact qB-owned hash partfile")
+    candidates = [original, destination_dir / original.name]
+    present = [path for path in candidates if path.exists()]
+    if len(present) > 1:
+        raise ValueError("Robot Girls Z qB partfile exists at both old and new paths")
+    if not present:
+        return 0
+    candidate = present[0]
+    if (
+        candidate.is_symlink()
+        or not candidate.is_file()
+        or candidate.stat().st_size != int(entry["size"])
+        or sha256_file(candidate) != entry["sha256"]
+    ):
+        raise ValueError(f"Robot Girls Z qB partfile changed before exact cleanup: {candidate}")
+    return len(delete_cleanup_entries(cleanup_snapshot([candidate]), client))
 
 
 def apply_qbt_batch_mixed(
@@ -4449,10 +4790,21 @@ def apply_qbt_batch_mixed(
     }
     keeper_by_episode = {int(item["episode"]): item for item in keepers}
     origins = {str(item.get("origin")) for item in keepers}
+    qbt_episodes = set(episode_by_name.values())
+    keeper_episodes = set(keeper_by_episode)
     if (
         invalid_members
         or len(extra_names) != len(planned) - len(episode_by_name)
-        or set(episode_by_name.values()) != set(keeper_by_episode)
+        or len(qbt_episodes) != len(episode_by_name)
+        or not qbt_episodes.issubset(keeper_episodes)
+        or any(
+            int(item["episode"]) not in qbt_episodes
+            and (
+                rule.key != "robot_girls_z_s01_grouped_batch"
+                or item.get("origin") != "existing"
+            )
+            for item in keepers
+        )
         or len(keeper_by_episode) != len(keepers)
         or not origins.issubset({"qbt", "existing"})
         or "qbt" not in origins
@@ -4466,10 +4818,11 @@ def apply_qbt_batch_mixed(
     for keeper in keepers:
         episode = int(keeper["episode"])
         member = next(
-            item for item in planned if episode_by_name.get(str(item["name"])) == episode
+            (item for item in planned if episode_by_name.get(str(item["name"])) == episode),
+            None,
         )
         if keeper.get("origin") == "qbt":
-            if Path(str(keeper.get("path") or "")) != Path(str(member["destination"])):
+            if member is None or Path(str(keeper.get("path") or "")) != Path(str(member["destination"])):
                 raise ValueError(f"qB keeper path changed for episode {episode}")
             continue
 
@@ -4483,7 +4836,10 @@ def apply_qbt_batch_mixed(
             or sha256_file(source) != digest
             or not digest
             or destination.parent != destination_dir
-            or (destination in qbt_destinations and destination != Path(str(member["destination"])))
+            or (
+                destination in qbt_destinations
+                and (member is None or destination != Path(str(member["destination"])))
+            )
             or (destination.exists() and destination != source)
             or any(path_under(managed, source) or path_under(source, managed) for managed in other_managed)
         ):
@@ -4600,15 +4956,24 @@ def apply_qbt_batch_mixed(
         path = Path(str(receipt["path"]))
         if verify_media_integrity(path) != receipt["sha256"]:
             raise OSError(f"final mixed keeper playback/hash verification failed: {path}")
-    removed_existing = delete_cleanup_entries(cleanup, client)
+    removed_partfile = 0
+    if rule.key == "robot_girls_z_s01_grouped_batch":
+        removed_partfile = remove_robot_girls_z_qbt_partfile(client, row)
+        removed_existing: list[Path] = []
+    else:
+        removed_existing = delete_cleanup_entries(cleanup, client)
     if row.get("merge_sources"):
         apply_merge_items("", row["merge_sources"])
+    if rule.key == "robot_girls_z_s01_grouped_batch" and any(
+        Path(item).exists() for item in filter(None, row.get("merge_sources", "").split(";"))
+    ):
+        raise OSError("Robot Girls Z staging directory contains an unplanned leftover after merge")
     if any(Path(path).exists() for path in cleanup_dirs):
         raise OSError("planned mixed batch alias directories remain after consolidation")
     print(
         f"MIXED_QBT_BATCH\t{row['hash']}\tkeepers={len(final_receipts)}"
         f"\tqbt_duplicates_removed={len(removed_qbt)}\texisting_duplicates_removed={len(removed_existing)}"
-        f"\tqbt_wrappers_flattened={flattened}",
+        f"\tqbt_wrappers_flattened={flattened}\tqbt_partfiles_removed={removed_partfile}",
         flush=True,
     )
     return final_receipts
@@ -5377,11 +5742,13 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
                 extra_names = set(planned_by_name) - keeper_names
                 extra_receipt_by_name = {str(item.get("name") or ""): item for item in extra_receipts}
                 qbt_loser_destinations = {
-                    str(planned_by_name[str(keeper["name"])]["destination"])
-                    for keeper in keepers
-                    if keeper.get("origin") == "existing"
-                    and Path(str(planned_by_name[str(keeper["name"])]["destination"]))
-                    != Path(str(keeper.get("destination") or ""))
+                    str(member["destination"])
+                    for member in planned
+                    if member.get("episode") is not None
+                    and int(member["episode"]) in keeper_by_episode
+                    and keeper_by_episode[int(member["episode"])].get("origin") == "existing"
+                    and Path(str(member["destination"]))
+                    != Path(str(keeper_by_episode[int(member["episode"])].get("destination") or ""))
                 }
                 ok = (
                     bool(planned)
@@ -5567,6 +5934,12 @@ def main(argv: list[str]) -> int:
                 print(f"qB torrent not found: {torrent_hash}", file=sys.stderr)
                 return 1
             row = matches[0]
+            source = source_for(client, row)
+            robot_girls_z_route = (
+                robot_girls_z_grouped_route_details(client, row, source)
+                if source is not None and "robotgirlsz" in norm(str(row.get("name") or ""))
+                else None
+            )
             print(json.dumps({
                 "hash": row.get("hash"),
                 "name": row.get("name"),
@@ -5583,6 +5956,7 @@ def main(argv: list[str]) -> int:
                     }
                     for item in client.files(torrent_hash)
                 ],
+                "robot_girls_z_route": robot_girls_z_route,
             }, ensure_ascii=False, indent=2))
             return 0
         except QbtError as exc:

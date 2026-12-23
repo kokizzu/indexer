@@ -500,6 +500,123 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp)
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        old_load_index = MODULE.load_library_index
+        old_verify = MODULE.verify_media_integrity
+        old_mount_preflight = MODULE.MEDIA_MOUNT_PREFLIGHT_ACTIVE
+        MODULE.ANIME_FINAL = base / "_as"
+        MODULE.ANIME_STAGING = base / "_as-new"
+        MODULE.ANIME_FINAL.mkdir()
+        MODULE.ANIME_STAGING.mkdir()
+        legacy = MODULE.ANIME_STAGING / "Robot Girls Z [1of_w0]"
+        legacy.mkdir()
+        old_batch = legacy / "[DeadFish] Robot Girls Z - 01v2 - 03v2 - Batch [720p][AAC].mp4"
+        old_batch.write_bytes(b"verified existing episodes 1-3")
+        partfile = legacy / f".{'b' * 40}.parts"
+        partfile.write_bytes(b"qB skipped-file part data")
+        torrent_name = "[Tanoshi] Robot Girls Z 01-09 [BD 1080p Hi10P FLAC]"
+        wrapper = legacy / torrent_name
+        wrapper.mkdir()
+        qbt_names = (
+            f"{torrent_name}/[Tanoshi] Robot Girls Z - 01 (1-3) [BD 1080p Hi10P FLAC].mkv",
+            f"{torrent_name}/[Tanoshi] Robot Girls Z - 02 (4-6) [BD 1080p Hi10P FLAC].mkv",
+            f"{torrent_name}/[Tanoshi] Robot Girls Z - 03 (7-9) [BD 1080p Hi10P FLAC].mkv",
+        )
+        qbt_sizes = (120, 125, 130)
+        qbt_entries = [
+            {"name": name, "size": size, "priority": 0 if index == 0 else 1}
+            for index, (name, size) in enumerate(zip(qbt_names, qbt_sizes))
+        ]
+        for entry in qbt_entries[1:]:
+            path = legacy / str(entry["name"])
+            path.write_bytes(bytes([len(path.name)]) * int(entry["size"]))
+
+        class RobotGirlsZBatchQbt:
+            def __init__(self) -> None:
+                self.save_path = legacy
+                self.content_path = wrapper
+                self.removed = False
+
+            def info(self, torrent_hash: str | None = None) -> list[dict[str, object]]:
+                if self.removed or torrent_hash not in (None, "b" * 40):
+                    return []
+                return [{
+                    "hash": "b" * 40,
+                    "name": torrent_name,
+                    "progress": 1,
+                    "amount_left": 0,
+                    "save_path": str(self.save_path),
+                    "content_path": str(self.content_path),
+                    "size": sum(qbt_sizes[1:]),
+                }]
+
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return qbt_entries
+
+            def set_location(self, _torrent_hash: str, location: Path) -> None:
+                location.mkdir(parents=True, exist_ok=True)
+                for entry in qbt_entries[1:]:
+                    relative = Path(str(entry["name"]))
+                    source_path = self.save_path / relative
+                    destination_path = location / relative
+                    destination_path.parent.mkdir(parents=True, exist_ok=True)
+                    source_path.rename(destination_path)
+                if self.content_path.is_dir() and not any(self.content_path.iterdir()):
+                    self.content_path.rmdir()
+                self.save_path = location
+                self.content_path = location / torrent_name
+
+            def delete(self, _torrent_hash: str, delete_files: bool) -> None:
+                assert delete_files is False
+                self.removed = True
+
+        try:
+            MODULE.load_library_index = lambda _infos: 0
+            MODULE.MEDIA_MOUNT_PREFLIGHT_ACTIVE = False
+            qbt = RobotGirlsZBatchQbt()
+            source = wrapper / Path(qbt_names[1]).name
+            route_details = MODULE.robot_girls_z_grouped_route_details(qbt, qbt.info()[0], source)
+            assert route_details["eligible"], route_details
+            rule = MODULE.rule_for(qbt, qbt.info()[0], source)
+            assert rule is not None, "the exact Robot Girls Z grouped batch did not classify"
+            assert rule.key == "robot_girls_z_s01_grouped_batch", rule
+            assert rule.kind == "anime_batch" and rule.total == 9 and rule.episode == 9, rule
+            planned = MODULE.build_plan(qbt)
+            assert len(planned) == 1 and planned[0]["status"] == "apply", planned
+            assert planned[0]["action"] == "merge_qbt_batch", planned[0]
+            target = Path(planned[0]["destination_dir"])
+            assert target == MODULE.ANIME_FINAL / "Robot Girls Z, Robotto Garuzu Zetto S01 2014 [9Ew0]", target
+            keepers = json.loads(planned[0]["batch_keeper_plan"])
+            assert [(item["episode"], item["origin"]) for item in keepers] == [
+                (1, "existing"), (4, "qbt"), (7, "qbt"),
+            ], keepers
+            assert json.loads(planned[0]["cleanup_extras"]) == [{
+                "path": str(partfile),
+                "size": partfile.stat().st_size,
+                "sha256": MODULE.sha256_file(partfile),
+            }]
+
+            MODULE.verify_media_integrity = MODULE.sha256_file
+            applied = MODULE.apply_rows(qbt, planned)
+            assert applied[0]["result"] == "merged_qbt_batch_and_qbt_removed", applied[0]
+            assert qbt.removed
+            assert {path.name for path in target.iterdir() if path.is_file()} == {
+                old_batch.name,
+                Path(qbt_names[1]).name,
+                Path(qbt_names[2]).name,
+            }
+            assert not legacy.exists(), f"old staging directory remains: {legacy}"
+            assert not partfile.exists(), f"qB partfile remains: {partfile}"
+            assert MODULE.verify_rows(qbt, planned, applied) == 0
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+            MODULE.load_library_index = old_load_index
+            MODULE.verify_media_integrity = old_verify
+            MODULE.MEDIA_MOUNT_PREFLIGHT_ACTIVE = old_mount_preflight
+
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
         old_final = MODULE.ANIME_FINAL
         MODULE.ANIME_FINAL = base / "_as"
         checked = MODULE.ANIME_FINAL / (
