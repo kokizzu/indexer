@@ -1337,6 +1337,31 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
     lower = name.lower()
     parsed = parse_season_episode(name)
 
+    if client is not None and "robotgirlszspecials" in norm(name):
+        entries = qbt_video_entries(client, info)
+        specials = [
+            match.group(1)
+            for entry in entries
+            if (match := re.search(
+                r"(?:^|[_ -])(\d{1,2}\.\d)(?=[_ .(\[]|$)",
+                Path(str(entry.get("name") or "")).name,
+                flags=re.IGNORECASE,
+            ))
+        ]
+        if len(entries) == 3 and sorted(specials) == ["3.5", "6.5", "9.5"]:
+            aliases = ("Robot Girls Z Specials", "Robotto Garuzu Zetto Specials")
+            return Rule(
+                "robot_girls_z_specials",
+                "anime_batch",
+                ANIME_FINAL,
+                ", ".join(aliases),
+                aliases,
+                1,
+                3,
+                year=2014,
+                total=3,
+            )
+
     if (
         client is not None
         and "zoku sayonara zetsubou sensei" in lower
@@ -2989,6 +3014,21 @@ def destination_for(
             suffix += "=big2reencode"
         target = rule.root / f"{rule.display} {suffix}"
         return target, target, old if old and old != target else None, set(), []
+
+    if rule.key == "robot_girls_z_specials":
+        if source is None or not source.is_file() or len(source.parents) < 2:
+            raise ValueError("Robot Girls Z Specials source file is unresolved")
+        current = source.parents[1]
+        if (
+            not under_root(current, ANIME_FINAL)
+            or not current.name.endswith("=check")
+            or norm("Robot Girls Z Specials") not in norm(current.name)
+        ):
+            raise ValueError("Robot Girls Z Specials is not under its exact checked _as folder")
+        target = current.with_name(current.name[:-len("=check")])
+        if target.exists():
+            raise ValueError(f"checked and unchecked Robot Girls Z Specials folders both exist: {target}")
+        return target, target, None, set(), []
 
     if rule.kind == "anime_batch":
         matches = matching_dirs(ANIME_FINAL, rule.aliases, rule.season)

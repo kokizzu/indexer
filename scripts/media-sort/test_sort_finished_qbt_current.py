@@ -498,6 +498,46 @@ def main() -> None:
         finally:
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
 
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        old_final = MODULE.ANIME_FINAL
+        MODULE.ANIME_FINAL = base / "_as"
+        checked = MODULE.ANIME_FINAL / (
+            "Robot Girls Z Specials, Robotto Garuzu Zetto Specials 2014 [3Ew0]=check"
+        )
+        batch = checked / "[Anonymous]_Robot_Girls_Z_specials"
+        batch.mkdir(parents=True)
+        entries = []
+        for episode in ("3.5", "6.5", "9.5"):
+            name = f"[Anonymous]_Robot_Girls_Z_-_{episode}_(BDRip_1920x1080_x264_FLAC).mkv"
+            path = batch / name
+            path.write_bytes(b"robot girls special")
+            entries.append({"name": f"{batch.name}/{name}", "size": path.stat().st_size, "priority": 1})
+
+        class RobotSpecialsQbt:
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return entries
+
+        info = {
+            "hash": "robot-specials",
+            "name": "Robot Girls Z specials",
+            "save_path": str(checked),
+            "content_path": str(batch),
+        }
+        try:
+            rule = MODULE.rule_for(RobotSpecialsQbt(), info, batch / Path(entries[0]["name"]).name)
+            assert rule is not None, "Robot Girls Z Specials batch did not classify"
+            assert rule.key == "robot_girls_z_specials", rule
+            assert rule.kind == "anime_batch" and rule.episode == 3 and rule.total == 3, rule
+            target, _, rename_from, _, merge_sources = MODULE.destination_for(
+                rule, batch / Path(entries[0]["name"]).name,
+            )
+            assert target == MODULE.ANIME_FINAL / checked.name.removesuffix("=check"), target
+            assert rename_from is None and merge_sources == [], (rename_from, merge_sources)
+        finally:
+            MODULE.ANIME_FINAL = old_final
+
     assert MODULE.global_anime_season_total("The Cold Sato-san is Only Sweet to Me S01E12", 1) == 12
     sato_display, sato_aliases = MODULE.known_anime_aliases("The Cold Sato-san is Only Sweet to Me S01E12")
     assert "Shiotaiou no Satou-san ga Ore ni dake Amai" in sato_aliases, (sato_display, sato_aliases)
