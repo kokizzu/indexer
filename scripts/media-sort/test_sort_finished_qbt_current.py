@@ -1599,6 +1599,24 @@ def main() -> None:
                     "megusta": cross_group_files[0],
                 }
 
+                short_judas = root / "[Judas] Sekamajo - S01E12.mkv"
+                preferred_asw = root / "[ASW] Sekai Saikyou no Majo - 12 [1080p].mkv"
+                short_judas.write_bytes(bytes(200))
+                preferred_asw.write_bytes(bytes(250))
+                sekamajo_infos = [
+                    ({"hash": "short-judas", "name": short_judas.name}, short_judas),
+                    ({"hash": "preferred-asw", "name": preferred_asw.name}, preferred_asw),
+                ]
+                MODULE.rule_for = lambda _client, _info, _path: MODULE.Rule(
+                    "sekamajo_s01", "anime_episode", root,
+                    "The World's Strongest Witch, Sekai Saikyou no Majo, Sekamajo",
+                    ("The World's Strongest Witch", "Sekai Saikyou no Majo, Hajimemashita", "Sekamajo"),
+                    1, 12, year=2026,
+                )
+                assert MODULE.qbt_episode_duplicate_losers(sekamajo_infos) == {
+                    "short-judas": preferred_asw,
+                }
+
                 unrelated_files = [
                     root / "[SubsPlease] Alpha Story - 01.mkv",
                     root / "[SubsPlease] Beta Story - 01.mkv",

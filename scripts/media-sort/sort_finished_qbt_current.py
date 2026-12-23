@@ -3065,13 +3065,20 @@ def qbt_episode_duplicate_losers(
     for members in grouped:
         if len(members) < 2:
             continue
-        playable: list[tuple[dict[str, Any], Path, str]] = []
-        for info, source, group, _, _, _ in members:
+        playable_members: list[tuple[dict[str, Any], Path, str, Rule]] = []
+        for info, source, group, rule, _, _ in members:
             try:
                 verify_media_integrity(source)
             except Exception:
                 continue
-            playable.append((info, source, group))
+            playable_members.append((info, source, group, rule))
+        # Judas is a preferred option for complete batches, but a single-episode
+        # Judas release must not displace an available ASW/SubsPlease/Trix copy.
+        if any(group in NON_JUDAS_PREFERRED for _, _, group, _ in playable_members):
+            playable_members = [
+                candidate for candidate in playable_members if candidate[2] != "Judas"
+            ]
+        playable = [candidate[:3] for candidate in playable_members]
         keeper_path = choose_qbt_episode_keeper(playable)
         if keeper_path is None:
             continue
