@@ -76,7 +76,11 @@ func TestValidateSortedMoveAcceptsCompletedAndStagingMarkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	dom := New(conf.Config{SortedRoots: []string{sorted}})
-	for _, name := range []string{"Show Name S01 [12Ew0]", "Show Name S01 [1-12of_w0]"} {
+	for _, name := range []string{
+		"Show Name S01 [12Ew0]",
+		"Show Name S01 [1-12of_w0]",
+		"Show Name OVA [2Ew0]=raw",
+	} {
 		if err := dom.ValidateSortedMove(filepath.Join(root, name), sorted); err != nil {
 			t.Errorf("unexpected error for sorted marker %q: %v", name, err)
 		}
