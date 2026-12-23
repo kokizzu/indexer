@@ -102,13 +102,7 @@ def _entry(path: Path, root: Path, *, is_file: bool) -> dict[str, Any]:
     return item
 
 
-def verify_english_srt(path: Path) -> bool:
-    if path.suffix.lower() != ".srt" or not path.is_file() or path.is_symlink():
-        return False
-    try:
-        text = path.read_text(encoding="utf-8-sig", errors="replace")
-    except OSError:
-        return False
+def verify_english_srt_text(text: str) -> bool:
     if not re.search(
         r"\d{2}:\d{2}:\d{2}[,.]\d{3}\s+-->\s+\d{2}:\d{2}:\d{2}[,.]\d{3}",
         text,
@@ -117,6 +111,16 @@ def verify_english_srt(path: Path) -> bool:
     words = re.findall(r"[a-z]+", text.lower())
     common = [word for word in words if word in ENGLISH_WORDS]
     return len(common) >= 5 and len(set(common)) >= 4
+
+
+def verify_english_srt(path: Path) -> bool:
+    if path.suffix.lower() != ".srt" or not path.is_file() or path.is_symlink():
+        return False
+    try:
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return False
+    return verify_english_srt_text(text)
 
 
 def make_plan(source: Path, subtitle: Path, qbt_paths: Iterable[Path]) -> dict[str, Any]:
