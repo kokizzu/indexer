@@ -1673,17 +1673,29 @@ def main() -> None:
             ({"hash": "small", "name": "Lets Make A Deal 2026 12 15 720p HEVC x265-MeGusta"}, small),
         ]
         original_integrity_check = MODULE.verify_media_integrity
+        original_english_status = MODULE.english_subtitle_status
         try:
-            MODULE.verify_media_integrity = lambda _path: "playable"
-            assert MODULE.qbt_episode_duplicate_losers(duplicate_infos) == {"large": small}
+            MODULE.english_subtitle_status = lambda _path: True
+            verification_calls: list[Path] = []
 
+            def record_playable(path: Path) -> str:
+                verification_calls.append(path)
+                return "playable"
+
+            MODULE.verify_media_integrity = record_playable
+            assert MODULE.qbt_episode_duplicate_losers(duplicate_infos) == {"large": small}
+            assert verification_calls == [small]
+
+            verification_calls.clear()
             def reject_smallest(path: Path) -> str:
+                verification_calls.append(path)
                 if path == small:
                     raise ValueError("known decode error")
                 return "playable"
 
             MODULE.verify_media_integrity = reject_smallest
             assert MODULE.qbt_episode_duplicate_losers(duplicate_infos) == {"small": large}
+            assert verification_calls == [small, large]
 
             physical_keeper = root / "[SubsPlease] Shared Story - 14 (480p).mkv"
             qbt_alias = root / "All.New.Traffic.Cops.S13E14.HDTV.x264-TORRENTGALAXY.mkv"
@@ -1784,6 +1796,23 @@ def main() -> None:
                     "asw": cross_group_files[0],
                     "megusta": cross_group_files[0],
                 }
+
+                unknown_group_files = [
+                    root / "Sample Series S01E02 1080p.mkv",
+                    root / "Sample Series S01E02 720p.mkv",
+                ]
+                for path, size in zip(unknown_group_files, (250, 100)):
+                    path.write_bytes(bytes(size))
+                unknown_group_infos = [
+                    ({"hash": "unknown-large", "name": unknown_group_files[0].name}, unknown_group_files[0]),
+                    ({"hash": "unknown-small", "name": unknown_group_files[1].name}, unknown_group_files[1]),
+                ]
+                verification_calls.clear()
+                MODULE.verify_media_integrity = record_playable
+                assert MODULE.qbt_episode_duplicate_losers(unknown_group_infos) == {
+                    "unknown-large": unknown_group_files[1],
+                }
+                assert verification_calls == unknown_group_files
 
                 short_judas = root / "[Judas] Sekamajo - S01E12.mkv"
                 preferred_asw = root / "[ASW] Sekai Saikyou no Majo - 12 [1080p].mkv"
@@ -1899,6 +1928,7 @@ def main() -> None:
                 MODULE.rule_for = original_rule_for
         finally:
             MODULE.verify_media_integrity = original_integrity_check
+            MODULE.english_subtitle_status = original_english_status
 
     occultic = Path(
         "/media/kyz/sea8TB/Downloads/Occultic;Nine/"

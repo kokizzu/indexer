@@ -3253,7 +3253,45 @@ def qbt_episode_duplicate_losers(
         if len(members) < 2:
             continue
         playable_members: list[tuple[dict[str, Any], Path, str, Rule]] = []
-        for info, source, group, rule, _, _ in members:
+        checked_paths: set[Path] = set()
+        group_names = {member[2] for member in members}
+        versions = {release_version(str(member[0].get("name") or member[1].name)) for member in members}
+        editions = {
+            release_edition_status(
+                f"{member[0].get('name') or ''} {member[1].stem} {member[1].parent.name}"
+            )
+            for member in members
+        }
+        comparable_groups = (len(group_names) == 1 and "Other" not in group_names) or (
+            group_names <= PREFERRED_GROUPS and "Judas" not in group_names
+        )
+        fast_keeper: Path | None = None
+        if comparable_groups and len(versions) == 1 and len(editions) == 1:
+            fast_keeper = choose_qbt_episode_keeper([
+                (member[0], member[1], member[2]) for member in members
+            ])
+        if fast_keeper is not None:
+            fast_member = next(member for member in members if member[1] == fast_keeper)
+            checked_paths.add(fast_keeper)
+            try:
+                verify_media_integrity(fast_keeper)
+            except Exception:
+                pass
+            else:
+                playable_members.append((fast_member[0], fast_keeper, fast_member[2], fast_member[3]))
+                # The remaining members cannot outrank a verified member when
+                # edition, revision and release-group ranking are uniform.
+                if english_subtitle_status(fast_keeper) is True:
+                    members_to_check = []
+                else:
+                    members_to_check = [member for member in members if member[1] != fast_keeper]
+            if not playable_members:
+                members_to_check = [member for member in members if member[1] != fast_keeper]
+        else:
+            members_to_check = members
+        for info, source, group, rule, _, _ in members_to_check:
+            if source in checked_paths:
+                continue
             try:
                 verify_media_integrity(source)
             except Exception:
