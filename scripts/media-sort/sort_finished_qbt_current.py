@@ -4447,6 +4447,15 @@ def result_rows_for_hash(path: Path, torrent_hash: str) -> list[dict[str, str]]:
     return [row for row in read_rows(path) if row.get("hash", "").lower() == wanted]
 
 
+def failed_result_rows(path: Path) -> list[dict[str, str]]:
+    if not has_state(path):
+        return []
+    return [
+        row for row in read_rows(path)
+        if row.get("result", "").strip().casefold() in {"error", "failed"}
+    ]
+
+
 def sorter_state_db(path: Path) -> Path:
     return path.parent / "sorter-state.sqlite"
 
@@ -6421,6 +6430,9 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[1] == "inspect-errors":
+        print(json.dumps(failed_result_rows(RESULTS), ensure_ascii=False, indent=2))
+        return 0
     if len(argv) == 3 and argv[1] == "inspect-results":
         matches = result_rows_for_hash(RESULTS, argv[2])
         if not matches:
@@ -6516,7 +6528,7 @@ def main(argv: list[str]) -> int:
         "flatten-mixed-selected",
     }:
         print(
-            "usage: sort_finished_qbt_current.py plan|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|inspect-hash HASH|inspect-path ABSOLUTE_PATH|inspect-title TITLE|inspect-results HASH",
+            "usage: sort_finished_qbt_current.py plan|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|inspect-hash HASH|inspect-path ABSOLUTE_PATH|inspect-title TITLE|inspect-results HASH|inspect-errors",
             file=sys.stderr,
         )
         return 2

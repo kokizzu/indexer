@@ -205,6 +205,13 @@ def main() -> None:
         MODULE.write_results(results, result_rows)
         assert MODULE.result_rows_for_hash(results, "a" * 40) == [result_rows[0]]
         assert MODULE.result_rows_for_hash(results, "c" * 40) == []
+        failed_rows = [
+            {"hash": "d" * 40, "result": "error", "detail": "cleanup target changed"},
+            {"hash": "e" * 40, "result": "moved_and_qbt_removed", "detail": "verified"},
+            {"hash": "f" * 40, "result": "failed", "detail": "verification failed"},
+        ]
+        MODULE.write_results(results, failed_rows)
+        assert MODULE.failed_result_rows(results) == [failed_rows[0], failed_rows[2]]
 
     indexed_root = Path("/not-mounted/_as")
     indexed_folder = indexed_root / "Indexed Show S01 [2of_w0]"
