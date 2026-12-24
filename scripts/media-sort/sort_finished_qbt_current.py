@@ -4071,9 +4071,35 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
                     if Path(str(item["destination"])).exists()
                 ]
                 if collisions:
-                    row["reason"] = "review required: batch destination already contains member(s): " + ", ".join(collisions[:8])
-                    rows.append(row)
-                    continue
+                    collision_set = set(collisions)
+                    keeper_by_episode = {
+                        int(item["episode"]): item
+                        for item in json.loads(row.get("batch_keeper_plan") or "[]")
+                    }
+                    collision_members = [
+                        item for item in json.loads(row["batch_members"])
+                        if str(item["destination"]) in collision_set
+                    ]
+                    safe_collisions = bool(collision_members) and all(
+                        item.get("episode") is not None
+                        and int(item["episode"]) in keeper_by_episode
+                        and keeper_by_episode[int(item["episode"])].get("origin") == "existing"
+                        and Path(str(keeper_by_episode[int(item["episode"])].get("destination") or ""))
+                        == Path(str(item["destination"]))
+                        and Path(str(item["destination"])).is_file()
+                        for item in collision_members
+                    )
+                    if safe_collisions:
+                        row["reason"] = (
+                            "batch has same-name qB losers for verified existing keepers; "
+                            "the apply stage will rename those qB members before moving"
+                        )
+                    else:
+                        row["status"] = "review"
+                        row["action"] = "review"
+                        row["reason"] = "review required: batch destination already contains member(s): " + ", ".join(collisions[:8])
+                        rows.append(row)
+                        continue
             elif destination.exists() and destination != source.parent:
                 existing_destination = destination / source.name
                 if existing_destination.exists() and existing_destination != source:
@@ -4082,6 +4108,8 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
                         row["action"] = "delete_qbt_duplicate"
                         row["status"] = "apply"
                         row["delete_files"] = "true"
+                        row["cleanup_path"] = str(existing_destination)
+                        row["cleanup_size"] = str(existing_destination.stat().st_size)
                         row["reason"] = "exact byte-identical single-file collision at canonical destination"
                         rows.append(row)
                         continue
@@ -4874,6 +4902,82 @@ def remove_robot_girls_z_qbt_partfile(client: QbtClient, row: dict[str, str]) ->
     return len(delete_cleanup_entries(cleanup_snapshot([candidate]), client))
 
 
+def rename_qbt_mixed_batch_collision_members(
+    client: QbtClient,
+    row: dict[str, str],
+    info: dict[str, Any],
+    planned: list[dict[str, Any]],
+    episode_by_name: dict[str, int | None],
+    keeper_by_episode: dict[int, dict[str, Any]],
+    destination_dir: Path,
+    rule: Rule,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    collisions = [
+        member
+        for member in planned
+        if episode_by_name.get(str(member["name"])) is not None
+        and keeper_by_episode[int(episode_by_name[str(member["name"])])].get("origin") == "existing"
+        and Path(str(member["destination"]))
+        == Path(str(keeper_by_episode[int(episode_by_name[str(member["name"])])].get("destination") or ""))
+        and Path(str(member["destination"])).is_file()
+    ]
+    if not collisions:
+        return planned, info
+
+    save_path = Path(str(info.get("save_path") or ""))
+    if not save_path.is_absolute():
+        raise ValueError("qB save path is unresolved while protecting mixed-batch keepers")
+    renamed_names: dict[str, str] = {}
+    for member in collisions:
+        source = Path(str(member["source"]))
+        try:
+            relative = source.relative_to(save_path)
+        except ValueError as exc:
+            raise ValueError(f"qB mixed-batch loser is outside its save path: {source}") from exc
+        if relative.as_posix() != str(member["name"]):
+            raise ValueError(f"qB mixed-batch member path changed before collision rename: {source}")
+        new_relative = relative.with_name(
+            f"{relative.stem}.qbt-duplicate-{row['hash'][:8]}{relative.suffix}"
+        )
+        new_source = save_path / new_relative
+        new_destination = destination_dir / new_relative
+        if new_source.exists() or new_destination.exists():
+            raise FileExistsError(f"qB mixed-batch collision staging name is occupied: {new_source}")
+        client.rename_file(row["hash"], relative.as_posix(), new_relative.as_posix())
+        renamed_names[str(member["name"])] = new_relative.as_posix()
+        print(
+            f"QBT_RENAMED_MIXED_BATCH_LOSER\t{row['hash']}\t{relative.as_posix()}\t{new_relative.as_posix()}",
+            flush=True,
+        )
+
+    deadline = time.monotonic() + 30
+    latest: dict[str, Any] | None = None
+    renamed_manifest: list[dict[str, Any]] = []
+    while time.monotonic() < deadline:
+        latest = qbt_info_by_hash(client, row["hash"])
+        if latest is not None:
+            try:
+                renamed_manifest = qbt_batch_manifest(client, latest, destination_dir)
+            except (OSError, QbtError, ValueError):
+                renamed_manifest = []
+            names = {str(item["name"]) for item in renamed_manifest}
+            if all(new_name in names for new_name in renamed_names.values()) and all(
+                old_name not in names for old_name in renamed_names
+            ):
+                break
+        time.sleep(1)
+    names = {str(item["name"]) for item in renamed_manifest}
+    if latest is None or not renamed_manifest or not all(
+        new_name in names for new_name in renamed_names.values()
+    ) or any(old_name in names for old_name in renamed_names):
+        raise QbtError("qB mixed-batch duplicate filename rename did not verify")
+    print(
+        f"QBT_MIXED_BATCH_COLLISIONS_STAGED\t{row['hash']}\tcount={len(renamed_names)}",
+        flush=True,
+    )
+    return renamed_manifest, latest
+
+
 def apply_qbt_batch_mixed(
     client: QbtClient, row: dict[str, str], info: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -4995,13 +5099,30 @@ def apply_qbt_batch_mixed(
         if not files.issubset(removable_existing):
             raise ValueError(f"mixed batch cleanup directory contains an unplanned file: {directory}")
 
+    planned, info = rename_qbt_mixed_batch_collision_members(
+        client, row, info, planned, episode_by_name, keeper_by_episode, destination_dir, rule,
+    )
+    episode_by_name = {
+        str(item["name"]): episode_key_for_rule(Path(str(item["name"])), rule)
+        for item in planned
+    }
+    extra_names = {
+        name for name, episode in episode_by_name.items()
+        if episode is None and is_numbered_batch_extra(name)
+    }
+    episode_by_name = {
+        name: episode for name, episode in episode_by_name.items() if episode is not None
+    }
+
     qbt_keeper_names = {
         name for name, episode in episode_by_name.items()
         if keeper_by_episode[int(episode)].get("origin") == "qbt"
     }
     qbt_keeper_names.update(extra_names)
+    move_row = dict(row)
+    move_row["batch_members"] = json.dumps(planned, separators=(",", ":"))
     qbt_receipts = apply_qbt_batch_move(
-        client, row, info, verify_names=qbt_keeper_names,
+        client, move_row, info, verify_names=qbt_keeper_names,
     )
     qbt_receipt_by_name = {str(item["name"]): item for item in qbt_receipts}
 

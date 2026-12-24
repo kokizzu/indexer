@@ -2761,6 +2761,178 @@ def main() -> None:
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = original_roots
 
     with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        save_path = root / "_as-new"
+        destination_dir = root / "_as" / "Overlap S01 [2Ew0]"
+        save_path.mkdir()
+        destination_dir.mkdir(parents=True)
+        existing_name = "[SubsPlease] Overlap S01 - 02 (480p).mkv"
+        existing = destination_dir / existing_name
+        existing.write_bytes(b"existing episode two")
+        qbt_names = [
+            "[Trix] Overlap S01E01.mkv",
+            existing_name,
+        ]
+        qbt_sources = [save_path / name for name in qbt_names]
+        qbt_sources[0].write_bytes(b"qB episode one")
+        qbt_sources[1].write_bytes(b"larger qB episode two loser")
+        qbt_entries = [
+            {"name": path.name, "size": path.stat().st_size, "priority": 1}
+            for path in qbt_sources
+        ]
+        rule = MODULE.Rule(
+            "overlap_s01", "anime_batch", destination_dir.parent,
+            "Overlap", ("Overlap",), 1, 2, year=2026, total=2,
+        )
+        old_rule_for = MODULE.rule_for
+        old_integrity = MODULE.verify_media_integrity
+        MODULE.rule_for = lambda _client, _info, _source: rule
+        MODULE.verify_media_integrity = MODULE.sha256_file
+
+        class SameNameMixedBatchQbt:
+            def __init__(self) -> None:
+                self.save_path = save_path
+                self.removed = False
+
+            def info(self, torrent_hash: str | None = None) -> list[dict[str, object]]:
+                if self.removed or torrent_hash not in (None, "overlap-batch"):
+                    return []
+                return [{
+                    "hash": "overlap-batch",
+                    "name": "Overlap S01 batch",
+                    "progress": 1,
+                    "amount_left": 0,
+                    "save_path": str(self.save_path),
+                    "content_path": str(self.save_path),
+                }]
+
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return qbt_entries
+
+            def rename_file(self, _torrent_hash: str, old_path: str, new_path: str) -> None:
+                source = self.save_path / old_path
+                destination = self.save_path / new_path
+                source.rename(destination)
+                for entry in qbt_entries:
+                    if entry["name"] == old_path:
+                        entry["name"] = new_path
+
+            def set_location(self, _torrent_hash: str, location: Path) -> None:
+                location.mkdir(parents=True, exist_ok=True)
+                for entry in qbt_entries:
+                    (self.save_path / str(entry["name"])).rename(location / str(entry["name"]))
+                self.save_path = location
+
+            def delete(self, _torrent_hash: str, delete_files: bool) -> None:
+                assert delete_files is False
+                self.removed = True
+
+        try:
+            qbt = SameNameMixedBatchQbt()
+            planned = [
+                {
+                    "name": name,
+                    "source": str(path),
+                    "destination": str(destination_dir / name),
+                    "size": path.stat().st_size,
+                }
+                for name, path in zip(qbt_names, qbt_sources)
+            ]
+            planned.sort(key=lambda item: str(item["name"]).casefold())
+            keepers = [
+                {
+                    "episode": 1,
+                    "origin": "qbt",
+                    "name": qbt_names[0],
+                    "path": str(destination_dir / qbt_names[0]),
+                    "destination": str(destination_dir / qbt_names[0]),
+                    "size": qbt_sources[0].stat().st_size,
+                    "group": "Trix",
+                },
+                {
+                    "episode": 2,
+                    "origin": "existing",
+                    "name": existing_name,
+                    "path": str(existing),
+                    "destination": str(existing),
+                    "size": existing.stat().st_size,
+                    "group": "SubsPlease",
+                    "sha256": MODULE.sha256_file(existing),
+                },
+            ]
+            row = {
+                "hash": "overlap-batch",
+                "qbt_name": "Overlap S01 batch",
+                "source": str(qbt_sources[0]),
+                "destination_dir": str(destination_dir),
+                "batch_members": json.dumps(planned),
+                "batch_keeper_plan": json.dumps(keepers),
+                "cleanup_extras": "[]",
+                "batch_cleanup_dirs": "[]",
+                "merge_sources": "",
+            }
+            receipts = MODULE.apply_qbt_batch_mixed(qbt, row, qbt.info()[0])
+            assert qbt.removed
+            assert len(receipts) == 2
+            assert existing.read_bytes() == b"existing episode two"
+            assert (destination_dir / qbt_names[0]).read_bytes() == b"qB episode one"
+            assert not list(destination_dir.glob("*.qbt-duplicate-*.mkv"))
+            result = {
+                "hash": "overlap-batch",
+                "result": "merged_qbt_batch_and_qbt_removed",
+                "member_receipts": json.dumps(receipts),
+            }
+            assert MODULE.verify_rows(qbt, [row], [result]) == 0
+        finally:
+            MODULE.rule_for = old_rule_for
+            MODULE.verify_media_integrity = old_integrity
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        incoming = root / "incoming"
+        destination_dir = root / "_w2026"
+        incoming.mkdir()
+        destination_dir.mkdir()
+        source = incoming / "Exact Movie 2026.mkv"
+        keeper = destination_dir / source.name
+        source.write_bytes(b"same movie payload")
+        keeper.write_bytes(b"same movie payload")
+        info_row = {
+            "hash": "exact-movie-duplicate",
+            "name": source.stem,
+            "progress": 1,
+            "amount_left": 0,
+            "save_path": str(incoming),
+            "content_path": str(source),
+        }
+
+        class ExactMovieDuplicateQbt:
+            @staticmethod
+            def info() -> list[dict[str, object]]:
+                return [info_row]
+
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return [{"name": source.name, "size": source.stat().st_size, "priority": 1}]
+
+        old_rule_for = MODULE.rule_for
+        old_load_library_index = MODULE.load_library_index
+        MODULE.rule_for = lambda _client, _info, _source: MODULE.Rule(
+            "exact_movie", "western_movie_existing", destination_dir,
+            "Exact Movie 2026", ("Exact Movie",), None, None, year=2026,
+        )
+        MODULE.load_library_index = lambda _infos: 0
+        try:
+            planned = MODULE.build_plan(ExactMovieDuplicateQbt())
+            assert len(planned) == 1 and planned[0]["action"] == "delete_qbt_duplicate", planned
+            assert planned[0]["cleanup_path"] == str(keeper), planned[0]
+            assert int(planned[0]["cleanup_size"]) == keeper.stat().st_size, planned[0]
+        finally:
+            MODULE.rule_for = old_rule_for
+            MODULE.load_library_index = old_load_library_index
+
+    with tempfile.TemporaryDirectory() as temp:
         base = Path(temp)
         final_root = base / "_as"
         staging_root = base / "_as-new"
