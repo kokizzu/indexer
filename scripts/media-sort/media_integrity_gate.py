@@ -1,6 +1,7 @@
 """Full software decode receipts keyed by immutable content hash."""
 import hashlib
 import fcntl
+from functools import lru_cache
 import json
 import os
 import re
@@ -13,6 +14,25 @@ import time
 import zlib
 
 ROOT=Path(os.environ.get('MEDIA_INTEGRITY_ROOT','state/media-sort/full_decode'))
+DECODE_POLICY_VERSION='full-decode-v2'
+TRANSIENT_DECODE_MARKERS=(
+    'input/output error','i/o error','no such file or directory','permission denied',
+    'stale file handle','transport endpoint is not connected','connection timed out',
+    'connection reset','no space left on device','resource temporarily unavailable',
+    'interrupted system call','operation canceled','operation cancelled',
+)
+
+@lru_cache(maxsize=1)
+def decode_profile():
+    try:
+        result=subprocess.run(['ffmpeg','-version'],capture_output=True,text=True,
+                              timeout=10,check=True)
+    except (OSError,subprocess.SubprocessError):
+        return None
+    version=(result.stdout or result.stderr or '').strip()
+    if not version:return None
+    return hashlib.sha256((DECODE_POLICY_VERSION+'\0'+version).encode()).hexdigest()
+
 def input_options(path):
     path=Path(path)
     if path.suffix.lower()=='.ogm':
@@ -41,6 +61,13 @@ def ensure_receipt_schema(connection):
         sha256 TEXT NOT NULL, created REAL NOT NULL,
         PRIMARY KEY(hash, stage)
     )''')
+    connection.execute('''CREATE TABLE IF NOT EXISTS decode_failures (
+        hash TEXT NOT NULL, profile TEXT NOT NULL, size INTEGER NOT NULL,
+        stage TEXT NOT NULL, exit_code INTEGER NOT NULL,
+        content_zlib BLOB NOT NULL, uncompressed_bytes INTEGER NOT NULL,
+        sha256 TEXT NOT NULL, created REAL NOT NULL,
+        PRIMARY KEY(hash, profile)
+    )''')
 
 def store_decode_diagnostic(connection, digest, stage, exit_code, content):
     if isinstance(content, str):
@@ -52,6 +79,50 @@ def store_decode_diagnostic(connection, digest, stage, exit_code, content):
         VALUES (?,?,?,?,?,?,?)''',
         (digest, stage, exit_code, zlib.compress(content, 9), len(content),
          hashlib.sha256(content).hexdigest(), time.time()))
+
+def transient_decode_failure(content):
+    text=content.decode('utf-8',errors='replace') if isinstance(content,bytes) else str(content)
+    lowered=text.lower()
+    return any(marker in lowered for marker in TRANSIENT_DECODE_MARKERS)
+
+def store_decode_failure(connection, digest, size, profile, stage, exit_code, content):
+    if isinstance(content,str):content=content.encode('utf-8',errors='replace')
+    if not content:content=f'ffmpeg exited {exit_code} without stderr output'.encode()
+    connection.execute('''INSERT OR REPLACE INTO decode_failures
+        (hash,profile,size,stage,exit_code,content_zlib,uncompressed_bytes,sha256,created)
+        VALUES (?,?,?,?,?,?,?,?,?)''',
+        (digest,profile,size,stage,exit_code,zlib.compress(content,9),len(content),
+         hashlib.sha256(content).hexdigest(),time.time()))
+
+def cached_decode_failure(connection, digest, size, profile):
+    if not profile:return None
+    row=connection.execute('''SELECT stage,exit_code,content_zlib,uncompressed_bytes,sha256
+        FROM decode_failures WHERE hash=? AND profile=? AND size=?''',
+        (digest,profile,size)).fetchone()
+    if not row:return None
+    stage,exit_code,compressed,uncompressed_bytes,expected_sha=row
+    try:
+        content=zlib.decompress(compressed)
+    except zlib.error:
+        return None
+    if len(content)!=uncompressed_bytes or hashlib.sha256(content).hexdigest()!=expected_sha:
+        return None
+    if transient_decode_failure(content):
+        return None
+    return {'stage':stage,'exit_code':exit_code,'content':content}
+
+def cached_failure_for_identity(path, stat_result, profile):
+    if not profile:return None
+    database=ROOT/'receipts.sqlite'
+    if not database.is_file():return None
+    with sqlite3.connect(database,timeout=60) as connection:
+        ensure_receipt_schema(connection)
+        identity=stat_identity(path,stat_result)
+        row=connection.execute('''SELECT sha256 FROM file_receipt_identities
+            WHERE path=? AND device=? AND inode=? AND size=? AND mtime_ns=? AND ctime_ns=?''',
+            identity).fetchone()
+        if not row:return None
+        return cached_decode_failure(connection,row[0],stat_result.st_size,profile)
 
 def inspect_decode_diagnostic(path):
     media=Path(path)
@@ -94,7 +165,7 @@ def remember_file_identity(connection, path, stat_result, digest):
     connection.execute('INSERT OR REPLACE INTO file_receipt_identities VALUES (?,?,?,?,?,?,?)',
                        (*identity,digest))
 
-def cached_digest_for_identity(path, stat_result):
+def cached_digest_for_identity(path, stat_result, profile=None):
     database=ROOT/'receipts.sqlite'
     if not database.is_file():return None
     with sqlite3.connect(database,timeout=60) as connection:
@@ -106,14 +177,15 @@ def cached_digest_for_identity(path, stat_result):
               AND i.mtime_ns=? AND i.ctime_ns=?''',identity).fetchone()
     if not hit or hit[0] is None or hit[1]!=stat_result.st_size:
         return None
-    if not valid_cached_receipt(hit[2],hit[0],stat_result.st_size):
+    if not valid_cached_receipt(hit[2],hit[0],stat_result.st_size,profile):
         return None
     return hit[0]
 
-def valid_cached_receipt(raw,digest,size):
+def valid_cached_receipt(raw,digest,size,profile=None):
     try:
         receipt=json.loads(raw)
         return (receipt.get('sha256')==digest and receipt.get('size')==size
+                and (profile is None or receipt.get('decode_profile') in (None,profile))
                 and type(receipt.get('decode_exit')) is int and receipt['decode_exit']==0
                 and any(s.get('codec_type')=='video' for s in receipt['probe']['streams']))
     except (ValueError,KeyError,TypeError,OSError):
@@ -153,7 +225,8 @@ def inspect_cached_receipt(path):
     database=ROOT/'receipts.sqlite'
     if not database.is_file():
         raise ValueError('full-decode receipt database is missing: '+str(database))
-    digest=cached_digest_for_identity(media,before)
+    profile=decode_profile()
+    digest=cached_digest_for_identity(media,before,profile)
     if digest:
         with sqlite3.connect(database,timeout=30) as connection:
             row=connection.execute('SELECT size,result FROM receipts WHERE hash=?',(digest,)).fetchone()
@@ -181,7 +254,7 @@ def inspect_cached_receipt(path):
         digest=receipt.get('sha256')
         if (size!=before.st_size or receipt.get('path')!=str(media)
                 or receipt.get('mtime_ns')!=before.st_mtime_ns
-                or not valid_cached_receipt(raw,digest,before.st_size)):
+                or not valid_cached_receipt(raw,digest,before.st_size,profile)):
             continue
         after=media.stat()
         if (before.st_size,before.st_mtime_ns)!=(after.st_size,after.st_mtime_ns):
@@ -348,13 +421,18 @@ def verify(path, read_path=None, pass_fds=()):
         after=source.stat()
         if identity!=stat_identity(p,after):
             raise ValueError('File changed while waiting for cached receipt: '+str(p))
-        digest=cached_digest_for_identity(p,before)
+        profile=decode_profile()
+        digest=cached_digest_for_identity(p,before,profile)
         after=source.stat()
         if identity!=stat_identity(p,after):
             raise ValueError('File changed while checking cached receipt: '+str(p))
         if digest is not None:
             print('FULL DECODE CACHED',p,flush=True)
             return digest
+        cached_failure=cached_failure_for_identity(p,before,profile)
+        if cached_failure is not None:
+            print('FULL DECODE FAILED CACHED',p,flush=True)
+            raise AssertionError('Decode requires review (cached failure): '+str(p))
         digest=content_hash(source)
         if identity!=stat_identity(p,source.stat()):
             raise ValueError('File content changed while hashing: '+str(p))
@@ -372,18 +450,26 @@ def verify(path, read_path=None, pass_fds=()):
                 raise ValueError('File changed while waiting for decode: '+str(p))
             if waited and (content_hash(source)!=digest or identity!=stat_identity(p,source.stat())):
                 raise ValueError('File content changed while waiting for decode: '+str(p))
-            return _verify_locked(p,before,digest,source,pass_fds)
+            return _verify_locked(p,before,digest,source,pass_fds,profile)
 
 
-def _verify_locked(p,before,digest,source,pass_fds=()):
+def _verify_locked(p,before,digest,source,pass_fds=(),profile=None):
+    profile=profile or decode_profile()
     c=sqlite3.connect(ROOT/'receipts.sqlite',timeout=60)
     ensure_receipt_schema(c)
     hit=c.execute('SELECT size,result FROM receipts WHERE hash=?',(digest,)).fetchone()
-    if hit and hit[0]==before.st_size and valid_cached_receipt(hit[1],digest,before.st_size):
+    if hit and hit[0]==before.st_size and valid_cached_receipt(hit[1],digest,before.st_size,profile):
         remember_file_identity(c,p,before,digest)
         c.commit()
         c.close()
         print('FULL DECODE CACHED',p,flush=True);return digest
+    cached_failure=cached_decode_failure(c,digest,before.st_size,profile)
+    if cached_failure is not None:
+        remember_file_identity(c,p,before,digest)
+        c.commit()
+        c.close()
+        print('FULL DECODE FAILED CACHED',p,flush=True)
+        raise AssertionError('Decode requires review (cached failure): '+str(p))
     options=input_options(source)
     probe=subprocess.run(['ffprobe','-v','error',*options,'-show_streams','-show_format','-of','json',str(source)],capture_output=True,text=True,timeout=30,check=True,pass_fds=tuple(pass_fds))
     metadata=json.loads(probe.stdout)
@@ -478,11 +564,17 @@ def _verify_locked(p,before,digest,source,pass_fds=()):
     after=source.stat()
     assert (before.st_size,before.st_mtime_ns)==(after.st_size,after.st_mtime_ns),'File changed during decode'
     if result.returncode!=0 or lines:
-        store_decode_diagnostic(c,digest,diagnostic_stage,result.returncode,'\n'.join(lines))
+        diagnostic='\n'.join(lines)
+        store_decode_diagnostic(c,digest,diagnostic_stage,result.returncode,diagnostic)
+        if profile and not transient_decode_failure(diagnostic):
+            store_decode_failure(c,digest,before.st_size,profile,diagnostic_stage,
+                                 result.returncode,diagnostic)
+            remember_file_identity(c,p,before,digest)
         c.commit();c.close()
         raise AssertionError('Decode requires review: '+str(p))
     assert content_hash(source)==digest,'File content changed during decode'
     receipt=dict(path=str(p),size=before.st_size,mtime_ns=before.st_mtime_ns,sha256=digest,
+                 decode_profile=profile,
                  checked=time.time(),probe=metadata,chapter_metadata_retry=chapter_retry,audio_clock_retry=audio_clock_retry,
                  video_clock_retry=video_clock_retry,
                  normalized_video_clock_retry=normalized_video_clock_retry,
@@ -492,6 +584,8 @@ def _verify_locked(p,before,digest,source,pass_fds=()):
     c.execute('INSERT OR REPLACE INTO receipts VALUES (?,?,?)',(digest,before.st_size,json.dumps(receipt)));c.commit();c.close()
     with sqlite3.connect(ROOT/'receipts.sqlite',timeout=60) as identities:
         ensure_receipt_schema(identities)
+        if profile:
+            identities.execute('DELETE FROM decode_failures WHERE hash=? AND profile=?',(digest,profile))
         remember_file_identity(identities,p,before,digest)
         identities.commit()
     print('FULL DECODE PASS',p,flush=True);return digest

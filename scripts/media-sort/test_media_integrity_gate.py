@@ -375,6 +375,115 @@ def main() -> None:
             MODULE._verify_locked = old_locked
             MODULE.ROOT = old_root
 
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        source = root / "failed.mkv"
+        source.write_bytes(b"corrupt media bytes")
+        renamed = root / "renamed-failed.mkv"
+        renamed.write_bytes(source.read_bytes())
+        cache = root / "cache"
+        cache.mkdir()
+        old_root = MODULE.ROOT
+        old_profile = getattr(MODULE, "decode_profile", None)
+        old_run = MODULE.subprocess.run
+        old_ffmpeg = MODULE.run_ffmpeg_with_progress
+        MODULE.ROOT = cache
+        MODULE.decode_profile = lambda: "test-profile-v1"
+        calls = {"ffmpeg": 0}
+
+        def fake_probe(command, **_kwargs):
+            assert command[0] == "ffprobe"
+            return type("ProbeResult", (), {
+                "stdout": json.dumps({
+                    "streams": [{"codec_type": "video", "codec_name": "h264", "index": 0}],
+                    "format": {"format_name": "matroska,webm", "duration": "1"},
+                })
+            })()
+
+        def fake_failed_decode(command, *_args, **_kwargs):
+            calls["ffmpeg"] += 1
+            return MODULE.subprocess.CompletedProcess(command, 1, b"", b"corrupt frame")
+
+        def expect_decode_failure(path):
+            try:
+                MODULE.verify(path)
+            except AssertionError:
+                return
+            raise AssertionError("corrupt media unexpectedly passed full decode")
+
+        MODULE.subprocess.run = fake_probe
+        MODULE.run_ffmpeg_with_progress = fake_failed_decode
+        try:
+            expect_decode_failure(source)
+            expect_decode_failure(source)
+            assert calls["ffmpeg"] == 1, calls
+            expect_decode_failure(renamed)
+            assert calls["ffmpeg"] == 1, calls
+
+            source.write_bytes(b"changed corrupt media bytes")
+            expect_decode_failure(source)
+            assert calls["ffmpeg"] == 2, calls
+
+            MODULE.decode_profile = lambda: "test-profile-v2"
+            expect_decode_failure(source)
+            assert calls["ffmpeg"] == 3, calls
+        finally:
+            MODULE.ROOT = old_root
+            MODULE.subprocess.run = old_run
+            MODULE.run_ffmpeg_with_progress = old_ffmpeg
+            if old_profile is None:
+                del MODULE.decode_profile
+            else:
+                MODULE.decode_profile = old_profile
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        source = root / "transient.mkv"
+        source.write_bytes(b"temporarily unreadable media")
+        cache = root / "cache"
+        cache.mkdir()
+        old_root = MODULE.ROOT
+        old_profile = getattr(MODULE, "decode_profile", None)
+        old_run = MODULE.subprocess.run
+        old_ffmpeg = MODULE.run_ffmpeg_with_progress
+        MODULE.ROOT = cache
+        MODULE.decode_profile = lambda: "test-profile-v1"
+        calls = {"ffmpeg": 0}
+
+        def fake_probe(command, **_kwargs):
+            return type("ProbeResult", (), {
+                "stdout": json.dumps({
+                    "streams": [{"codec_type": "video", "codec_name": "h264", "index": 0}],
+                    "format": {"format_name": "matroska,webm", "duration": "1"},
+                })
+            })()
+
+        def fake_transient_failure(command, *_args, **_kwargs):
+            calls["ffmpeg"] += 1
+            return MODULE.subprocess.CompletedProcess(command, 1, b"", b"Input/output error")
+
+        def expect_decode_failure():
+            try:
+                MODULE.verify(source)
+            except AssertionError:
+                return
+            raise AssertionError("unreadable media unexpectedly passed full decode")
+
+        MODULE.subprocess.run = fake_probe
+        MODULE.run_ffmpeg_with_progress = fake_transient_failure
+        try:
+            expect_decode_failure()
+            expect_decode_failure()
+            assert calls["ffmpeg"] == 2, calls
+        finally:
+            MODULE.ROOT = old_root
+            MODULE.subprocess.run = old_run
+            MODULE.run_ffmpeg_with_progress = old_ffmpeg
+            if old_profile is None:
+                del MODULE.decode_profile
+            else:
+                MODULE.decode_profile = old_profile
+
 
 if __name__ == "__main__":
     main()
