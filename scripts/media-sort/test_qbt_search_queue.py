@@ -384,6 +384,49 @@ def main():
         delete_call = [call for call in client.calls if call[1] == "/api/v2/torrents/delete"][-1]
         assert delete_call[2] == {"hashes": digest, "deleteFiles": "true"}
 
+    metadata_hash = "c" * 40
+    metadata_name = "All New Traffic Cops S13E25 1080p HDTV H264-DARKFLiX"
+    metadata_path = "/media/kyz/sshhlashtor/_ws2sort/All New Traffic Cops S13"
+    client.infos = [{
+        "hash": metadata_hash,
+        "name": metadata_name,
+        "state": "metaDL",
+        "progress": 0,
+        "save_path": metadata_path,
+        "content_path": "",
+        "size": 0,
+    }]
+    client.torrent_files = []
+    removed = MODULE.remove_empty_metadata_torrent(
+        client, metadata_hash, metadata_name, metadata_path,
+    )
+    assert removed["removed"] is True and removed["hash"] == metadata_hash
+    assert client.infos == []
+    delete_call = [call for call in client.calls if call[1] == "/api/v2/torrents/delete"][-1]
+    assert delete_call[2] == {"hashes": metadata_hash, "deleteFiles": "false"}
+
+    client.infos = [{
+        "hash": metadata_hash,
+        "name": metadata_name,
+        "state": "metaDL",
+        "progress": 0,
+        "save_path": metadata_path,
+        "content_path": "",
+        "size": 0,
+    }]
+    client.torrent_files = [{"index": 0, "name": "unexpected.mkv", "size": 1, "priority": 1}]
+    calls_before = len(client.calls)
+    try:
+        MODULE.remove_empty_metadata_torrent(
+            client, metadata_hash, metadata_name, metadata_path,
+        )
+    except ValueError as exc:
+        assert "file manifest is not empty" in str(exc)
+    else:
+        raise AssertionError("metadata cleanup accepted a torrent with files")
+    assert len(client.calls) == calls_before
+    assert client.infos and client.infos[0]["hash"] == metadata_hash
+
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         downloads = root / "Downloads"

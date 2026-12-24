@@ -526,6 +526,42 @@ def detach_completed_keep_files(
     return {"detached": True, "hash": digest, "path": str(content_path), "size": expected_size}
 
 
+def remove_empty_metadata_torrent(
+    client: Any, torrent_hash: str, expected_name: str, expected_save_path: str,
+    *, timeout: float = 30, sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    digest = torrent_hash.strip().lower()
+    destination = Path(expected_save_path)
+    if not re.fullmatch(r"[0-9a-f]{40}", digest):
+        raise ValueError("provide one exact 40-character qBittorrent hash")
+    if not expected_name.strip() or not destination.is_absolute():
+        raise ValueError("an exact torrent name and absolute save path are required")
+    matches = client.info(digest)
+    if len(matches) != 1 or str(matches[0].get("hash") or "").lower() != digest:
+        raise ValueError("the exact qBittorrent hash is not present exactly once")
+    info = matches[0]
+    if str(info.get("name") or "") != expected_name:
+        raise ValueError("qBittorrent torrent name does not match the reviewed metadata-only item")
+    if Path(str(info.get("save_path") or "")) != destination:
+        raise ValueError("qBittorrent save path does not match the reviewed destination")
+    if (str(info.get("state") or "") != "metaDL"
+            or float(info.get("progress") or 0) != 0
+            or str(info.get("content_path") or "")
+            or int(info.get("size") or 0) != 0):
+        raise ValueError("refusing to remove a torrent that is not an empty metadata download")
+    if client.files(digest):
+        raise ValueError("qBittorrent file manifest is not empty")
+
+    client.delete(digest, False)
+    deadline = time.monotonic() + timeout
+    while client.info(digest):
+        if time.monotonic() >= deadline:
+            raise TimeoutError("qBittorrent did not remove the exact metadata-only record")
+        sleep(0.25)
+    return {"removed": True, "hash": digest, "name": expected_name,
+            "save_path": str(destination), "files_deleted": False}
+
+
 def main(argv: list[str]) -> int:
     if len(argv) >= 3 and argv[1] == "search":
         try:
@@ -599,6 +635,15 @@ def main(argv: list[str]) -> int:
         except (sorter.QbtError, OSError, ValueError, TimeoutError, KeyError) as exc:
             print(str(exc), file=sys.stderr)
             return 1
+    if len(argv) == 5 and argv[1] == "remove-empty-metadata":
+        try:
+            client = sorter.QbtClient()
+            result = remove_empty_metadata_torrent(client, argv[2], argv[3], argv[4])
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        except (sorter.QbtError, OSError, ValueError, TimeoutError, KeyError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
     if len(argv) == 8 and argv[1] == "remove-verified-duplicate":
         try:
             sorter.preflight_media_paths([Path(argv[3]), Path(argv[5])], True)
@@ -629,6 +674,7 @@ def main(argv: list[str]) -> int:
           "queue-selected SEARCH_ID RESULT_INDEX DESTINATION KEEP_TOKEN EXPECTED_COUNT | "
           "release-metadata-limit HASH | move-selected HASH[,HASH...] SOURCE DESTINATION | "
           "detach-completed-keep-files HASH ABSOLUTE_FILE_PATH EXPECTED_SIZE | "
+          "remove-empty-metadata HASH EXACT_NAME ABSOLUTE_SAVE_PATH | "
           "remove-verified-duplicate HASH SOURCE SOURCE_SIZE KEEPER KEEPER_SIZE confirmed | "
           "remove-identified-duplicate HASH SOURCE SOURCE_SIZE KEEPER KEEPER_SIZE CANONICAL_TITLE_YEAR", file=sys.stderr)
     return 2
