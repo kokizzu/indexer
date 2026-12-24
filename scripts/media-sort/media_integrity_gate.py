@@ -53,6 +53,42 @@ def store_decode_diagnostic(connection, digest, stage, exit_code, content):
         (digest, stage, exit_code, zlib.compress(content, 9), len(content),
          hashlib.sha256(content).hexdigest(), time.time()))
 
+def inspect_decode_diagnostic(path):
+    media=Path(path)
+    if media.is_symlink() or not media.is_file():
+        raise ValueError('media path must be a regular file: '+str(media))
+    before=media.stat()
+    digest=content_hash(media)
+    database=ROOT/'receipts.sqlite'
+    if not database.is_file():
+        raise ValueError('full-decode receipt database is missing: '+str(database))
+    with sqlite3.connect(database,timeout=30) as connection:
+        try:
+            rows=connection.execute('''SELECT stage,exit_code,content_zlib,uncompressed_bytes,sha256,created
+                FROM decode_diagnostics WHERE hash=? ORDER BY created DESC,stage''',(digest,)).fetchall()
+        except sqlite3.OperationalError as exc:
+            if 'no such table' in str(exc).lower():
+                raise ValueError('decode diagnostic table is missing: '+str(database)) from exc
+            raise
+    after=media.stat()
+    if (before.st_size,before.st_mtime_ns,before.st_ctime_ns,before.st_ino)!=(
+        after.st_size,after.st_mtime_ns,after.st_ctime_ns,after.st_ino
+    ):
+        raise ValueError('media changed during diagnostic inspection: '+str(media))
+    if not rows:
+        raise ValueError('no failed full-decode diagnostic matches this file: '+str(media))
+    diagnostics=[]
+    for stage,exit_code,compressed,uncompressed_bytes,expected_sha,created in rows:
+        content=zlib.decompress(compressed)
+        if len(content)!=uncompressed_bytes or hashlib.sha256(content).hexdigest()!=expected_sha:
+            raise ValueError('decode diagnostic integrity check failed: '+str(media))
+        text=content.decode('utf-8',errors='replace')
+        preview=text[:4096]
+        diagnostics.append(dict(stage=stage,exit_code=exit_code,created=created,
+                                uncompressed_bytes=uncompressed_bytes,stderr_preview=preview,
+                                truncated=len(text)>len(preview)))
+    return dict(path=str(media),size=before.st_size,sha256=digest,diagnostics=diagnostics)
+
 def remember_file_identity(connection, path, stat_result, digest):
     identity=stat_identity(path,stat_result)
     connection.execute('INSERT OR REPLACE INTO file_receipt_identities VALUES (?,?,?,?,?,?,?)',
@@ -493,7 +529,17 @@ def main(argv):
             return 1
         print(json.dumps(result,ensure_ascii=False,indent=2))
         return 0
-    print('usage: media_integrity_gate.py inspect|verify|verify-pinned ABSOLUTE_MEDIA_PATH',file=sys.stderr)
+    if len(argv)==3 and argv[1]=='diagnostic':
+        try:
+            from media_mount_guard import preflight
+            preflight([argv[2]], False)
+            result=inspect_decode_diagnostic(argv[2])
+        except (OSError,ValueError,RuntimeError,sqlite3.Error,AssertionError,subprocess.SubprocessError,zlib.error) as exc:
+            print(str(exc),file=sys.stderr)
+            return 1
+        print(json.dumps(result,ensure_ascii=False,indent=2))
+        return 0
+    print('usage: media_integrity_gate.py inspect|diagnostic|verify|verify-pinned ABSOLUTE_MEDIA_PATH',file=sys.stderr)
     return 2
 
 if __name__=='__main__':

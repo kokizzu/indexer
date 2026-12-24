@@ -311,6 +311,34 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
+        source = root / "failed.mkv"
+        source.write_bytes(b"exact media bytes")
+        cache = root / "cache"
+        cache.mkdir()
+        old_root = MODULE.ROOT
+        MODULE.ROOT = cache
+        message = b"[matroska,webm @ 0x1] damaged packet at frame 27\n"
+        digest = MODULE.content_hash(source)
+        with sqlite3.connect(cache / "receipts.sqlite") as connection:
+            MODULE.ensure_receipt_schema(connection)
+            MODULE.store_decode_diagnostic(connection, digest, "initial", 1, message)
+        try:
+            inspected = MODULE.inspect_decode_diagnostic(source)
+            assert inspected["sha256"] == digest
+            assert inspected["size"] == source.stat().st_size
+            assert inspected["diagnostics"] == [{
+                "stage": "initial",
+                "exit_code": 1,
+                "created": inspected["diagnostics"][0]["created"],
+                "uncompressed_bytes": len(message),
+                "stderr_preview": message.decode(),
+                "truncated": False,
+            }]
+        finally:
+            MODULE.ROOT = old_root
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
         source = root / "changed.mkv"
         source.write_bytes(b"old media bytes")
         cache = root / "cache"
