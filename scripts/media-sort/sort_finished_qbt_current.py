@@ -2688,12 +2688,15 @@ def library_file_size(path: Path) -> int:
 
 def episode_files(folder: Path, season: int, episode: int, aliases: Iterable[str] = ()) -> list[Path]:
     result: list[Path] = []
+    expected_scope = episode_auxiliary_scope(*aliases)
     if _LIBRARY_INDEX is not None and indexed_path_is_fresh(folder):
         files = [Path(str(row["path"])) for row in indexed_videos(folder)]
     else:
         files = iter_videos(folder)
     for path in files:
         name = path.name
+        if episode_auxiliary_scope(name) != expected_scope:
+            continue
         parsed = parse_season_episode(name)
         if parsed == (season, episode):
             result.append(path)
@@ -2944,6 +2947,13 @@ def judas_has_expanded_title(name: str, aliases: Iterable[str]) -> bool:
 def episode_rule_title_keys(rule: Rule) -> frozenset[str]:
     titles = [*rule.aliases, *rule.display.split(",")]
     return frozenset(key for title in titles if (key := norm(title)))
+
+
+def episode_auxiliary_scope(*values: object) -> str:
+    """Keep named Omake material separate from the main season's episode numbers."""
+    if any(re.search(r"\bomake\b", str(value), flags=re.IGNORECASE) for value in values):
+        return "omake"
+    return "main"
 
 
 def choose_qbt_episode_keeper(
@@ -3214,6 +3224,9 @@ def qbt_episode_duplicate_losers(
         title_keys = episode_rule_title_keys(rule)
         if not title_keys:
             continue
+        auxiliary_scope = episode_auxiliary_scope(
+            str(info.get("name") or source.name), source.stem, source.parent.name,
+        )
         try:
             route_key = str(destination_for(rule, source)[0]).casefold()
         except (OSError, ValueError):
@@ -3226,6 +3239,9 @@ def qbt_episode_duplicate_losers(
                 and item[3].season == rule.season
                 and item[3].episode == rule.episode
                 and (item[3].year is None or rule.year is None or item[3].year == rule.year)
+                and episode_auxiliary_scope(
+                    item[0].get("name") or "", item[1].stem, item[1].parent.name,
+                ) == auxiliary_scope
                 for item in episode_group
             )
             and (

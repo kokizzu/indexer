@@ -180,9 +180,60 @@ def test_qbt_duplicate_delete_waits_for_async_removal() -> None:
             MODULE.time.sleep = original_sleep
 
 
+def test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        main_episode = root / "[ToonsHub] Dark Summoner to Dekiteiru S01E06.mkv"
+        omake_small = root / "[SubsPlease] Dark Summoner to Dekiteiru Omake Shorts - 06 (480p).mkv"
+        omake_large = root / "[ToonsHub] Dark Summoner to Dekiteiru Omake Shorts S01E06 (1080p).mkv"
+        main_episode.write_bytes(bytes(300))
+        omake_small.write_bytes(bytes(100))
+        omake_large.write_bytes(bytes(200))
+        candidates = [
+            ({"hash": "main", "name": main_episode.name}, main_episode),
+            ({"hash": "omake-small", "name": omake_small.name}, omake_small),
+            ({"hash": "omake-large", "name": omake_large.name}, omake_large),
+        ]
+        original_rule_for = MODULE.rule_for
+        original_destination_for = MODULE.destination_for
+        original_integrity = MODULE.verify_media_integrity
+        original_english_status = MODULE.english_subtitle_status
+        try:
+            MODULE.rule_for = lambda _client, _info, _path: MODULE.Rule(
+                "dark-summoner-test", "anime_episode", root,
+                "Dark Summoner to Dekiteiru", ("Dark Summoner to Dekiteiru",), 1, 6,
+            )
+            MODULE.destination_for = lambda _rule, _source: (
+                root / "Dark Summoner to Dekiteiru S01 [12of_w0]",
+                root / "Dark Summoner to Dekiteiru S01 [12of_w0]",
+                None,
+                set(),
+                [],
+            )
+            MODULE.verify_media_integrity = MODULE.sha256_file
+            MODULE.english_subtitle_status = lambda _path: True
+            assert MODULE.episode_files(
+                root, 1, 6,
+                ("Dark Summoner to Dekiteiru", "I'm Dating a Dark Summoner"),
+            ) == [main_episode]
+            assert MODULE.episode_files(
+                root, 1, 6,
+                ("Dark Summoner to Dekiteiru Omake Shorts",),
+            ) == [omake_small, omake_large]
+            assert MODULE.qbt_episode_duplicate_losers(candidates) == {
+                "omake-large": omake_small,
+            }
+        finally:
+            MODULE.rule_for = original_rule_for
+            MODULE.destination_for = original_destination_for
+            MODULE.verify_media_integrity = original_integrity
+            MODULE.english_subtitle_status = original_english_status
+
+
 def main() -> None:
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
+    test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate()
     with tempfile.TemporaryDirectory() as temp:
         plan = Path(temp) / "sort_finished_qbt_current_plan.tsv"
         rows = [{"hash": "a" * 40, "qbt_name": "Example S01" * 100}]
