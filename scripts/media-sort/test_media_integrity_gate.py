@@ -99,6 +99,102 @@ def main() -> None:
         assert str(source) in output.getvalue()
 
     with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / "pinned.mkv"
+        source.touch()
+        old_verify = MODULE.verify
+        old_preflight = media_mount_guard.preflight
+        old_pinned_paths = media_mount_guard.PinnedPaths
+        calls = {}
+
+        class FakePinnedPaths:
+            def __init__(self, paths, write=False):
+                calls["paths"] = list(paths)
+                calls["write"] = write
+                self.fds = {str(source.parent): 17}
+
+            def __enter__(self):
+                return self
+
+            def resolve(self, path):
+                return Path("/proc/self/fd/17") / Path(path).name
+
+            def recheck(self):
+                calls["rechecked"] = True
+
+            def __exit__(self, *_args):
+                return None
+
+        def fake_verify(path, **kwargs):
+            calls["verify_path"] = path
+            calls["read_path"] = kwargs.get("read_path")
+            calls["pass_fds"] = kwargs.get("pass_fds")
+            return "b" * 64
+
+        MODULE.verify = fake_verify
+        media_mount_guard.preflight = lambda paths, write=False: calls.setdefault("preflight", (list(paths), write))
+        media_mount_guard.PinnedPaths = FakePinnedPaths
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                result = MODULE.main([str(SCRIPT), "verify-pinned", str(source)])
+        finally:
+            MODULE.verify = old_verify
+            media_mount_guard.preflight = old_preflight
+            media_mount_guard.PinnedPaths = old_pinned_paths
+        assert result == 0
+        assert calls["preflight"] == ([str(source)], False)
+        assert calls["paths"] == [str(source)] and calls["write"] is False
+        assert calls["verify_path"] == str(source)
+        assert str(calls["read_path"]) == f"/proc/self/fd/17/{source.name}"
+        assert calls["pass_fds"] == (17,) and calls["rechecked"] is True
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        original = root / "original.ogm"
+        pinned = root / "pinned.ogm"
+        original.write_bytes(b"original-placeholder")
+        pinned.write_bytes(b"OggS-pinned-media")
+        cache = root / "cache"
+        cache.mkdir()
+        old_root = MODULE.ROOT
+        old_input_options = MODULE.input_options
+        old_run = MODULE.subprocess.run
+        old_ffmpeg = MODULE.run_ffmpeg_with_progress
+        calls = {}
+
+        def fake_input_options(path):
+            calls["input_options"] = str(path)
+            return ["-f", "ogg"]
+
+        def fake_run(command, **_kwargs):
+            calls["probe_command"] = command
+            return type("ProbeResult", (), {
+                "stdout": json.dumps({
+                    "streams": [{"codec_type": "video", "codec_name": "theora", "index": 0}],
+                    "format": {"format_name": "ogg", "duration": "1"},
+                })
+            })()
+
+        def fake_ffmpeg(command, *_args, **_kwargs):
+            calls["decode_command"] = command
+            return MODULE.subprocess.CompletedProcess(command, 0, b"", b"")
+
+        MODULE.ROOT = cache
+        MODULE.input_options = fake_input_options
+        MODULE.subprocess.run = fake_run
+        MODULE.run_ffmpeg_with_progress = fake_ffmpeg
+        try:
+            MODULE._verify_locked(original, pinned.stat(), MODULE.content_hash(pinned), pinned)
+        finally:
+            MODULE.ROOT = old_root
+            MODULE.input_options = old_input_options
+            MODULE.subprocess.run = old_run
+            MODULE.run_ffmpeg_with_progress = old_ffmpeg
+        assert calls["input_options"] == str(pinned)
+        assert calls["probe_command"][-1] == str(pinned)
+        assert str(pinned) in calls["decode_command"]
+
+    with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         source = root / "cached.mkv"
         source.write_bytes(b"verified media bytes")
@@ -242,7 +338,7 @@ def main() -> None:
         old_hash = MODULE.content_hash
         old_locked = MODULE._verify_locked
         MODULE.content_hash = lambda path: calls.append(Path(path)) or "c" * 64
-        MODULE._verify_locked = lambda path, before, digest: digest
+        MODULE._verify_locked = lambda path, before, digest, *_args: digest
         try:
             assert MODULE.verify(source) == "c" * 64
             assert calls == [source]

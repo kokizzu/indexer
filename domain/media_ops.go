@@ -105,6 +105,14 @@ func (d *Domain) MediaOpsStatus() (mediaops.Snapshot, error) {
 	return store.Snapshot()
 }
 
+func (d *Domain) MediaOpsStatusForRun(runID string) (mediaops.Snapshot, error) {
+	store, err := d.mediaOpsStore()
+	if err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	return store.SnapshotForRun(runID)
+}
+
 func (d *Domain) RecordMediaOpsMove(move mediaops.Move) (mediaops.Snapshot, error) {
 	store, err := d.mediaOpsStore()
 	if err != nil {

@@ -1,6 +1,11 @@
 package domain
 
 import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,7 +14,181 @@ import (
 
 	"indexer/conf"
 	"indexer/mediaops"
+	"indexer/model"
 )
+
+func TestStartMediaOpsIntegrityQueueRechecksCurrentInventory(t *testing.T) {
+	root := t.TempDir()
+	library := filepath.Join(root, "library")
+	if err := os.MkdirAll(library, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	goodPath := filepath.Join(library, "good.mkv")
+	badPath := filepath.Join(library, "bad.mkv")
+	subtitlePath := filepath.Join(library, "good.srt")
+	indexedPaths := []string{goodPath, badPath, subtitlePath}
+	for _, path := range indexedPaths {
+		if err := os.WriteFile(path, []byte("fixture video bytes for "+filepath.Base(path)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		entries := make([]map[string]any, 0, len(indexedPaths)+1)
+		rootInfo, err := os.Stat(library)
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		entries = append(entries, map[string]any{
+			"path": library, "dir": filepath.Dir(library), "base": filepath.Base(library), "ext": "",
+			"root": library, "rootKind": "sorted", "is_dir": 1, "size": 0,
+			"modifiedAt": rootInfo.ModTime().UnixMilli(),
+		})
+		for _, path := range indexedPaths {
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			entries = append(entries, map[string]any{
+				"path": path, "dir": library, "base": filepath.Base(path), "ext": ".mkv",
+				"root": library, "rootKind": "sorted", "is_dir": 0, "size": info.Size(),
+				"modifiedAt": info.ModTime().UnixMilli(),
+			})
+		}
+		for _, entry := range entries {
+			if err := json.NewEncoder(w).Encode(entry); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}))
+	defer clickhouse.Close()
+
+	sorterDir := filepath.Join(root, "scripts", "media-sort")
+	if err := os.MkdirAll(sorterDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sorterDir, "sort_finished_qbt_current.py"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	makefile := "media-ops-integrity-check:\n" +
+		"\t@case \"$$MEDIA_AUDIT_FILE\" in *bad.mkv) printf '%s\\n' 'fixture decode failure'; exit 1;; *) printf 'FULL DECODE PROGRESS 100%% time=60s speed=1x %s\\n' \"$$MEDIA_AUDIT_FILE\"; printf 'FULL DECODE PASS %s\\n' \"$$MEDIA_AUDIT_FILE\";; esac\n"
+	if err := os.WriteFile(filepath.Join(root, "Makefile"), []byte(makefile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	d := New(conf.Config{
+		MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite"), MediaOpsWorkflowDir: root,
+		ClickHouseURL: clickhouse.URL, ClickHouseDB: "indexer", SortedRoots: []string{library}, MoviesExts: []string{"mkv"},
+	})
+	d.Store = model.NewStore(conf.Config{ClickHouseURL: clickhouse.URL, ClickHouseDB: "indexer"}, clickhouse.Client())
+
+	first, err := d.StartMediaOpsIntegrityCheck()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Run.QueueName != mediaOpsIntegrityQueue || first.Run.Task != mediaOpsIntegrityTask || first.Run.Total != 2 {
+		t.Fatalf("integrity queue included nonvideo files or has unexpected task state: %+v items=%+v", first.Run, first.Items)
+	}
+
+	first = waitMediaOpsRun(t, d, first.Run.ID)
+	if first.Run.Status != "partial" || first.Run.Verified != 1 || first.Run.Failed != 1 || first.Run.Pending != 0 {
+		t.Fatalf("first integrity run = %+v", first.Run)
+	}
+	states := map[string]string{}
+	for _, item := range first.Items {
+		states[item.SourcePath] = item.State
+	}
+	if states[goodPath] != "verified" || states[badPath] != "failed" {
+		t.Fatalf("integrity item states = %#v", states)
+	}
+
+	second, err := d.StartMediaOpsIntegrityCheck()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Run.ID == first.Run.ID || second.Run.Total != 2 {
+		t.Fatalf("new integrity run should recheck the current inventory: first=%+v second=%+v", first.Run, second.Run)
+	}
+	secondPaths := map[string]bool{}
+	for _, item := range second.Items {
+		secondPaths[item.SourcePath] = true
+	}
+	if len(secondPaths) != 2 || !secondPaths[goodPath] || !secondPaths[badPath] {
+		t.Fatalf("new integrity run items = %+v, want both current videos", second.Items)
+	}
+	second = waitMediaOpsRun(t, d, second.Run.ID)
+	if second.Run.Status != "partial" || second.Run.Verified != 1 || second.Run.Failed != 1 || second.Run.Pending != 0 {
+		t.Fatalf("retry run did not finish independently: %+v items=%+v", second.Run, second.Items)
+	}
+}
+
+func TestMediaOpsIntegrityStartProgressFailureFinishesRun(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(t.TempDir(), "progress.sqlite")
+	store, err := mediaops.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	item := mediaops.PlanItem{ID: "video", Title: "video.mkv", State: "pending", SourcePath: "/library/video.mkv", SizeBytes: 10}
+	run, _, err := store.EnqueueRunWithItemsUnique(mediaops.Run{
+		ID: "integrity-start-failure", Task: mediaOpsIntegrityTask, QueueName: mediaOpsIntegrityQueue,
+	}, []mediaops.PlanItem{item})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, claimed, err := store.ClaimNextRun(mediaOpsIntegrityQueue); err != nil || !claimed {
+		t.Fatalf("claim run: claimed=%t err=%v", claimed, err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`CREATE TRIGGER fail_integrity_start BEFORE UPDATE ON media_ops_runs
+WHEN OLD.id='integrity-start-failure' AND NEW.status='running' AND NEW.phase='full-decode'
+BEGIN SELECT RAISE(FAIL, 'injected start progress failure'); END`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	d := New(conf.Config{MediaOpsWorkflowDir: root})
+	d.runMediaOpsIntegrity(context.Background(), mediaops.Workflow{Dir: root}, store, run.ID)
+	snapshot, err := store.SnapshotForRun(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Run.Status != "failed" || !strings.Contains(snapshot.Run.LastError, "injected start progress failure") {
+		t.Fatalf("start-progress failure left run wedged: %+v", snapshot.Run)
+	}
+}
+
+func waitMediaOpsRun(t *testing.T, d *Domain, runID string) mediaops.Snapshot {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		store, err := d.mediaOpsStore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := store.SnapshotForRun(runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snapshot.Run.Status != "running" && snapshot.Run.Status != "queued" {
+			return snapshot
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("media ops run did not finish within the test deadline")
+	return mediaops.Snapshot{}
+}
 
 func TestNextMediaOpsBatchAppliesOneItemThenReplans(t *testing.T) {
 	items := []mediaops.PlanItem{

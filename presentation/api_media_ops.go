@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"indexer/domain"
+	"indexer/mediaops"
 
 	"github.com/gofiber/fiber/v2"
 )
@@ -90,11 +91,34 @@ func mediaOpsExternalMoveHandler(d *domain.Domain) fiber.Handler {
 
 func mediaOpsProgressHandler(d *domain.Domain) fiber.Handler {
 	return func(c *fiber.Ctx) error {
-		out, err := d.MediaOpsProgress()
+		runID := strings.TrimSpace(c.Query("runId"))
+		var out mediaops.Snapshot
+		var err error
+		if runID == "" {
+			out, err = d.MediaOpsProgress()
+		} else {
+			out, err = d.MediaOpsStatusForRun(runID)
+			if err == nil && out.Run.ID == "" {
+				return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "media operation run not found"})
+			}
+		}
 		if err != nil {
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
 		return c.JSON(out)
+	}
+}
+
+func mediaOpsIntegrityStartHandler(d *domain.Domain) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		if !mediaOpsLoopbackPeer(c) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "loopback access required"})
+		}
+		out, err := d.StartMediaOpsIntegrityCheck()
+		if err != nil {
+			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.Status(http.StatusAccepted).JSON(out)
 	}
 }
 

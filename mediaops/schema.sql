@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS media_ops_items (
   destination_scope TEXT NOT NULL DEFAULT '',
   category TEXT NOT NULL DEFAULT '',
   size_bytes INTEGER NOT NULL DEFAULT 0,
+  file_modified_at INTEGER NOT NULL DEFAULT 0,
   reason TEXT NOT NULL DEFAULT '',
   error TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,

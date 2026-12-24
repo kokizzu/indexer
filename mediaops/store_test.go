@@ -148,6 +148,62 @@ func TestDurableQueuesPersistIndependentLanesAndDeduplicateActiveTasks(t *testin
 	}
 }
 
+func TestIntegrityQueuePersistsItemsDeduplicatesPassedIdentitiesAndResumesInPlace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "progress.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []PlanItem{
+		{ID: "file-a", Title: "A.mkv", State: "pending", SourcePath: "/library/A.mkv", SizeBytes: 10, FileModifiedAt: 1000},
+		{ID: "file-b", Title: "B.mkv", State: "pending", SourcePath: "/library/B.mkv", SizeBytes: 20, FileModifiedAt: 2000},
+	}
+	run, created, err := store.EnqueueRunWithItemsUnique(Run{ID: "integrity-1", Task: "full-video-decode", QueueName: "integrity-check"}, items)
+	if err != nil || !created || run.Status != "queued" {
+		t.Fatalf("integrity enqueue=%+v created=%t err=%v", run, created, err)
+	}
+	duplicate, created, err := store.EnqueueRunWithItemsUnique(Run{ID: "integrity-duplicate", Task: "full-video-decode", QueueName: "integrity-check"}, items)
+	if err != nil || created || duplicate.ID != run.ID {
+		t.Fatalf("active integrity dedupe=%+v created=%t err=%v", duplicate, created, err)
+	}
+	if err := store.UpdateItem(run.ID, "file-a", "verified", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, claimed, err := store.ClaimNextRun("integrity-check"); err != nil || !claimed {
+		t.Fatalf("claim integrity run: claimed=%t err=%v", claimed, err)
+	}
+	if err := store.UpdateItem(run.ID, "file-b", "running", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	recovered, resumed, err := store.ResumeInterruptedRun("integrity-check", "full-video-decode")
+	if err != nil || !resumed || recovered.ID != run.ID || recovered.Status != "queued" {
+		t.Fatalf("resumed run=%+v resumed=%t err=%v", recovered, resumed, err)
+	}
+	snapshot, err := store.SnapshotForRun(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Run.Total != 2 || snapshot.Run.Verified != 1 || snapshot.Run.Pending != 1 {
+		t.Fatalf("resumed integrity progress=%+v", snapshot.Run)
+	}
+	states := map[string]string{}
+	for _, item := range snapshot.Items {
+		states[item.ID] = item.State
+	}
+	if states["file-a"] != "verified" || states["file-b"] != "pending" {
+		t.Fatalf("resumed item states=%v", states)
+	}
+}
+
 func TestInterruptedSortRunIsRequeuedExactlyOnceAfterRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "progress.sqlite")
 	store, err := Open(path)

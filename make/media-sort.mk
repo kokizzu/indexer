@@ -330,7 +330,7 @@ media-ops-progress-test:
 	python3 -B -m unittest scripts/test_media_sort_progress.py
 
 media-ops-polling-test:
-	node --test scripts/test_media_ops_polling.mjs
+	node --test scripts/test_media_ops_polling.mjs svelte/_components/MediaOpsTabPane.test.js
 
 media-ops-sort-start:
 	curl --fail --silent --show-error --request POST "$(MEDIA_OPS_URL)/api/media-ops/start"
@@ -348,6 +348,11 @@ media-ops-inventory-review-test:
 
 media-ops-sort-sync:
 	curl --fail --silent --show-error --request POST "$(MEDIA_OPS_URL)/api/media-ops/sync"
+
+.PHONY: media-ops-integrity-check
+media-ops-integrity-check:
+	@test -n "$$MEDIA_AUDIT_FILE" || { printf '%s\n' 'Set MEDIA_AUDIT_FILE to an absolute media path'; exit 2; }
+	python3 -u scripts/media-sort/media_integrity_gate.py verify-pinned "$$MEDIA_AUDIT_FILE"
 
 MEDIA_OPS_MOVE_SOURCE ?=
 MEDIA_OPS_MOVE_DESTINATION ?=

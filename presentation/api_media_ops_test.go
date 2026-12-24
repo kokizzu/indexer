@@ -34,6 +34,71 @@ func TestMediaOpsProgressRouteReturnsEmptySnapshot(t *testing.T) {
 	}
 }
 
+func TestMediaOpsProgressRouteReturnsSelectedRunDetails(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "progress.sqlite")
+	store, err := mediaops.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const runID = "integrity-check-selected"
+	const itemID = "abc123"
+	if err := store.UpsertPlan(mediaops.Run{
+		ID: runID, Task: "full-video-decode", QueueName: "integrity-check", Status: "completed",
+	}, []mediaops.PlanItem{{
+		ID: itemID, Title: "Example S01E01.mkv", State: "verified", SourcePath: "/library/Example S01E01.mkv",
+		SizeBytes: 123, FileModifiedAt: 456, Reason: "Full video decode passed",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	dom := domain.New(conf.Config{MediaOpsDB: dbPath})
+	app := (&WebServer{Domain: dom}).App()
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/media-ops/progress?runId="+runID, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var snapshot mediaops.Snapshot
+	if err := json.NewDecoder(res.Body).Decode(&snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK || snapshot.Run.ID != runID || snapshot.Run.Verified != 1 || len(snapshot.Items) != 1 || snapshot.Items[0].State != "verified" {
+		t.Fatalf("status=%d snapshot=%+v", res.StatusCode, snapshot)
+	}
+}
+
+func TestMediaOpsProgressRouteReturnsNotFoundForUnknownRun(t *testing.T) {
+	dom := domain.New(conf.Config{MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite")})
+	app := (&WebServer{Domain: dom}).App()
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/media-ops/progress?runId=unknown", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("status=%d, want 404", res.StatusCode)
+	}
+}
+
+func TestMediaOpsIntegrityStartRouteRejectsNonLoopback(t *testing.T) {
+	dom := domain.New(conf.Config{MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite")})
+	app := (&WebServer{Domain: dom}).App()
+	request := httptest.NewRequest(http.MethodPost, "/api/media-ops/integrity/start", nil)
+	request.RemoteAddr = "192.0.2.10:4567"
+	request.Header.Set("X-Real-IP", "127.0.0.1")
+	res, err := app.Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("status=%d, want 403", res.StatusCode)
+	}
+}
+
 func TestMediaSortTitleAliasesRouteReadsArchivedClickHouseArtifact(t *testing.T) {
 	var query string
 	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

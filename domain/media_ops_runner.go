@@ -3,10 +3,12 @@ package domain
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -20,10 +22,12 @@ var ErrMediaOpsRunActive = errors.New("a media sort run is already active")
 var mediaEpisodeIDs = regexp.MustCompile(`(?i)S[0-9]{1,2}E[0-9]{1,3}`)
 
 const (
-	mediaOpsSortQueue = "qbt-sort"
-	mediaOpsSyncQueue = "index-sync"
-	mediaOpsSortTask  = "completed-qbt-sort"
-	mediaOpsSyncTask  = "clickhouse-path-sync"
+	mediaOpsSortQueue      = "qbt-sort"
+	mediaOpsSyncQueue      = "index-sync"
+	mediaOpsIntegrityQueue = "integrity-check"
+	mediaOpsSortTask       = "completed-qbt-sort"
+	mediaOpsSyncTask       = "clickhouse-path-sync"
+	mediaOpsIntegrityTask  = "full-video-decode"
 )
 
 func (d *Domain) StartMediaOpsSort() (mediaops.Snapshot, error) {
@@ -67,6 +71,71 @@ func (d *Domain) StartMediaOpsIndexSync() (mediaops.Snapshot, error) {
 	return store.Snapshot()
 }
 
+func (d *Domain) StartMediaOpsIntegrityCheck() (mediaops.Snapshot, error) {
+	workflow := mediaops.Workflow{Dir: d.Cfg.MediaOpsWorkflowDir}
+	if err := workflow.Validate(); err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	store, err := d.mediaOpsStore()
+	if err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	if existing, _, err := store.ResumeInterruptedRun(mediaOpsIntegrityQueue, mediaOpsIntegrityTask); err != nil {
+		return mediaops.Snapshot{}, err
+	} else if existing.ID != "" {
+		d.startMediaOpsQueueWorker(mediaOpsIntegrityQueue)
+		return store.SnapshotForRun(existing.ID)
+	}
+
+	roots := d.Cfg.AllRoots()
+	if len(roots) == 0 {
+		return mediaops.Snapshot{}, errors.New("no configured media roots for integrity check")
+	}
+	if _, err := d.CheckMediaMounts(roots, false); err != nil {
+		return mediaops.Snapshot{}, fmt.Errorf("media mount preflight: %w", err)
+	}
+	entries, err := d.MediaLibrarySnapshot(roots)
+	if err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	items := make([]mediaops.PlanItem, 0, len(entries))
+	for _, entry := range entries {
+		path := filepath.Clean(strings.TrimSpace(entry.Path))
+		if entry.IsDir != 0 || entry.Size <= 0 || !filepath.IsAbs(path) || !isConfiguredMediaOpsVideo(path, d.Cfg.MoviesExts) {
+			continue
+		}
+		if _, ok := d.mediaIndexRootFor(path); !ok {
+			continue
+		}
+		itemID := mediaIntegrityItemID(path, entry.Size, entry.ModifiedAt)
+		items = append(items, mediaops.PlanItem{
+			ID: itemID, Title: entry.Base, State: "pending", SourcePath: path,
+			SizeBytes: entry.Size, FileModifiedAt: entry.ModifiedAt,
+		})
+	}
+	if len(items) == 0 {
+		snapshot, err := store.Snapshot()
+		if err != nil {
+			return mediaops.Snapshot{}, err
+		}
+		snapshot.Message = "No eligible videos in the current ClickHouse library snapshot"
+		return snapshot, nil
+	}
+	runID, err := newMediaOpsRunID("integrity-check")
+	if err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	run, _, err := store.EnqueueRunWithItemsUnique(mediaops.Run{
+		ID: runID, Task: mediaOpsIntegrityTask, QueueName: mediaOpsIntegrityQueue, Priority: 5,
+		Activity: fmt.Sprintf("Queued %d indexed videos for full decode", len(items)),
+	}, items)
+	if err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	d.startMediaOpsQueueWorker(mediaOpsIntegrityQueue)
+	return store.SnapshotForRun(run.ID)
+}
+
 func (d *Domain) StartMediaOpsWorkers() error {
 	if err := (mediaops.Workflow{Dir: d.Cfg.MediaOpsWorkflowDir}).Validate(); err != nil {
 		return err
@@ -83,6 +152,11 @@ func (d *Domain) StartMediaOpsWorkers() error {
 		return err
 	}
 	d.startMediaOpsQueueWorker(mediaOpsSortQueue)
+	if integrityRun, _, err := store.ResumeInterruptedRun(mediaOpsIntegrityQueue, mediaOpsIntegrityTask); err != nil {
+		return err
+	} else if integrityRun.ID != "" {
+		d.startMediaOpsQueueWorker(mediaOpsIntegrityQueue)
+	}
 	pending, err := store.PendingSyncCount()
 	if err != nil {
 		return err
@@ -99,6 +173,26 @@ func newMediaOpsRunID(prefix string) (string, error) {
 		return "", err
 	}
 	return prefix + "-" + hex.EncodeToString(entropy[:]), nil
+}
+
+func mediaIntegrityItemID(path string, size, modifiedAt int64) string {
+	identity := fmt.Sprintf("%s\x00%d\x00%d", filepath.Clean(path), size, modifiedAt)
+	digest := sha256.Sum256([]byte(identity))
+	return hex.EncodeToString(digest[:])
+}
+
+func isConfiguredMediaOpsVideo(path string, extensions []string) bool {
+	extension := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
+	if extension == "" {
+		return false
+	}
+	for _, configured := range extensions {
+		configured = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(configured)), ".")
+		if configured != "" && extension == configured {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *Domain) startMediaOpsQueueWorker(queueName string) {
@@ -167,6 +261,8 @@ func (d *Domain) runMediaOpsQueue(ctx context.Context, queueName string) {
 			d.runMediaOpsSort(ctx, workflow, store, run.ID)
 		case queueName == mediaOpsSyncQueue && run.Task == mediaOpsSyncTask:
 			retryCompletedSync = d.runMediaOpsIndexSync(store, run.ID) == "completed"
+		case queueName == mediaOpsIntegrityQueue && run.Task == mediaOpsIntegrityTask:
+			d.runMediaOpsIntegrity(ctx, workflow, store, run.ID)
 		default:
 			d.finishMediaOpsRun(store, run.ID, "failed", "dispatch", "No worker registered for task", fmt.Sprintf("queue=%s task=%s", queueName, run.Task))
 		}
@@ -197,6 +293,145 @@ func (d *Domain) runMediaOpsIndexSync(store *mediaops.Store, runID string) strin
 		}
 		_ = store.UpdateRun(runID, mediaops.Run{Status: "running", Phase: "index-sync", Activity: fmt.Sprintf("Applying %d remaining path changes", pending)})
 	}
+}
+
+func (d *Domain) runMediaOpsIntegrity(ctx context.Context, workflow mediaops.Workflow, store *mediaops.Store, runID string) {
+	items, err := store.PendingItems(runID)
+	if err != nil {
+		d.finishMediaOpsRun(store, runID, "failed", "full-decode", "Could not load durable integrity items", err.Error())
+		return
+	}
+	if err := store.UpdateRun(runID, mediaops.Run{
+		Status: "running", Phase: "full-decode", Activity: fmt.Sprintf("Full decode checks: %d pending", len(items)),
+	}); err != nil {
+		log.Printf("media-ops integrity run %s: start progress: %v", runID, err)
+		if finishErr := store.UpdateRun(runID, mediaops.Run{
+			Status: "failed", Phase: "full-decode", Activity: "Could not persist integrity-run start progress",
+			LastError: err.Error(),
+		}); finishErr != nil {
+			log.Printf("media-ops integrity run %s: could not persist failed start state: %v", runID, finishErr)
+		}
+		return
+	}
+	var failures []string
+	for index, item := range items {
+		if err := store.UpdateItem(runID, item.ID, "running", "", ""); err != nil {
+			failures = append(failures, fmt.Sprintf("%s: could not persist running state: %v", item.Title, err))
+			continue
+		}
+		before, identityErr := d.checkIntegrityItemIdentity(item)
+		if identityErr != nil {
+			_ = store.UpdateItem(runID, item.ID, "held", identityErr.Error(), "")
+			failures = append(failures, fmt.Sprintf("%s: %s", item.Title, identityErr.Error()))
+			continue
+		}
+
+		_ = store.UpdateRun(runID, mediaops.Run{
+			Status: "running", Phase: "full-decode", CurrentItem: item.Title,
+			Activity: fmt.Sprintf("Checking video %d of %d", index+1, len(items)),
+		})
+		var progressErr error
+		itemCtx, cancel := context.WithCancel(ctx)
+		verifyErr := workflow.VerifyIntegrity(itemCtx, item.SourcePath, func(line string) {
+			line = strings.TrimSpace(line)
+			if len(line) > 600 {
+				line = line[:600]
+			}
+			if line == "" || progressErr != nil {
+				return
+			}
+			progressErr = store.UpdateRun(runID, mediaops.Run{
+				Status: "running", Phase: "full-decode", CurrentItem: item.Title, Activity: line,
+			})
+			if progressErr != nil {
+				cancel()
+			}
+		})
+		cancel()
+		if progressErr != nil {
+			_ = store.UpdateItem(runID, item.ID, "failed", "Could not persist decode progress", progressErr.Error())
+			failures = append(failures, fmt.Sprintf("%s: could not persist decode progress: %v", item.Title, progressErr))
+			continue
+		}
+		if mountErr := d.checkIntegrityMount(item.SourcePath); mountErr != nil {
+			_ = store.UpdateItem(runID, item.ID, "held", "mount changed or became unavailable during decode", mountErr.Error())
+			failures = append(failures, fmt.Sprintf("%s: mount changed or became unavailable during decode: %v", item.Title, mountErr))
+			continue
+		}
+		after, statErr := os.Lstat(item.SourcePath)
+		if afterErr := validateIntegrityAfter(item, before, after, statErr); afterErr != nil {
+			_ = store.UpdateItem(runID, item.ID, "held", afterErr.Error(), "")
+			failures = append(failures, fmt.Sprintf("%s: %s", item.Title, afterErr.Error()))
+			continue
+		}
+		if verifyErr != nil {
+			message := verifyErr.Error()
+			_ = store.UpdateItem(runID, item.ID, "failed", "Full decode failed", message)
+			failures = append(failures, fmt.Sprintf("%s: %s", item.Title, message))
+			continue
+		}
+		reason := "Full video decode passed"
+		_ = store.UpdateItem(runID, item.ID, "verified", reason, "")
+	}
+
+	snapshot, snapshotErr := store.SnapshotForRun(runID)
+	if snapshotErr != nil {
+		d.finishMediaOpsRun(store, runID, "failed", "completed", "Could not summarize integrity run", snapshotErr.Error())
+		return
+	}
+	status := "completed"
+	if snapshot.Run.Pending > 0 || snapshot.Run.Running > 0 || snapshot.Run.Held > 0 || snapshot.Run.Failed > 0 || len(failures) > 0 {
+		status = "partial"
+	}
+	d.finishMediaOpsRun(store, runID, status, "completed", fmt.Sprintf(
+		"Full decode finished: %d verified, %d held, %d failed", snapshot.Run.Verified, snapshot.Run.Held, snapshot.Run.Failed,
+	), strings.Join(uniqueStrings(failures), "; "))
+}
+
+func (d *Domain) checkIntegrityItemIdentity(item mediaops.PlanItem) (os.FileInfo, error) {
+	path := filepath.Clean(strings.TrimSpace(item.SourcePath))
+	if !filepath.IsAbs(path) || path == string(filepath.Separator) {
+		return nil, errors.New("indexed video path is not a non-root absolute path")
+	}
+	if _, ok := d.mediaIndexRootFor(path); !ok {
+		return nil, errors.New("indexed video path is outside configured media roots")
+	}
+	if err := d.checkIntegrityMount(path); err != nil {
+		return nil, fmt.Errorf("media mount preflight: %w", err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("indexed video is unavailable; held without inferring deletion: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("indexed video is not a regular non-symlink file")
+	}
+	if !isIndexedIdentity(info, item) {
+		return nil, errors.New("indexed video size or modification time changed; refresh inventory before retrying")
+	}
+	return info, nil
+}
+
+func (d *Domain) checkIntegrityMount(path string) error {
+	_, err := d.CheckMediaMounts([]string{path}, false)
+	return err
+}
+
+func isIndexedIdentity(info os.FileInfo, item mediaops.PlanItem) bool {
+	if info == nil || !info.Mode().IsRegular() || info.Size() != item.SizeBytes {
+		return false
+	}
+	return item.FileModifiedAt <= 0 || info.ModTime().UnixMilli() == item.FileModifiedAt
+}
+
+func validateIntegrityAfter(item mediaops.PlanItem, before, after os.FileInfo, statErr error) error {
+	if statErr != nil {
+		return fmt.Errorf("video disappeared after decode; held without changing inventory: %w", statErr)
+	}
+	if before == nil || after == nil || !isIndexedIdentity(after, item) || !os.SameFile(before, after) || before.ModTime() != after.ModTime() {
+		return errors.New("video identity changed during decode; result not recorded as verified")
+	}
+	return nil
 }
 
 func (d *Domain) enqueueMediaOpsSync(store *mediaops.Store, pending int) (mediaops.Run, bool, error) {

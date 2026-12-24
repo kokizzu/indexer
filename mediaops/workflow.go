@@ -91,6 +91,14 @@ func (w Workflow) VerifySelected(ctx context.Context, hashes []string, onLine fu
 	return w.runTargetWithEnv(ctx, "verify-sort-finished-qbt-current-selected", map[string]string{"QBT_SORT_HASHES": selection}, onLine)
 }
 
+func (w Workflow) VerifyIntegrity(ctx context.Context, path string, onLine func(string)) error {
+	path = filepath.Clean(strings.TrimSpace(path))
+	if !filepath.IsAbs(path) || path == string(filepath.Separator) {
+		return errors.New("integrity-check path must be a non-root absolute path")
+	}
+	return w.runTargetWithEnv(ctx, "media-ops-integrity-check", map[string]string{"MEDIA_AUDIT_FILE": path}, onLine)
+}
+
 func (w Workflow) runTarget(ctx context.Context, target string, onLine func(string)) error {
 	return w.runTargetWithEnv(ctx, target, nil, onLine)
 }
