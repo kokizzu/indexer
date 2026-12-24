@@ -20,7 +20,93 @@ sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
 
 
+def test_qbt_move_detaches_before_cleanup_sidecars() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        save_path = root / "download" / "Example S01 batch"
+        save_path.mkdir(parents=True)
+        source = save_path / "Example.S01E01.mkv"
+        source.write_bytes(b"verified episode payload")
+        sidecar = save_path / "[TGx]Downloaded from tracker.txt"
+        sidecar.write_bytes(b"metadata")
+        destination_dir = root / "library" / "Example S01 [1Ew0]"
+        destination = destination_dir / source.name
+        media_size = source.stat().st_size
+
+        class SidecarQbt:
+            def __init__(self) -> None:
+                self.removed = False
+                self.save_path = save_path
+                self.paths = [source, sidecar]
+
+            def info(self, torrent_hash: str | None = None) -> list[dict[str, object]]:
+                if self.removed or torrent_hash not in (None, "sidecar-test"):
+                    return []
+                return [{
+                    "hash": "sidecar-test",
+                    "name": "Example S01 batch",
+                    "progress": 1,
+                    "amount_left": 0,
+                    "save_path": str(self.save_path),
+                    "content_path": str(self.save_path),
+                    "size": media_size,
+                }]
+
+            def files(self, _torrent_hash: str) -> list[dict[str, object]]:
+                if self.removed:
+                    return []
+                return [
+                    {"name": path.name, "size": path.stat().st_size, "priority": 1}
+                    for path in self.paths if path.exists()
+                ]
+
+            def set_location(self, _torrent_hash: str, location: Path) -> None:
+                relocated: list[Path] = []
+                for path in self.paths:
+                    target = location / path.name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    path.rename(target)
+                    relocated.append(target)
+                self.paths = relocated
+                self.save_path = location
+
+            def delete(self, _torrent_hash: str, delete_files: bool) -> None:
+                assert delete_files is False
+                self.removed = True
+
+        row = {
+            "status": "apply",
+            "action": "move_remove_qbt",
+            "hash": "sidecar-test",
+            "source": str(source),
+            "source_size": str(media_size),
+            "destination_dir": str(destination_dir),
+            "destination": str(destination),
+            "rename_from": "",
+            "cleanup_path": "",
+            "cleanup_extras": MODULE.cleanup_snapshot([sidecar]),
+            "merge_plan": "",
+            "merge_sources": "",
+            "batch_members": "[]",
+            "batch_cleanup_dirs": "[]",
+        }
+        original_integrity = MODULE.verify_media_integrity
+        original_sleep = MODULE.time.sleep
+        MODULE.verify_media_integrity = MODULE.sha256_file
+        MODULE.time.sleep = lambda _seconds: None
+        try:
+            qbt = SidecarQbt()
+            applied = MODULE.apply_rows(qbt, [row])
+            assert applied[0]["result"] == "moved_and_qbt_removed", applied[0]
+            assert qbt.removed and destination.is_file() and not sidecar.exists()
+            assert MODULE.verify_rows(qbt, [row], applied) == 0
+        finally:
+            MODULE.verify_media_integrity = original_integrity
+            MODULE.time.sleep = original_sleep
+
+
 def main() -> None:
+    test_qbt_move_detaches_before_cleanup_sidecars()
     with tempfile.TemporaryDirectory() as temp:
         plan = Path(temp) / "sort_finished_qbt_current_plan.tsv"
         rows = [{"hash": "a" * 40, "qbt_name": "Example S01" * 100}]
@@ -4041,6 +4127,8 @@ def main() -> None:
         old_western_movie_root = MODULE.WESTERN_MOVIE_ROOT
         MODULE.ANIME_FINAL = base / "anime"
         MODULE.WESTERN_MOVIE_ROOT = base / "western"
+        sequel_folder = MODULE.WESTERN_MOVIE_ROOT / "_wSequels" / "Spider-Man 2026 Brand New Day [w0]"
+        sequel_folder.mkdir(parents=True)
         MODULE.reset_library_index()
         routes = (
             ("Ad.Astra.2019.HDRip", "western", "Ad Astra 2019"),
@@ -4053,6 +4141,7 @@ def main() -> None:
             ("Jurassic World Rebirth 2025", "western", "Jurassic World Rebirth 2025"),
             ("La.Haine.1995", "western", "La Haine 1995"),
             ("Portrait of A Lady on Fire.2019", "western", "Portrait of a Lady on Fire 2019"),
+            ("Spider-Man Brand New Day 2026 576p WEBRip x265-SSN", "western_sequels", "Spider-Man Brand New Day 2026"),
             ("Star Wars The Mandalorian And Grogu 2026", "western", "Star Wars The Mandalorian and Grogu 2026"),
             ("Superman 2025", "western", "Superman 2025"),
             ("The Naked Gun 2025", "western", "The Naked Gun 2025"),
@@ -4067,6 +4156,8 @@ def main() -> None:
                 assert rule.display == display, rule
                 if category == "anime":
                     assert rule.root == MODULE.ANIME_FINAL, rule
+                elif category == "western_sequels":
+                    assert rule.root == sequel_folder, rule
                 else:
                     assert rule.root == MODULE.WESTERN_MOVIE_ROOT / f"_w{rule.year}" / f"{display} [w0]", rule
 

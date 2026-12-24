@@ -86,6 +86,10 @@ KNOWN_COMPLETED_FILM_ROUTES = (
         ("Portrait of a Lady on Fire",),
     ),
     (
+        "spidermanbrandnewday", 2026, "western_sequels", "Spider-Man Brand New Day",
+        ("Spider-Man Brand New Day", "Spider-Man 2026 Brand New Day"),
+    ),
+    (
         "starwarsthemandalorianandgrogu", 2026, "western",
         "Star Wars The Mandalorian and Grogu",
         ("Star Wars The Mandalorian and Grogu", "The Mandalorian and Grogu"),
@@ -1447,7 +1451,9 @@ def known_completed_film_rule(name: str, source: Path) -> Rule | None:
                 year=year,
             )
 
-        year_root = WESTERN_MOVIE_ROOT / f"_w{year}"
+        year_root = WESTERN_MOVIE_ROOT / (
+            "_wSequels" if category == "western_sequels" else f"_w{year}"
+        )
         matches = known_movie_dirs(year_root, aliases, year)
         exact_matches = []
         if source.is_file():
@@ -5942,9 +5948,21 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                 result["cleanup_extras"] = exclude_cleanup_keeper(
                     result.get("cleanup_extras", row["cleanup_extras"]), destination
                 )
-                verify_cleanup_entries(result["cleanup_extras"], current_qbt_paths(client))
+                verify_cleanup_entries(
+                    result["cleanup_extras"],
+                    current_qbt_paths(client, exclude_hash=torrent_hash),
+                )
             client.delete(torrent_hash, False)
-            time.sleep(1)
+            removed = False
+            for _ in range(30):
+                if not qbt_has_hash(client, torrent_hash):
+                    removed = True
+                    break
+                time.sleep(1)
+            if not removed:
+                result["detail"] = "qB record-only removal did not verify; retained files and cleanup extras"
+                results.append(result)
+                continue
             if row.get("merge_plan"):
                 apply_merge_items(row["merge_plan"], row.get("merge_sources", ""))
             cleanup = Path(row["cleanup_path"]) if row.get("cleanup_path") else None
@@ -5963,7 +5981,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
             )
             if row.get("merge_sources"):
                 apply_merge_items("", row["merge_sources"])
-            if not destination.exists() or destination.stat().st_size != planned_size or qbt_has_hash(client, torrent_hash):
+            if not destination.exists() or destination.stat().st_size != planned_size:
                 result["detail"] = "post-move or qB removal verification failed"
                 results.append(result)
                 continue
