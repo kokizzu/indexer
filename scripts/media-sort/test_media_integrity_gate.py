@@ -310,6 +310,18 @@ def main() -> None:
         assert row[2] == MODULE.hashlib.sha256(message).hexdigest()
 
     with tempfile.TemporaryDirectory() as temp:
+        database = Path(temp) / "legacy-receipts.sqlite"
+        with sqlite3.connect(database) as connection:
+            connection.execute("""CREATE TABLE decode_diagnostics (
+                hash TEXT NOT NULL, stage TEXT NOT NULL, exit_code INTEGER NOT NULL,
+                content_zlib BLOB NOT NULL, uncompressed_bytes INTEGER NOT NULL,
+                sha256 TEXT NOT NULL, created REAL NOT NULL,
+                PRIMARY KEY(hash, stage))""")
+            MODULE.ensure_receipt_schema(connection)
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(decode_diagnostics)")}
+        assert "profile" in columns, columns
+
+    with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         source = root / "failed.mkv"
         source.write_bytes(b"exact media bytes")
@@ -427,6 +439,79 @@ def main() -> None:
             MODULE.decode_profile = lambda: "test-profile-v2"
             expect_decode_failure(source)
             assert calls["ffmpeg"] == 3, calls
+        finally:
+            MODULE.ROOT = old_root
+            MODULE.subprocess.run = old_run
+            MODULE.run_ffmpeg_with_progress = old_ffmpeg
+            if old_profile is None:
+                del MODULE.decode_profile
+            else:
+                MODULE.decode_profile = old_profile
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        source = root / "legacy-failed.mkv"
+        source.write_bytes(b"legacy corrupt media bytes")
+        cache = root / "cache"
+        cache.mkdir()
+        old_root = MODULE.ROOT
+        old_profile = getattr(MODULE, "decode_profile", None)
+        old_run = MODULE.subprocess.run
+        old_ffmpeg = MODULE.run_ffmpeg_with_progress
+        MODULE.ROOT = cache
+        MODULE.decode_profile = lambda: "test-profile-v2"
+        calls = {"ffmpeg": 0}
+        digest = MODULE.content_hash(source)
+        with sqlite3.connect(cache / "receipts.sqlite") as connection:
+            MODULE.ensure_receipt_schema(connection)
+            MODULE.store_decode_diagnostic(
+                connection,
+                digest,
+                "initial",
+                1,
+                b"corrupt decoded frame",
+            )
+
+        def fake_probe(command, **_kwargs):
+            return type("ProbeResult", (), {
+                "stdout": json.dumps({
+                    "streams": [{"codec_type": "video", "codec_name": "h264", "index": 0}],
+                    "format": {"format_name": "matroska,webm", "duration": "1"},
+                })
+            })()
+
+        def fake_decode(command, *_args, **_kwargs):
+            calls["ffmpeg"] += 1
+            return MODULE.subprocess.CompletedProcess(command, 1, b"", b"corrupt decoded frame")
+
+        MODULE.subprocess.run = fake_probe
+        MODULE.run_ffmpeg_with_progress = fake_decode
+        try:
+            try:
+                MODULE.verify(source)
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError("legacy failed decode unexpectedly passed")
+            assert calls["ffmpeg"] == 0, calls
+
+            source.write_bytes(b"legacy temporarily unreadable media bytes")
+            transient_digest = MODULE.content_hash(source)
+            with sqlite3.connect(cache / "receipts.sqlite") as connection:
+                MODULE.store_decode_diagnostic(
+                    connection,
+                    transient_digest,
+                    "initial",
+                    1,
+                    b"Input/output error",
+                )
+            try:
+                MODULE.verify(source)
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError("transient legacy failure unexpectedly passed")
+            assert calls["ffmpeg"] == 1, calls
         finally:
             MODULE.ROOT = old_root
             MODULE.subprocess.run = old_run

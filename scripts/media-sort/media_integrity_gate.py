@@ -58,9 +58,12 @@ def ensure_receipt_schema(connection):
     connection.execute('''CREATE TABLE IF NOT EXISTS decode_diagnostics (
         hash TEXT NOT NULL, stage TEXT NOT NULL, exit_code INTEGER NOT NULL,
         content_zlib BLOB NOT NULL, uncompressed_bytes INTEGER NOT NULL,
-        sha256 TEXT NOT NULL, created REAL NOT NULL,
+        sha256 TEXT NOT NULL, created REAL NOT NULL, profile TEXT,
         PRIMARY KEY(hash, stage)
     )''')
+    diagnostic_columns={row[1] for row in connection.execute('PRAGMA table_info(decode_diagnostics)')}
+    if 'profile' not in diagnostic_columns:
+        connection.execute('ALTER TABLE decode_diagnostics ADD COLUMN profile TEXT')
     connection.execute('''CREATE TABLE IF NOT EXISTS decode_failures (
         hash TEXT NOT NULL, profile TEXT NOT NULL, size INTEGER NOT NULL,
         stage TEXT NOT NULL, exit_code INTEGER NOT NULL,
@@ -69,16 +72,16 @@ def ensure_receipt_schema(connection):
         PRIMARY KEY(hash, profile)
     )''')
 
-def store_decode_diagnostic(connection, digest, stage, exit_code, content):
+def store_decode_diagnostic(connection, digest, stage, exit_code, content, profile=None):
     if isinstance(content, str):
         content = content.encode('utf-8', errors='replace')
     if not content:
         content = f'ffmpeg exited {exit_code} without stderr output'.encode()
     connection.execute('''INSERT OR REPLACE INTO decode_diagnostics
-        (hash,stage,exit_code,content_zlib,uncompressed_bytes,sha256,created)
-        VALUES (?,?,?,?,?,?,?)''',
+        (hash,stage,exit_code,content_zlib,uncompressed_bytes,sha256,created,profile)
+        VALUES (?,?,?,?,?,?,?,?)''',
         (digest, stage, exit_code, zlib.compress(content, 9), len(content),
-         hashlib.sha256(content).hexdigest(), time.time()))
+         hashlib.sha256(content).hexdigest(), time.time(), profile))
 
 def transient_decode_failure(content):
     text=content.decode('utf-8',errors='replace') if isinstance(content,bytes) else str(content)
@@ -95,24 +98,40 @@ def store_decode_failure(connection, digest, size, profile, stage, exit_code, co
          hashlib.sha256(content).hexdigest(),time.time()))
 
 def cached_decode_failure(connection, digest, size, profile):
-    if not profile:return None
-    row=connection.execute('''SELECT stage,exit_code,content_zlib,uncompressed_bytes,sha256
-        FROM decode_failures WHERE hash=? AND profile=? AND size=?''',
-        (digest,profile,size)).fetchone()
-    if not row:return None
-    stage,exit_code,compressed,uncompressed_bytes,expected_sha=row
-    try:
-        content=zlib.decompress(compressed)
-    except zlib.error:
-        return None
-    if len(content)!=uncompressed_bytes or hashlib.sha256(content).hexdigest()!=expected_sha:
-        return None
-    if transient_decode_failure(content):
-        return None
-    return {'stage':stage,'exit_code':exit_code,'content':content}
+    if profile:
+        row=connection.execute('''SELECT stage,exit_code,content_zlib,uncompressed_bytes,sha256
+            FROM decode_failures WHERE hash=? AND profile=? AND size=?''',
+            (digest,profile,size)).fetchone()
+        if row:
+            stage,exit_code,compressed,uncompressed_bytes,expected_sha=row
+            try:
+                content=zlib.decompress(compressed)
+            except zlib.error:
+                content=None
+            if (content is not None and len(content)==uncompressed_bytes
+                    and hashlib.sha256(content).hexdigest()==expected_sha
+                    and not transient_decode_failure(content)):
+                return {'stage':stage,'exit_code':exit_code,'content':content}
+
+    # Older diagnostics predate profile-keyed failures. Reuse only an exact-hash,
+    # integrity-checked deterministic failure; never claim its ffmpeg profile.
+    rows=connection.execute('''SELECT stage,exit_code,content_zlib,uncompressed_bytes,sha256
+        FROM decode_diagnostics WHERE hash=? AND profile IS NULL
+        ORDER BY created DESC,stage''',(digest,)).fetchall()
+    for stage,exit_code,compressed,uncompressed_bytes,expected_sha in rows:
+        try:
+            content=zlib.decompress(compressed)
+        except zlib.error:
+            continue
+        if (len(content)!=uncompressed_bytes
+                or hashlib.sha256(content).hexdigest()!=expected_sha
+                or transient_decode_failure(content)):
+            continue
+        return {'stage':stage,'exit_code':exit_code,'content':content,
+                'legacy_profile_unknown':True}
+    return None
 
 def cached_failure_for_identity(path, stat_result, profile):
-    if not profile:return None
     database=ROOT/'receipts.sqlite'
     if not database.is_file():return None
     with sqlite3.connect(database,timeout=60) as connection:
@@ -431,8 +450,13 @@ def verify(path, read_path=None, pass_fds=()):
             return digest
         cached_failure=cached_failure_for_identity(p,before,profile)
         if cached_failure is not None:
-            print('FULL DECODE FAILED CACHED',p,flush=True)
-            raise AssertionError('Decode requires review (cached failure): '+str(p))
+            label='FULL DECODE FAILED CACHED'
+            detail='Decode requires review (cached failure)'
+            if cached_failure.get('legacy_profile_unknown'):
+                label+=' LEGACY PROFILE UNKNOWN'
+                detail+='; legacy decoder profile is unknown'
+            print(label,p,flush=True)
+            raise AssertionError(detail+': '+str(p))
         digest=content_hash(source)
         if identity!=stat_identity(p,source.stat()):
             raise ValueError('File content changed while hashing: '+str(p))
@@ -468,8 +492,13 @@ def _verify_locked(p,before,digest,source,pass_fds=(),profile=None):
         remember_file_identity(c,p,before,digest)
         c.commit()
         c.close()
-        print('FULL DECODE FAILED CACHED',p,flush=True)
-        raise AssertionError('Decode requires review (cached failure): '+str(p))
+        label='FULL DECODE FAILED CACHED'
+        detail='Decode requires review (cached failure)'
+        if cached_failure.get('legacy_profile_unknown'):
+            label+=' LEGACY PROFILE UNKNOWN'
+            detail+='; legacy decoder profile is unknown'
+        print(label,p,flush=True)
+        raise AssertionError(detail+': '+str(p))
     options=input_options(source)
     probe=subprocess.run(['ffprobe','-v','error',*options,'-show_streams','-show_format','-of','json',str(source)],capture_output=True,text=True,timeout=30,check=True,pass_fds=tuple(pass_fds))
     metadata=json.loads(probe.stdout)
@@ -565,7 +594,7 @@ def _verify_locked(p,before,digest,source,pass_fds=(),profile=None):
     assert (before.st_size,before.st_mtime_ns)==(after.st_size,after.st_mtime_ns),'File changed during decode'
     if result.returncode!=0 or lines:
         diagnostic='\n'.join(lines)
-        store_decode_diagnostic(c,digest,diagnostic_stage,result.returncode,diagnostic)
+        store_decode_diagnostic(c,digest,diagnostic_stage,result.returncode,diagnostic,profile)
         if profile and not transient_decode_failure(diagnostic):
             store_decode_failure(c,digest,before.st_size,profile,diagnostic_stage,
                                  result.returncode,diagnostic)
