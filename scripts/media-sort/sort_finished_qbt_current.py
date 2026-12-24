@@ -48,6 +48,55 @@ ANIME_STAGING = Path("/media/kyz/sshflashtor/_as-new")
 EASTERN_FINAL = Path("/media/kyz/sshglashtor/_es")
 EASTERN_STAGING = Path("/media/kyz/sshglashtor/_es2sort")
 WESTERN_FINAL = Path("/media/kyz/sshhlashtor/_ws")
+WESTERN_MOVIE_ROOT = EASTERN_MOVIE_ROOT.parent
+
+KNOWN_COMPLETED_FILM_ROUTES = (
+    ("adastra", 2019, "western", "Ad Astra", ("Ad Astra",)),
+    (
+        "anatomyofafall", 2023, "western", "Anatomy of a Fall, Anatomie d'une chute",
+        ("Anatomy of a Fall", "Anatomie d'une chute"),
+    ),
+    (
+        "ballerinafromtheworldofjohnwick", 2025, "western",
+        "Ballerina, From the World of John Wick",
+        ("Ballerina", "Ballerina From the World of John Wick"),
+    ),
+    (
+        "beavisandbuttheaddotheuniverse", 2022, "anime",
+        "Beavis and Butt-Head Do the Universe",
+        ("Beavis and Butt-Head Do the Universe", "Beavis and Butthead Do the Universe"),
+    ),
+    (
+        "borat2subsequentmoviefilm", 2020, "western", "Borat Subsequent Moviefilm",
+        ("Borat Subsequent Moviefilm", "Borat 2 Subsequent Moviefilm"),
+    ),
+    (
+        "indianajonesandthedialofdestiny", 2023, "western",
+        "Indiana Jones and the Dial of Destiny",
+        ("Indiana Jones and the Dial of Destiny",),
+    ),
+    ("jackassthemovie", 2002, "western", "Jackass The Movie", ("Jackass The Movie",)),
+    (
+        "jurassicworldrebirth", 2025, "western", "Jurassic World Rebirth",
+        ("Jurassic World Rebirth",),
+    ),
+    ("lahaine", 1995, "western", "La Haine", ("La Haine",)),
+    (
+        "portraitofaladyonfire", 2019, "western", "Portrait of a Lady on Fire",
+        ("Portrait of a Lady on Fire",),
+    ),
+    (
+        "starwarsthemandalorianandgrogu", 2026, "western",
+        "Star Wars The Mandalorian and Grogu",
+        ("Star Wars The Mandalorian and Grogu", "The Mandalorian and Grogu"),
+    ),
+    ("superman", 2025, "western", "Superman", ("Superman",)),
+    ("thenakedgun", 2025, "western", "The Naked Gun", ("The Naked Gun",)),
+    (
+        "thesecretofnimh", 1982, "anime", "The Secret of NIMH",
+        ("The Secret of NIMH", "Secret of NIMH"),
+    ),
+)
 KNOWN_WESTERN_SEASON_TOTALS = (
     (("supermanandlois", "supermanlois"), 1, 15),
 )
@@ -1332,10 +1381,142 @@ def existing_library_episode_rule(
     )
 
 
+def known_completed_film_rule(name: str, source: Path) -> Rule | None:
+    if parse_season_episode(name) is not None or parse_season_episode(source.name) is not None:
+        return None
+    normalized_name = norm(name)
+    for needle, year, category, display, aliases in KNOWN_COMPLETED_FILM_ROUTES:
+        if needle not in normalized_name or not re.search(rf"(?<!\d){year}(?!\d)", name):
+            continue
+        if category == "anime":
+            matches = matching_dirs(ANIME_FINAL, aliases, None)
+            exact_matches = []
+            if source.is_file():
+                source_size = source.stat().st_size
+                for folder in matches:
+                    if any(
+                        candidate.name.casefold() == source.name.casefold()
+                        and candidate.stat().st_size == source_size
+                        and same_file(source, candidate)
+                        for candidate in iter_videos(folder)
+                    ):
+                        exact_matches.append(folder)
+            if exact_matches:
+                return Rule(
+                    f"known_anime_film_{needle}",
+                    "anime_movie_existing",
+                    exact_matches[0],
+                    f"{display} {year}",
+                    aliases,
+                    year=year,
+                )
+            if len(matches) == 1:
+                return Rule(
+                    f"known_anime_film_{needle}",
+                    "anime_movie_existing",
+                    matches[0],
+                    f"{display} {year}",
+                    aliases,
+                    year=year,
+                )
+            if len(matches) > 1:
+                canonical = norm(f"{display} {year}")
+                canonical_matches = [
+                    folder for folder in matches
+                    if norm(folder_base(folder.name)) == canonical
+                ]
+                if len(canonical_matches) == 1:
+                    return Rule(
+                        f"known_anime_film_{needle}",
+                        "anime_movie_existing",
+                        canonical_matches[0],
+                        f"{display} {year}",
+                        aliases,
+                        year=year,
+                    )
+                raise ValueError(
+                    f"multiple existing folders for {display} {year}: "
+                    f"{', '.join(str(path) for path in matches)}"
+                )
+            return Rule(
+                f"known_anime_film_{needle}",
+                "anime_movie",
+                ANIME_FINAL,
+                f"{display} {year}",
+                aliases,
+                year=year,
+            )
+
+        year_root = WESTERN_MOVIE_ROOT / f"_w{year}"
+        matches = known_movie_dirs(year_root, aliases, year)
+        exact_matches = []
+        if source.is_file():
+            source_size = source.stat().st_size
+            for folder in matches:
+                if any(
+                    candidate.name.casefold() == source.name.casefold()
+                    and candidate.stat().st_size == source_size
+                    and same_file(source, candidate)
+                    for candidate in iter_videos(folder)
+                ):
+                    exact_matches.append(folder)
+        if exact_matches:
+            destination_dir = exact_matches[0]
+        elif len(matches) == 1:
+            destination_dir = matches[0]
+        elif len(matches) > 1:
+            canonical = norm(f"{display} {year}")
+            canonical_matches = [
+                folder for folder in matches
+                if norm(folder_base(folder.name)) == canonical
+            ]
+            if len(canonical_matches) != 1:
+                raise ValueError(
+                    f"multiple existing folders for {display} {year}: "
+                    f"{', '.join(str(path) for path in matches)}"
+                )
+            destination_dir = canonical_matches[0]
+        else:
+            destination_dir = year_root / f"{display} {year} [w0]"
+        return Rule(
+            f"known_western_film_{needle}",
+            "western_movie_existing",
+            destination_dir,
+            f"{display} {year}",
+            aliases,
+            year=year,
+        )
+    return None
+
+
+def known_movie_dirs(root: Path, aliases: tuple[str, ...], year: int) -> list[Path]:
+    matches = set(matching_dirs(root, aliases, None))
+    if root.is_dir():
+        try:
+            children = [
+                path for path in root.iterdir()
+                if path.is_dir() and not path.name.startswith(".")
+            ]
+        except OSError:
+            children = []
+        alias_keys = tuple(norm(alias) for alias in aliases if norm(alias))
+        year_re = re.compile(rf"(?<!\d){year}(?!\d)")
+        for child in children:
+            base = folder_base(child.name)
+            normalized_base = norm(base)
+            if year_re.search(base) and any(alias in normalized_base for alias in alias_keys):
+                matches.add(child)
+    return sorted(matches, key=lambda path: str(path).casefold())
+
+
 def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | None:
     name = str(info.get("name") or source.name)
     lower = name.lower()
     parsed = parse_season_episode(name)
+
+    known_film = known_completed_film_rule(name, source)
+    if known_film is not None:
+        return known_film
 
     if client is not None and norm(name) == norm(
         "[Tanoshi] Robot Girls Z 01-09 [BD 1080p Hi10P FLAC]"
@@ -3203,7 +3384,9 @@ def destination_for(
     exclude_source_folder: bool = False,
 ) -> tuple[Path, Path, Path | None, set[int], list[Path]]:
     """Return destination, old primary directory, prior episodes, and merge sources."""
-    if rule.kind in {"western_movie_existing", "eastern_movie_existing"}:
+    if rule.kind in {
+        "anime_movie_existing", "western_movie_existing", "eastern_movie_existing",
+    }:
         return rule.root, rule.root, None, set(), []
 
     if rule.kind == "anime_movie":
@@ -3440,7 +3623,9 @@ def planned_destination(
         if len(matches) != 1:
             raise ValueError(f"could not map one qB batch member to the source: {source}")
         return Path(str(matches[0]["destination"]))
-    if rule.kind not in {"western_movie_existing", "eastern_movie_existing"}:
+    if rule.kind not in {
+        "anime_movie_existing", "western_movie_existing", "eastern_movie_existing",
+    }:
         return destination / source.name
     matches = [
         item
@@ -4157,7 +4342,9 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
             if row.get("status") != "apply":
                 row["action"] = "move_remove_qbt"
                 row["status"] = "apply"
-            if rule.kind in {"western_movie_existing", "eastern_movie_existing"}:
+            if rule.kind in {
+                "anime_movie_existing", "western_movie_existing", "eastern_movie_existing",
+            }:
                 row["cleanup_extras"] = cleanup_snapshot(qbt_auxiliary_cleanup(info, client))
             elif (
                 row["action"] == "move_remove_qbt"

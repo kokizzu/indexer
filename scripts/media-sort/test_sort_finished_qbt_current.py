@@ -4035,7 +4035,102 @@ def main() -> None:
             MODULE.reset_library_index()
             MODULE.existing_season_folders.cache_clear()
 
-    print("PASS Kusuriya alias/numbering, title routing, coverage markers and explicit qB hash selection")
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        old_anime_final = MODULE.ANIME_FINAL
+        old_western_movie_root = MODULE.WESTERN_MOVIE_ROOT
+        MODULE.ANIME_FINAL = base / "anime"
+        MODULE.WESTERN_MOVIE_ROOT = base / "western"
+        MODULE.reset_library_index()
+        routes = (
+            ("Ad.Astra.2019.HDRip", "western", "Ad Astra 2019"),
+            ("Anatomy Of A Fall (2023) FRENCH", "western", "Anatomy of a Fall, Anatomie d'une chute 2023"),
+            ("Ballerina From the World of John Wick 2025", "western", "Ballerina, From the World of John Wick 2025"),
+            ("Beavis.and.Butthead.Do.the.Universe.2022", "anime", "Beavis and Butt-Head Do the Universe 2022"),
+            ("Borat.2.Subsequent.Moviefilm.2020", "western", "Borat Subsequent Moviefilm 2020"),
+            ("Indiana Jones And The Dial Of Destiny (2023)", "western", "Indiana Jones and the Dial of Destiny 2023"),
+            ("Jackass.The.Movie.2002", "western", "Jackass The Movie 2002"),
+            ("Jurassic World Rebirth 2025", "western", "Jurassic World Rebirth 2025"),
+            ("La.Haine.1995", "western", "La Haine 1995"),
+            ("Portrait of A Lady on Fire.2019", "western", "Portrait of a Lady on Fire 2019"),
+            ("Star Wars The Mandalorian And Grogu 2026", "western", "Star Wars The Mandalorian and Grogu 2026"),
+            ("Superman 2025", "western", "Superman 2025"),
+            ("The Naked Gun 2025", "western", "The Naked Gun 2025"),
+            ("The.Secret.of.NIMH.1982", "anime", "The Secret of NIMH 1982"),
+        )
+        try:
+            for title, category, display in routes:
+                source = base / "downloads" / f"{title}.mkv"
+                rule = MODULE.rule_for(None, {"name": title}, source)
+                assert rule is not None, title
+                assert rule.kind == ("anime_movie" if category == "anime" else "western_movie_existing"), rule
+                assert rule.display == display, rule
+                if category == "anime":
+                    assert rule.root == MODULE.ANIME_FINAL, rule
+                else:
+                    assert rule.root == MODULE.WESTERN_MOVIE_ROOT / f"_w{rule.year}" / f"{display} [w0]", rule
+
+            year_root = MODULE.WESTERN_MOVIE_ROOT / "_w2025"
+            source = base / "downloads" / "Ballerina From the World of John Wick 2025.mkv"
+            source.parent.mkdir()
+            source.write_bytes(b"same verified media")
+            exact_folder = year_root / "Ballerina From the World of John Wick 2025 [w0]"
+            exact_folder.mkdir(parents=True)
+            (exact_folder / source.name).write_bytes(source.read_bytes())
+            alternate_folder = year_root / "Ballerina 2025 [wX]"
+            alternate_folder.mkdir()
+            (alternate_folder / "Ballerina.2025.720p.mkv").write_bytes(b"alternate encode")
+            rule = MODULE.known_completed_film_rule(
+                "Ballerina From the World of John Wick 2025", source,
+            )
+            assert rule is not None and rule.root == exact_folder, rule
+
+            anatomy_source = base / "downloads" / (
+                "Anatomy.Of.A.Fall.2023.FRENCH.ENSUB.720p.WEBRip.x264.AAC-WORLD.mp4"
+            )
+            anatomy_source.write_bytes(b"same french movie")
+            anatomy_folder = MODULE.WESTERN_MOVIE_ROOT / "_w2023" / (
+                "Anatomy of A Fall 2023 FRENCH ENSUB WORLD [w0]"
+            )
+            anatomy_folder.mkdir(parents=True)
+            (anatomy_folder / anatomy_source.name).write_bytes(anatomy_source.read_bytes())
+            rule = MODULE.rule_for(
+                None,
+                {"name": "Anatomy Of A Fall (2023) FRENCH.ENSUB 720p WEBRip-WORLD"},
+                anatomy_source,
+            )
+            assert rule is not None and rule.root == anatomy_folder, rule
+
+            MODULE.ANIME_FINAL.mkdir()
+            source = base / "downloads" / "Beavis.and.Butthead.Do.the.Universe.2022.HDRip.avi"
+            source.write_bytes(b"exact animation media")
+            exact_folder = MODULE.ANIME_FINAL / "Beavis And Butt-Head Do The Universe 2022 [w0]=dup0.8GB"
+            exact_folder.mkdir()
+            (exact_folder / source.name).write_bytes(source.read_bytes())
+            alternate_folder = MODULE.ANIME_FINAL / "Beavis and Butthead Do the Universe 2022 [w0]=dup1.4GB"
+            alternate_folder.mkdir()
+            (alternate_folder / "Beavis.and.Butthead.Do.the.Universe.2022.1080p.mkv").write_bytes(
+                b"alternate animation encode"
+            )
+            rule = MODULE.rule_for(
+                None,
+                {"name": "Beavis.and.Butthead.Do.the.Universe.2022.HDRip.XviD"},
+                source,
+            )
+            assert rule is not None and rule.kind == "anime_movie_existing", rule
+            assert rule.root == exact_folder, rule
+            destination, _, _, _, _ = MODULE.destination_for(rule, source)
+            assert destination == exact_folder, destination
+            assert MODULE.known_completed_film_rule("Superman 2024", base / "Superman 2024.mkv") is None
+            assert MODULE.known_completed_film_rule(
+                "Superman 2025 S01E01", base / "Superman.2025.S01E01.mkv",
+            ) is None
+        finally:
+            MODULE.ANIME_FINAL = old_anime_final
+            MODULE.WESTERN_MOVIE_ROOT = old_western_movie_root
+            MODULE.reset_library_index()
+
+    print("PASS Kusuriya alias/numbering, title routing, coverage markers, qB hash selection and completed film routes")
 
 
 if __name__ == "__main__":
