@@ -105,8 +105,84 @@ def test_qbt_move_detaches_before_cleanup_sidecars() -> None:
             MODULE.time.sleep = original_sleep
 
 
+def test_qbt_duplicate_delete_waits_for_async_removal() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        save_path = root / "download"
+        save_path.mkdir()
+        source = save_path / "Example.S01E01.mkv"
+        source.write_bytes(b"larger duplicate payload")
+        keeper = root / "library" / "Example S01 [1Ew0]" / "Example.S01E01.mkv"
+        keeper.parent.mkdir(parents=True)
+        keeper.write_bytes(b"keeper payload")
+
+        class DelayedDeleteQbt:
+            def __init__(self) -> None:
+                self.delete_requested = False
+                self.polls_after_delete = 0
+
+            def info(self, torrent_hash: str | None = None) -> list[dict[str, object]]:
+                if torrent_hash not in (None, "delayed-delete"):
+                    return []
+                if self.delete_requested:
+                    self.polls_after_delete += 1
+                    if self.polls_after_delete >= 3:
+                        source.unlink(missing_ok=True)
+                        return []
+                if not source.exists():
+                    return []
+                return [{
+                    "hash": "delayed-delete",
+                    "name": "Example S01 E01 duplicate",
+                    "progress": 1,
+                    "amount_left": 0,
+                    "save_path": str(save_path),
+                    "content_path": str(source),
+                    "size": source.stat().st_size,
+                }]
+
+            def files(self, _torrent_hash: str) -> list[dict[str, object]]:
+                return [{"name": source.name, "size": source.stat().st_size, "priority": 1}]
+
+            def delete(self, _torrent_hash: str, delete_files: bool) -> None:
+                assert delete_files is True
+                self.delete_requested = True
+
+        row = {
+            "status": "apply",
+            "action": "delete_qbt_duplicate",
+            "hash": "delayed-delete",
+            "source": str(source),
+            "source_size": str(source.stat().st_size),
+            "destination_dir": str(keeper.parent),
+            "destination": str(keeper),
+            "cleanup_path": str(keeper),
+            "cleanup_size": str(keeper.stat().st_size),
+            "cleanup_extras": "[]",
+            "merge_plan": "",
+            "merge_sources": "",
+            "batch_members": "[]",
+            "batch_keeper_plan": "[]",
+            "batch_cleanup_dirs": "[]",
+        }
+        original_integrity = MODULE.verify_media_integrity
+        original_sleep = MODULE.time.sleep
+        MODULE.verify_media_integrity = MODULE.sha256_file
+        MODULE.time.sleep = lambda _seconds: None
+        try:
+            qbt = DelayedDeleteQbt()
+            applied = MODULE.apply_rows(qbt, [row])
+            assert applied[0]["result"] == "deleted_qbt_and_file", applied[0]
+            assert qbt.polls_after_delete >= 3 and not source.exists() and keeper.is_file()
+            assert MODULE.verify_rows(qbt, [row], applied) == 0
+        finally:
+            MODULE.verify_media_integrity = original_integrity
+            MODULE.time.sleep = original_sleep
+
+
 def main() -> None:
     test_qbt_move_detaches_before_cleanup_sidecars()
+    test_qbt_duplicate_delete_waits_for_async_removal()
     with tempfile.TemporaryDirectory() as temp:
         plan = Path(temp) / "sort_finished_qbt_current_plan.tsv"
         rows = [{"hash": "a" * 40, "qbt_name": "Example S01" * 100}]

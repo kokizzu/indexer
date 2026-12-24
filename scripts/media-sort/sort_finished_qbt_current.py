@@ -5712,8 +5712,14 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                         results.append(result)
                         continue
                 client.delete(torrent_hash, True)
-                time.sleep(1)
-                if current_source.exists() or qbt_has_hash(client, torrent_hash):
+                removed = False
+                for _ in range(30):
+                    record_present = qbt_has_hash(client, torrent_hash)
+                    if not current_source.exists() and not record_present:
+                        removed = True
+                        break
+                    time.sleep(1)
+                if not removed:
                     result["detail"] = "delete verification failed"
                     results.append(result)
                     continue
