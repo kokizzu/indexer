@@ -4750,7 +4750,11 @@ def build_merge_plan(
                 continue
             items.append(f"move=>{source_file}=>{destination}")
             total_bytes += source_file.stat().st_size
-    return items, conflicts, len(items), total_bytes, sorted(duplicate_losers, key=lambda path: str(path).casefold())
+    managed = {path.resolve() for path in managed_paths}
+    cleanup_losers = [path for path in duplicate_losers if path.resolve() not in managed]
+    return items, conflicts, len(items), total_bytes, sorted(
+        cleanup_losers, key=lambda path: str(path).casefold(),
+    )
 
 
 def apply_merge_items(serialized: str, merge_sources: str) -> None:

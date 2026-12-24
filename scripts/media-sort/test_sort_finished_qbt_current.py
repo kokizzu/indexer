@@ -2643,6 +2643,12 @@ def main() -> None:
         assert any(item.startswith(f"move=>{correct}=>") for item in items)
         assert not any(item.startswith(f"move=>{duplicate}=>") for item in items)
         assert duplicate_losers == [duplicate]
+        _, _, _, _, qbt_managed_losers = MODULE.build_merge_plan(
+            [mixed], target, [duplicate], rule, primary,
+        )
+        assert qbt_managed_losers == [], (
+            "qB-managed duplicates must remain owned by their torrent and be reconciled by its row"
+        )
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         existing_dir = root / "Aishiteru Game wo Owarasetai S01 [12Ew0]"
