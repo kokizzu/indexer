@@ -569,6 +569,79 @@ def main() -> None:
             else:
                 MODULE.decode_profile = old_profile
 
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        historical = root / "old" / "episode.mkv"
+        historical.parent.mkdir()
+        historical.write_bytes(b"same inode after rename")
+        current = root / "new" / historical.name
+        current.parent.mkdir()
+        cache = root / "cache"
+        cache.mkdir()
+        old_root = MODULE.ROOT
+        old_profile = getattr(MODULE, "decode_profile", None)
+        old_hash = MODULE.content_hash
+        MODULE.ROOT = cache
+        MODULE.decode_profile = lambda: "test-profile-v1"
+        stat = historical.stat()
+        digest = MODULE.content_hash(historical)
+        receipt = {
+            "path": str(historical),
+            "size": stat.st_size,
+            "mtime_ns": stat.st_mtime_ns,
+            "sha256": digest,
+            "decode_profile": "test-profile-v1",
+            "checked": 123.0,
+            "decode_exit": 0,
+            "probe": {"streams": [{"codec_type": "video"}]},
+        }
+        with sqlite3.connect(cache / "receipts.sqlite") as connection:
+            MODULE.ensure_receipt_schema(connection)
+            connection.execute(
+                "INSERT INTO receipts VALUES (?,?,?)",
+                (digest, stat.st_size, json.dumps(receipt)),
+            )
+            MODULE.remember_file_identity(connection, historical, stat, digest)
+        historical.rename(current)
+        MODULE.content_hash = lambda _: (_ for _ in ()).throw(
+            AssertionError("history inspection must not hash or decode media")
+        )
+        try:
+            history = MODULE.inspect_receipt_history(current)
+            assert history["path"] == str(current)
+            assert history["counts"]["receipts"] == 1
+            assert "same_inode" in history["matches"][0]["matched_by"]
+            assert history["matches"][0]["receipt_status"] == "hash_required_after_rename"
+            assert history["matches"][0]["checked"] == 123.0
+            hash_calls = []
+            MODULE.content_hash = lambda media: hash_calls.append(Path(media)) or digest
+            content_match = MODULE.inspect_content_receipt(current)
+            assert content_match["receipt_status"] == "reusable_by_content_hash"
+            assert content_match["sha256"] == digest
+            assert hash_calls == [current]
+            ffmpeg_calls = []
+            old_run = MODULE.subprocess.run
+            old_ffmpeg = MODULE.run_ffmpeg_with_progress
+            MODULE.subprocess.run = lambda *args, **_kwargs: ffmpeg_calls.append(args)
+            MODULE.run_ffmpeg_with_progress = lambda *args, **_kwargs: ffmpeg_calls.append(args)
+            try:
+                assert MODULE.verify(current) == digest
+                assert ffmpeg_calls == []
+                with sqlite3.connect(cache / "receipts.sqlite") as connection:
+                    assert connection.execute(
+                        "SELECT COUNT(*) FROM file_receipt_identities WHERE path=?", (str(current),)
+                    ).fetchone()[0] == 1
+            finally:
+                MODULE.subprocess.run = old_run
+                MODULE.run_ffmpeg_with_progress = old_ffmpeg
+        finally:
+            MODULE.ROOT = old_root
+            MODULE.content_hash = old_hash
+            if old_profile is None:
+                del MODULE.decode_profile
+            else:
+                MODULE.decode_profile = old_profile
+
 
 if __name__ == "__main__":
     main()

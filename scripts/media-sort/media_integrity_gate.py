@@ -286,6 +286,121 @@ def inspect_cached_receipt(path):
             **subtitle_stream_summary(receipt['probe']),
         }
     raise ValueError('no successful full-decode receipt matches this file: '+str(media))
+
+
+def inspect_receipt_history(path):
+    media=Path(path)
+    if not media.is_absolute() or media.is_symlink() or not media.is_file():
+        raise ValueError('media path must be an absolute regular file: '+str(media))
+    current=media.stat()
+    database=ROOT/'receipts.sqlite'
+    if not database.is_file():
+        raise ValueError('full-decode receipt database is missing: '+str(database))
+    uri=database.resolve().as_uri()+'?mode=ro'
+    with sqlite3.connect(uri,uri=True,timeout=30) as connection:
+        tables={row[0] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        required={'receipts','file_receipt_identities'}
+        missing=required-tables
+        if missing:
+            raise ValueError('receipt history tables are missing: '+','.join(sorted(missing)))
+        counts={name:connection.execute(f'SELECT COUNT(*) FROM {name}').fetchone()[0]
+                for name in ('receipts','file_receipt_identities','decode_diagnostics','decode_failures')
+                if name in tables}
+        queries=(
+            ('exact_path','i.path=?',(str(media),)),
+            ('same_inode','i.device=? AND i.inode=? AND i.size=?',
+             (current.st_dev,current.st_ino,current.st_size)),
+            ('same_basename',"substr(i.path,-length(?))=? AND substr(i.path,-length(?)-1,1)='/'",
+             (media.name,media.name,media.name)),
+        )
+        found={}
+        profile=decode_profile()
+        for match_type,condition,params in queries:
+            rows=connection.execute(f'''SELECT i.path,i.device,i.inode,i.size,i.mtime_ns,
+                    i.ctime_ns,i.sha256,r.size,r.result
+                FROM file_receipt_identities i LEFT JOIN receipts r ON r.hash=i.sha256
+                WHERE {condition}
+                ORDER BY i.ctime_ns DESC,i.mtime_ns DESC LIMIT 50''',params).fetchall()
+            for stored_path,device,inode,size,mtime_ns,ctime_ns,digest,receipt_size,raw in rows:
+                key=(stored_path,device,inode,size,mtime_ns,ctime_ns,digest)
+                entry=found.setdefault(key,{
+                    'stored_path':stored_path,'device':device,'inode':inode,'size':size,
+                    'mtime_ns':mtime_ns,'ctime_ns':ctime_ns,'sha256':digest,
+                    'matched_by':[],'successful_receipt':False,'receipt_status':'missing',
+                })
+                if match_type not in entry['matched_by']:
+                    entry['matched_by'].append(match_type)
+                if receipt_size==size and valid_cached_receipt(raw,digest,size,profile):
+                    receipt=json.loads(raw)
+                    entry['successful_receipt']=True
+                    entry['receipt_profile']=receipt.get('decode_profile')
+                    entry['checked']=receipt.get('checked')
+                    if (stored_path==str(media) and device==current.st_dev
+                            and inode==current.st_ino and size==current.st_size
+                            and mtime_ns==current.st_mtime_ns and ctime_ns==current.st_ctime_ns):
+                        entry['receipt_status']='reusable_by_exact_identity'
+                    elif (device==current.st_dev and inode==current.st_ino
+                          and size==current.st_size and mtime_ns==current.st_mtime_ns):
+                        entry['receipt_status']='hash_required_after_rename'
+                    else:
+                        entry['receipt_status']='same_basename_or_stale_identity'
+                elif raw is not None:
+                    entry['receipt_status']='receipt_invalid_or_profile_mismatch'
+        matches=sorted(found.values(),key=lambda entry:(
+            0 if 'exact_path' in entry['matched_by'] else
+            1 if 'same_inode' in entry['matched_by'] else 2,
+            entry['stored_path'],entry['ctime_ns']))
+        return {
+            'path':str(media),'size':current.st_size,
+            'current_identity':{
+                'device':current.st_dev,'inode':current.st_ino,
+                'mtime_ns':current.st_mtime_ns,'ctime_ns':current.st_ctime_ns,
+            },
+            'database':str(database),'counts':counts,'matches':matches,
+        }
+
+
+def inspect_content_receipt(path):
+    media=Path(path)
+    if not media.is_absolute() or media.is_symlink() or not media.is_file():
+        raise ValueError('media path must be an absolute regular file: '+str(media))
+    before=media.stat()
+    database=ROOT/'receipts.sqlite'
+    if not database.is_file():
+        raise ValueError('full-decode receipt database is missing: '+str(database))
+    digest=content_hash(media)
+    after=media.stat()
+    if (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(
+        after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns
+    ):
+        raise ValueError('media changed during hash-only receipt inspection: '+str(media))
+    uri=database.resolve().as_uri()+'?mode=ro'
+    with sqlite3.connect(uri,uri=True,timeout=30) as connection:
+        row=connection.execute('SELECT size,result FROM receipts WHERE hash=?',(digest,)).fetchone()
+    profile=decode_profile()
+    if row is None:
+        status='no_receipt'
+        receipt=None
+    elif row[0]!=before.st_size or not valid_cached_receipt(row[1],digest,before.st_size,profile):
+        status='receipt_invalid_or_profile_mismatch'
+        receipt=None
+    else:
+        status='reusable_by_content_hash'
+        receipt=json.loads(row[1])
+    result={
+        'path':str(media),'size':before.st_size,'sha256':digest,
+        'database':str(database),'receipt_status':status,
+    }
+    if receipt is not None:
+        result.update({
+            'checked':receipt.get('checked'),
+            'decode_profile':receipt.get('decode_profile'),
+            **subtitle_stream_summary(receipt['probe']),
+        })
+    return result
+
+
 def tiny_audio_clock_only(lines, metadata):
     if not lines:return False
     streams=metadata.get('streams',[])
@@ -652,6 +767,26 @@ def main(argv):
             return 1
         print(json.dumps(result,ensure_ascii=False,indent=2))
         return 0
+    if len(argv)==3 and argv[1]=='history':
+        try:
+            from media_mount_guard import preflight
+            preflight([argv[2]], False)
+            result=inspect_receipt_history(argv[2])
+        except (OSError,ValueError,RuntimeError,sqlite3.Error,subprocess.SubprocessError) as exc:
+            print(str(exc),file=sys.stderr)
+            return 1
+        print(json.dumps(result,ensure_ascii=False,indent=2))
+        return 0
+    if len(argv)==3 and argv[1]=='hash-check':
+        try:
+            from media_mount_guard import preflight
+            preflight([argv[2]], False)
+            result=inspect_content_receipt(argv[2])
+        except (OSError,ValueError,RuntimeError,sqlite3.Error,subprocess.SubprocessError) as exc:
+            print(str(exc),file=sys.stderr)
+            return 1
+        print(json.dumps(result,ensure_ascii=False,indent=2))
+        return 0
     if len(argv)==3 and argv[1]=='diagnostic':
         try:
             from media_mount_guard import preflight
@@ -662,7 +797,7 @@ def main(argv):
             return 1
         print(json.dumps(result,ensure_ascii=False,indent=2))
         return 0
-    print('usage: media_integrity_gate.py inspect|diagnostic|verify|verify-pinned ABSOLUTE_MEDIA_PATH',file=sys.stderr)
+    print('usage: media_integrity_gate.py inspect|history|hash-check|diagnostic|verify|verify-pinned ABSOLUTE_MEDIA_PATH',file=sys.stderr)
     return 2
 
 if __name__=='__main__':
