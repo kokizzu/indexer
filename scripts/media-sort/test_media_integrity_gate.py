@@ -85,8 +85,36 @@ def main() -> None:
         source.touch()
         original_verify = MODULE.verify
         original_preflight = media_mount_guard.preflight
-        MODULE.verify = lambda path: "a" * 64
+        original_pinned_paths = media_mount_guard.PinnedPaths
+        calls = {}
+
+        class FakePinnedPaths:
+            def __init__(self, paths, write=False):
+                calls["paths"] = list(paths)
+                calls["write"] = write
+                self.fds = {str(source.parent): 17}
+
+            def __enter__(self):
+                return self
+
+            def resolve(self, path):
+                return Path("/proc/self/fd/17") / Path(path).name
+
+            def recheck(self):
+                calls["rechecked"] = True
+
+            def __exit__(self, *_args):
+                return None
+
+        def fake_verify(path, **kwargs):
+            calls["verify_path"] = path
+            calls["read_path"] = kwargs.get("read_path")
+            calls["pass_fds"] = kwargs.get("pass_fds")
+            return "a" * 64
+
+        MODULE.verify = fake_verify
         media_mount_guard.preflight = lambda *_args, **_kwargs: []
+        media_mount_guard.PinnedPaths = FakePinnedPaths
         output = io.StringIO()
         try:
             with contextlib.redirect_stdout(output):
@@ -94,9 +122,14 @@ def main() -> None:
         finally:
             MODULE.verify = original_verify
             media_mount_guard.preflight = original_preflight
+            media_mount_guard.PinnedPaths = original_pinned_paths
         assert result == 0
         assert "FULL DECODE VERIFIED" in output.getvalue()
         assert str(source) in output.getvalue()
+        assert calls["paths"] == [str(source)] and calls["write"] is False
+        assert calls["verify_path"] == str(source)
+        assert str(calls["read_path"]) == f"/proc/self/fd/17/{source.name}"
+        assert calls["pass_fds"] == (17,) and calls["rechecked"] is True
 
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "pinned.mkv"

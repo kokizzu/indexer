@@ -70,7 +70,7 @@ media-sort-integrity-diagnostic:
 
 media-sort-integrity-verify:
 	@test -n "$(MEDIA_AUDIT_FILE)" || { printf '%s\n' 'Set MEDIA_AUDIT_FILE to an absolute media path'; exit 2; }
-	MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -u scripts/media-sort/media_integrity_gate.py verify "$(MEDIA_AUDIT_FILE)"
+	MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -u scripts/media-sort/media_integrity_gate.py verify-pinned "$(MEDIA_AUDIT_FILE)"
 
 MEDIA_SUBTITLE_FILE ?=
 MEDIA_SUBTITLE_STREAM ?=

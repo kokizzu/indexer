@@ -9,6 +9,8 @@ import sys
 import zipfile
 from pathlib import Path
 
+from media_mount_guard import PinnedPaths, preflight
+
 
 VIDEO_EXTENSIONS = {
     ".avi", ".flv", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg",
@@ -27,7 +29,9 @@ def list_zip(path: Path, include_all: bool) -> list[tuple[str, int | None]]:
         ]
 
 
-def list_external(path: Path, include_all: bool) -> list[tuple[str, int | None]]:
+def list_external(
+    path: Path, include_all: bool, *, pass_fds: tuple[int, ...] = (),
+) -> list[tuple[str, int | None]]:
     commands = (
         ("7zz", ["l", "-slt", "--", str(path)]),
         ("7z", ["l", "-slt", "--", str(path)]),
@@ -41,6 +45,7 @@ def list_external(path: Path, include_all: bool) -> list[tuple[str, int | None]]
             continue
         result = subprocess.run(
             [binary, *arguments], capture_output=True, text=True, check=False,
+            pass_fds=pass_fds,
         )
         if result.returncode != 0:
             continue
@@ -70,17 +75,20 @@ def list_external(path: Path, include_all: bool) -> list[tuple[str, int | None]]
     raise RuntimeError("no working RAR listing utility found (7z, unrar, rar, bsdtar)")
 
 
-def inspect(path: Path, include_all: bool = False) -> str:
+def inspect(
+    path: Path, include_all: bool = False, *, pass_fds: tuple[int, ...] = (),
+    display_path: Path | None = None,
+) -> str:
     if not path.is_absolute() or not path.is_file():
         raise ValueError(f"archive path must be an existing absolute file: {path}")
     if path.suffix.lower() == ".zip":
         entries = list_zip(path, include_all)
     elif path.suffix.lower() == ".rar":
-        entries = list_external(path, include_all)
+        entries = list_external(path, include_all, pass_fds=pass_fds)
     else:
         raise ValueError(f"unsupported archive type: {path.suffix}")
     label = "entries" if include_all else "video_entries"
-    lines = [f"archive={path}", f"{label}={len(entries)}"]
+    lines = [f"archive={display_path or path}", f"{label}={len(entries)}"]
     lines.extend(
         f"{size if size is not None else '?'}\t{name}" for name, size in entries
     )
@@ -94,7 +102,15 @@ def main(argv: list[str]) -> int:
         print("usage: inspect_archive.py [--all] ABSOLUTE_ARCHIVE_PATH", file=sys.stderr)
         return 2
     try:
-        print(inspect(Path(path_arg), include_all))
+        path = Path(path_arg).expanduser()
+        preflight([path], False)
+        with PinnedPaths([path]) as pinned:
+            output = inspect(
+                pinned.resolve(path), include_all,
+                pass_fds=tuple(pinned.fds.values()), display_path=path,
+            )
+            pinned.recheck()
+        print(output)
         return 0
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
         print(str(exc), file=sys.stderr)

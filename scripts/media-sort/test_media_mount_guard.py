@@ -102,6 +102,53 @@ def main() -> None:
         else:
             raise AssertionError("invalid mount manifest was accepted")
 
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        mountpoint = root / "offline-media"
+        mountpoint.mkdir()
+        hidden_copy = mountpoint / "hidden-copy.mp4"
+        hidden_copy.write_bytes(b"must stay untouched")
+        manifest = root / "expected.json"
+        manifest.write_text(json.dumps({"version": 1, "mounts": [
+            {"mountpoint": str(mountpoint), "source": "verified-source", "filesystem": "fuse.sshfs"},
+        ]}), encoding="utf-8")
+        mountinfo = root / "mountinfo"
+        mountinfo.write_text(
+            f"70 1 0:77 / {mountpoint} rw - autofs systemd-1 rw,fd=55\n",
+            encoding="utf-8",
+        )
+        try:
+            MODULE.check_paths([hidden_copy], manifest=manifest, mountinfo=mountinfo)
+        except RuntimeError as exc:
+            assert "expected one active mount" in str(exc), exc
+            assert "found 0" in str(exc), exc
+        else:
+            raise AssertionError("underlying files beneath an inactive mountpoint were accepted")
+        assert hidden_copy.read_bytes() == b"must stay untouched"
+
+        device = MODULE._device_text(mountpoint.stat().st_dev)
+        mountinfo.write_text(
+            f"71 1 {device} / {mountpoint} rw - ext4 verified-source rw\n",
+            encoding="utf-8",
+        )
+        for filesystem, source, options, expected in (
+            ("xfs", "verified-source", "rw", "filesystem identity mismatch"),
+            ("fuse.sshfs", "wrong-source", "rw", "mount source identity mismatch"),
+            ("fuse.sshfs", "verified-source", "ro", "read-only for a write"),
+        ):
+            mountinfo.write_text(
+                f"72 1 {device} / {mountpoint} {options} - {filesystem} {source} {options}\n",
+                encoding="utf-8",
+            )
+            try:
+                MODULE.check_paths(
+                    [hidden_copy], write=True, manifest=manifest, mountinfo=mountinfo,
+                )
+            except RuntimeError as exc:
+                assert expected in str(exc), (expected, str(exc))
+            else:
+                raise AssertionError(f"unsafe mount passed the {expected} check")
+
     original_check = MODULE.check_paths
     original_urlopen = MODULE.urlopen
     request_seen = []

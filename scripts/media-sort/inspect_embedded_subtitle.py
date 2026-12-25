@@ -10,6 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from media_mount_guard import PinnedPaths, preflight
 from rename_verified_movie_folder import verify_english_srt_text
 
 
@@ -18,7 +19,10 @@ TIMESTAMP = re.compile(
 )
 
 
-def inspect_embedded_subtitle(path: Path, stream_index: int) -> dict[str, object]:
+def inspect_embedded_subtitle(
+    path: Path, stream_index: int, *, pass_fds: tuple[int, ...] = (),
+    display_path: Path | None = None,
+) -> dict[str, object]:
     path = Path(path).expanduser()
     if not path.is_absolute() or path.is_symlink() or not path.is_file():
         raise ValueError(f"media path must be an absolute regular file: {path}")
@@ -30,7 +34,9 @@ def inspect_embedded_subtitle(path: Path, stream_index: int) -> dict[str, object
         "-c:s", "srt", "-f", "srt", "pipe:1",
     ]
     try:
-        result = subprocess.run(command, capture_output=True, check=False, timeout=180)
+        result = subprocess.run(
+            command, capture_output=True, check=False, timeout=180, pass_fds=pass_fds,
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError(f"subtitle extraction failed: {exc}") from exc
     if result.returncode != 0:
@@ -39,7 +45,7 @@ def inspect_embedded_subtitle(path: Path, stream_index: int) -> dict[str, object
 
     text = result.stdout.decode("utf-8-sig", errors="replace")
     return {
-        "path": str(path),
+        "path": str(display_path or path),
         "size": path.stat().st_size,
         "stream_index": stream_index,
         "subtitle_bytes": len(result.stdout),
@@ -54,9 +60,17 @@ def main(argv: list[str]) -> int:
     parser.add_argument("stream_index", type=int)
     args = parser.parse_args(argv[1:])
     try:
-        print(json.dumps(inspect_embedded_subtitle(args.media, args.stream_index), sort_keys=True))
+        path = args.media.expanduser()
+        preflight([path], False)
+        with PinnedPaths([path]) as pinned:
+            result = inspect_embedded_subtitle(
+                pinned.resolve(path), args.stream_index,
+                pass_fds=tuple(pinned.fds.values()), display_path=path,
+            )
+            pinned.recheck()
+        print(json.dumps(result, sort_keys=True))
         return 0
-    except ValueError as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
 

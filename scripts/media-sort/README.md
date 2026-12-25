@@ -45,6 +45,17 @@ falling back to an unguarded filesystem path. Library snapshots also fail
 closed; they never switch to a filesystem scan when ClickHouse or the mount
 preflight is unavailable.
 
+Run the exact mount check before any media scan or inspection, download setup,
+directory creation, move, delete, or inventory update. A directory and files
+visible beneath a mountpoint while its expected filesystem is offline are
+root-filesystem fallback data, not the media library. Do not inspect, move, or
+clean that data. For writes, request write access in preflight, pin the exact
+source and destination mount, and recheck it immediately before each filesystem
+side effect. Pass the pin through to child tools that read media. If a mount is
+missing, stale, wrong, inaccessible, or read-only for a write, skip that job
+and report the mount error before doing work. Keep recovery of offline-media
+fallback data in a separate, explicitly authorized recovery workflow.
+
 For a symlink alias, validate the configured lexical mount when one applies and
 the fully resolved target mount independently. The resolved target must itself
 match a configured mount identity and access mode; keep writes pinned to that

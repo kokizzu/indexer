@@ -2,6 +2,10 @@
 """Regression checks for embedded text-subtitle language inspection."""
 
 from pathlib import Path
+import contextlib
+import io
+import json
+import os
 from types import SimpleNamespace
 from unittest.mock import patch
 import tempfile
@@ -57,7 +61,67 @@ def main() -> None:
             else:
                 raise AssertionError("failed subtitle extraction must be reported")
 
-    print("PASS embedded subtitle stream mapping, English signal, foreign sample, and extraction errors")
+        calls = {}
+
+        class FakePinnedPaths:
+            def __init__(self, paths):
+                calls["pin_paths"] = list(paths)
+                self.fd = os.open(media.parent, os.O_RDONLY | os.O_DIRECTORY)
+                self.fds = {str(media.parent): self.fd}
+                calls["fd"] = self.fd
+
+            def __enter__(self):
+                return self
+
+            def resolve(self, target):
+                calls["resolve"] = target
+                return Path(f"/proc/self/fd/{self.fd}") / media.name
+
+            def recheck(self):
+                calls["rechecked"] = True
+
+            def __exit__(self, *_args):
+                os.close(self.fd)
+
+        old_preflight = MODULE.preflight
+        old_pinned_paths = MODULE.PinnedPaths
+        MODULE.preflight = lambda paths, write=False: calls.setdefault(
+            "preflight", (list(paths), write),
+        )
+        MODULE.PinnedPaths = FakePinnedPaths
+        output = io.StringIO()
+        try:
+            with patch.object(
+                MODULE.subprocess,
+                "run",
+                return_value=SimpleNamespace(returncode=0, stdout=english, stderr=b""),
+            ) as run, contextlib.redirect_stdout(output):
+                result = MODULE.main(["inspect_embedded_subtitle.py", str(media), "2"])
+        finally:
+            MODULE.preflight = old_preflight
+            MODULE.PinnedPaths = old_pinned_paths
+        assert result == 0
+        response = json.loads(output.getvalue())
+        assert response["path"] == str(media)
+        assert calls["preflight"] == ([media], False)
+        assert calls["pin_paths"] == [media] and calls["rechecked"] is True
+        assert str(run.call_args.args[0][run.call_args.args[0].index("-i") + 1]).startswith(
+            "/proc/self/fd/",
+        )
+        assert run.call_args.kwargs["pass_fds"] == (calls["fd"],)
+
+        old_preflight = MODULE.preflight
+        MODULE.preflight = lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            RuntimeError("expected one active mount; found 0"),
+        )
+        try:
+            with patch.object(MODULE.subprocess, "run") as run, contextlib.redirect_stderr(io.StringIO()):
+                result = MODULE.main(["inspect_embedded_subtitle.py", str(media), "2"])
+            assert result == 1 and not run.called
+        finally:
+            MODULE.preflight = old_preflight
+
+    print("PASS subtitle mapping, language signal, extraction errors, and mount pinning")
 
 
 def json_text(result: dict[str, object]) -> str:
