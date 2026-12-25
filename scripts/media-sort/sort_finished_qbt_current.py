@@ -701,14 +701,10 @@ class Rule:
     total: int | None = None
 
 
-def ws_root_for(source: Path) -> Path:
-    canonical_staging = WESTERN_FINAL.parent / "_ws2sort"
-    for parent in (source.parent, *source.parents):
-        if parent.name == "_ws2sort":
-            return canonical_staging if parent.parent.name == "Downloads" else parent
-        if parent.name == "Downloads":
-            return canonical_staging
-    return canonical_staging
+def ws_root_for(_source: Path) -> Path:
+    # Never inherit a western bucket from the incoming path: old/stale source
+    # paths may be rooted on the wrong mount.
+    return WESTERN_FINAL.parent / "_ws2sort"
 
 
 def western_movie_year_bucket_matches(name: str, year: int) -> bool:

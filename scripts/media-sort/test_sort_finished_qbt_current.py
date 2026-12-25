@@ -1745,6 +1745,28 @@ def main() -> None:
     assert (sheriff_rule.kind, sheriff_rule.season, sheriff_rule.episode) == ("live_action_episode", 1, 1)
     assert sheriff_rule.root == Path("/media/kyz/sshhlashtor/_ws2sort")
 
+    for misplaced_bucket, expected_root in (
+        ("_ws", Path("/media/kyz/sshhlashtor/_ws")),
+        ("_ws2sort", Path("/media/kyz/sshhlashtor/_ws2sort")),
+        ("_w2sort", Path("/media/kyz/sshhlashtor/_ws2sort")),
+    ):
+        misplaced_western_source = Path(
+            f"/media/kyz/sshflashtor/{misplaced_bucket}/Western Route Regression S01/"
+            "Western.Route.Regression.S01E01.mkv"
+        )
+        misplaced_western_rule = MODULE.rule_for(
+            None,
+            {"name": "Western Route Regression S01E01 1080p"},
+            misplaced_western_source,
+        )
+        assert misplaced_western_rule is not None, misplaced_bucket
+        assert (
+            misplaced_western_rule.kind,
+            misplaced_western_rule.season,
+            misplaced_western_rule.episode,
+        ) == ("live_action_episode", 1, 1), misplaced_western_rule
+        assert misplaced_western_rule.root == expected_root, (misplaced_bucket, misplaced_western_rule)
+
     lets_make_a_deal = Path(
         "/media/kyz/Sea8TBG/Downloads/_ws2sort/"
         "Lets.Make.A.Deal.2026.12.15.720p.HEVC.x265-MeGusta[EZTVx.to].mkv"
