@@ -365,6 +365,32 @@ media-ops-inventory-review-test:
 media-ops-sort-sync:
 	curl --fail --silent --show-error --request POST "$(MEDIA_OPS_URL)/api/media-ops/sync"
 
+.PHONY: media-ops-manage-status media-ops-rename-preview media-ops-rename-queue media-ops-move-preview media-ops-move-queue
+MEDIA_OPS_SOURCE ?=
+MEDIA_OPS_NEW_PATH ?=
+MEDIA_OPS_DESTINATION ?=
+media-ops-manage-status:
+	curl --fail --silent --show-error "$(MEDIA_OPS_URL)/api/manage/status"
+
+media-ops-rename-preview:
+	@test -n "$(MEDIA_OPS_SOURCE)" || { printf '%s\n' 'Set MEDIA_OPS_SOURCE to the exact current path'; exit 2; }
+	go run main.go cli manage apply-rename preview "$(MEDIA_OPS_SOURCE)"
+
+media-ops-rename-queue:
+	@test -n "$(MEDIA_OPS_SOURCE)" || { printf '%s\n' 'Set MEDIA_OPS_SOURCE to the exact current path'; exit 2; }
+	@test -n "$(MEDIA_OPS_NEW_PATH)" || { printf '%s\n' 'Set MEDIA_OPS_NEW_PATH to the exact reviewed destination path'; exit 2; }
+	MEDIA_OPS_MANAGE_ACTION=rename MEDIA_OPS_MANAGE_SOURCE="$(MEDIA_OPS_SOURCE)" MEDIA_OPS_MANAGE_NEW_PATH="$(MEDIA_OPS_NEW_PATH)" MEDIA_OPS_URL="$(MEDIA_OPS_URL)" go run main.go cli manage remote-queue
+
+media-ops-move-preview:
+	@test -n "$(MEDIA_OPS_SOURCE)" || { printf '%s\n' 'Set MEDIA_OPS_SOURCE to the exact current path'; exit 2; }
+	@test -n "$(MEDIA_OPS_DESTINATION)" || { printf '%s\n' 'Set MEDIA_OPS_DESTINATION to the reviewed destination directory'; exit 2; }
+	go run main.go cli manage sorted-move preview "$(MEDIA_OPS_SOURCE)" "$(MEDIA_OPS_DESTINATION)"
+
+media-ops-move-queue:
+	@test -n "$(MEDIA_OPS_SOURCE)" || { printf '%s\n' 'Set MEDIA_OPS_SOURCE to the exact current path'; exit 2; }
+	@test -n "$(MEDIA_OPS_DESTINATION)" || { printf '%s\n' 'Set MEDIA_OPS_DESTINATION to the reviewed destination directory'; exit 2; }
+	MEDIA_OPS_MANAGE_ACTION=move MEDIA_OPS_MANAGE_SOURCE="$(MEDIA_OPS_SOURCE)" MEDIA_OPS_MANAGE_DESTINATION="$(MEDIA_OPS_DESTINATION)" MEDIA_OPS_URL="$(MEDIA_OPS_URL)" go run main.go cli manage remote-queue
+
 .PHONY: media-ops-integrity-check
 media-ops-integrity-check:
 	@test -n "$$MEDIA_AUDIT_FILE" || { printf '%s\n' 'Set MEDIA_AUDIT_FILE to an absolute media path'; exit 2; }

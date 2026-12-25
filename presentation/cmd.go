@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -148,12 +149,14 @@ type manageCandidate struct {
 
 func (c *CLI) runManage(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(c.Stderr, "usage: cli manage <namefix|subtitle-rename|apply-rename|sorted-move|delete-target|queue|history|cancel|retry> ...")
+		fmt.Fprintln(c.Stderr, "usage: cli manage <namefix|subtitle-rename|apply-rename|sorted-move|delete-target|queue|remote-queue|history|cancel|retry> ...")
 		return 2
 	}
 	switch args[0] {
 	case "queue":
 		return c.printJSON(c.Domain.ManageStatus())
+	case "remote-queue":
+		return c.runManageRemoteQueue()
 	case "history":
 		limit := 100
 		if len(args) > 1 {
@@ -202,6 +205,71 @@ func (c *CLI) runManage(args []string) int {
 		fmt.Fprintln(c.Stderr, "unknown manage mode:", args[0])
 		return 2
 	}
+}
+
+func (c *CLI) runManageRemoteQueue() int {
+	if c.Domain == nil {
+		fmt.Fprintln(c.Stderr, "Indexer configuration is unavailable")
+		return 1
+	}
+	action := strings.TrimSpace(os.Getenv("MEDIA_OPS_MANAGE_ACTION"))
+	srcPath := strings.TrimSpace(os.Getenv("MEDIA_OPS_MANAGE_SOURCE"))
+	dstDir := strings.TrimSpace(os.Getenv("MEDIA_OPS_MANAGE_DESTINATION"))
+	newPath := strings.TrimSpace(os.Getenv("MEDIA_OPS_MANAGE_NEW_PATH"))
+	switch action {
+	case "move":
+		if srcPath == "" || dstDir == "" {
+			fmt.Fprintln(c.Stderr, "move requires MEDIA_OPS_MANAGE_SOURCE and MEDIA_OPS_MANAGE_DESTINATION")
+			return 2
+		}
+	case "rename":
+		if srcPath == "" || newPath == "" {
+			fmt.Fprintln(c.Stderr, "rename requires MEDIA_OPS_MANAGE_SOURCE and MEDIA_OPS_MANAGE_NEW_PATH")
+			return 2
+		}
+	default:
+		fmt.Fprintln(c.Stderr, "MEDIA_OPS_MANAGE_ACTION must be move or rename")
+		return 2
+	}
+
+	baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("MEDIA_OPS_URL")), "/")
+	if baseURL == "" {
+		baseURL = "http://127.0.0.1:18080"
+	}
+	payload, err := json.Marshal(domain.ManageQueueIn{
+		Action:   action,
+		Password: c.Domain.Cfg.Password,
+		SrcPath:  srcPath,
+		DstDir:   dstDir,
+		NewPath:  newPath,
+	})
+	if err != nil {
+		fmt.Fprintln(c.Stderr, "encode management request:", err)
+		return 1
+	}
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/api/manage/queue", bytes.NewReader(payload))
+	if err != nil {
+		fmt.Fprintln(c.Stderr, "build management request:", err)
+		return 1
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		fmt.Fprintln(c.Stderr, "submit management request:", err)
+		return 1
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		fmt.Fprintln(c.Stderr, "read management response:", err)
+		return 1
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		fmt.Fprintf(c.Stderr, "management API returned HTTP %d: %s\n", resp.StatusCode, strings.TrimSpace(string(body)))
+		return 1
+	}
+	_, _ = fmt.Fprintln(c.Stdout, strings.TrimSpace(string(body)))
+	return 0
 }
 
 func (c *CLI) runManageSuggest(args []string) int {
@@ -420,11 +488,11 @@ func (c *CLI) runManageMove(args []string) int {
 			return 1
 		}
 		return c.printJSON(map[string]any{
-			"action":   "move",
-			"srcPath":  filepath.Clean(args[1]),
-			"dstDir":   filepath.Clean(args[2]),
-			"dstPath":  filepath.Join(filepath.Clean(args[2]), filepath.Base(filepath.Clean(args[1]))),
-			"preview":  true,
+			"action":    "move",
+			"srcPath":   filepath.Clean(args[1]),
+			"dstDir":    filepath.Clean(args[2]),
+			"dstPath":   filepath.Join(filepath.Clean(args[2]), filepath.Base(filepath.Clean(args[1]))),
+			"preview":   true,
 			"queueOnly": true,
 		})
 	case "queue":
@@ -765,6 +833,9 @@ func (c *CLI) batchRetryManageTasks(ids []string, password string) map[string]an
 func (c *CLI) resolvePassword(args []string) (string, []string, error) {
 	rest := make([]string, 0, len(args))
 	password := strings.TrimSpace(os.Getenv("INDEXER_PASSWORD"))
+	if password == "" && c.Domain != nil {
+		password = strings.TrimSpace(c.Domain.Cfg.Password)
+	}
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--password" {
 			if i+1 >= len(args) {
