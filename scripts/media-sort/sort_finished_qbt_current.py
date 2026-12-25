@@ -330,6 +330,15 @@ def qbt_media_paths(infos: Iterable[dict[str, Any]]) -> list[Path]:
     return sorted(paths, key=str)
 
 
+def qbt_content_paths(infos: Iterable[dict[str, Any]]) -> list[Path]:
+    paths = {
+        Path(str(info.get("content_path") or ""))
+        for info in infos
+        if Path(str(info.get("content_path") or "")).is_absolute()
+    }
+    return sorted(paths, key=str)
+
+
 def row_media_paths(rows: Iterable[dict[str, str]]) -> list[Path]:
     paths: set[Path] = set()
     for row in rows:
@@ -4938,6 +4947,28 @@ def remove_empty_qbt_source_dirs(info: dict[str, Any], client: QbtClient) -> Non
             pass
 
 
+def remove_empty_source_directory(
+    path: Path, managed_paths: Iterable[Path], allowed_roots: Iterable[Path],
+) -> bool:
+    target = Path(path)
+    if not target.is_absolute() or target == Path("/"):
+        raise ValueError("empty source directory must be a non-root absolute path")
+    if target.is_symlink() or not target.is_dir():
+        raise ValueError(f"empty source directory is missing or not a real directory: {target}")
+    if not any(
+        target.resolve() != root.resolve() and path_under(target, root)
+        for root in allowed_roots
+    ):
+        raise ValueError(f"empty source directory is outside the approved media roots: {target}")
+    if any(
+        path_under(managed, target) or path_under(target, managed)
+        for managed in managed_paths
+    ):
+        raise ValueError(f"qBittorrent still owns a path overlapping the directory: {target}")
+    target.rmdir()
+    return True
+
+
 def apply_qbt_batch_move(
     client: QbtClient, row: dict[str, str], info: dict[str, Any],
     *, verify_names: set[str] | None = None,
@@ -6518,6 +6549,21 @@ def main(argv: list[str]) -> int:
         except QbtError as exc:
             print(str(exc), file=sys.stderr)
             return 1
+    if len(argv) == 3 and argv[1] == "remove-empty-dir":
+        target = Path(argv[2])
+        try:
+            if not target.is_absolute():
+                print(f"target path must be absolute: {target}", file=sys.stderr)
+                return 2
+            preflight_media_paths([target], True)
+            client = QbtClient()
+            managed_paths = qbt_content_paths(client.info())
+            remove_empty_source_directory(target, managed_paths, qbt_media_paths([]))
+            print(json.dumps({"removed": True, "path": str(target)}, ensure_ascii=False))
+            return 0
+        except (QbtError, OSError, ValueError) as exc:
+            print(f"empty source directory retained: {exc}", file=sys.stderr)
+            return 1
     if len(argv) == 3 and argv[1] == "inspect-title":
         try:
             client = QbtClient()
@@ -6544,7 +6590,7 @@ def main(argv: list[str]) -> int:
         "flatten-mixed-selected",
     }:
         print(
-            "usage: sort_finished_qbt_current.py plan|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|inspect-hash HASH|inspect-path ABSOLUTE_PATH|inspect-title TITLE|inspect-results HASH|inspect-errors",
+            "usage: sort_finished_qbt_current.py plan|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|inspect-hash HASH|inspect-path ABSOLUTE_PATH|remove-empty-dir ABSOLUTE_PATH|inspect-title TITLE|inspect-results HASH|inspect-errors",
             file=sys.stderr,
         )
         return 2

@@ -230,10 +230,66 @@ def test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate() -> None:
             MODULE.english_subtitle_status = original_english_status
 
 
+def test_remove_empty_qbt_source_directory_is_non_recursive_and_scoped() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        empty = root / "empty-source"
+        empty.mkdir()
+        assert MODULE.remove_empty_source_directory(empty, [], [root]) is True
+        assert not empty.exists()
+
+        occupied = root / "occupied-source"
+        occupied.mkdir()
+        keep = occupied / "keep.mkv"
+        keep.write_bytes(b"keep")
+        try:
+            MODULE.remove_empty_source_directory(occupied, [], [root])
+        except OSError:
+            pass
+        else:
+            raise AssertionError("non-empty directory was removed")
+        assert keep.read_bytes() == b"keep"
+
+        managed = root / "qbt-managed"
+        managed.mkdir()
+        try:
+            MODULE.remove_empty_source_directory(managed, [managed / "episode.mkv"], [root])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("qB-managed directory was removed")
+        assert managed.is_dir()
+
+        qbt_root = root / "qbt-root"
+        qbt_root.mkdir()
+        sibling = qbt_root / "empty-sibling"
+        sibling.mkdir()
+        content_path = qbt_root / "other" / "active.mkv"
+        paths = MODULE.qbt_content_paths([{
+            "save_path": str(qbt_root),
+            "content_path": str(content_path),
+        }])
+        assert paths == [content_path]
+        assert MODULE.remove_empty_source_directory(sibling, paths, [qbt_root]) is True
+        assert not sibling.exists()
+
+        outside = root.parent / f"{root.name}-outside"
+        outside.mkdir()
+        try:
+            MODULE.remove_empty_source_directory(outside, [], [root])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("directory outside the allowed root was removed")
+        assert outside.is_dir()
+        outside.rmdir()
+
+
 def main() -> None:
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
     test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate()
+    test_remove_empty_qbt_source_directory_is_non_recursive_and_scoped()
     with tempfile.TemporaryDirectory() as temp:
         plan = Path(temp) / "sort_finished_qbt_current_plan.tsv"
         rows = [{"hash": "a" * 40, "qbt_name": "Example S01" * 100}]
