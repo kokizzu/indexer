@@ -31,7 +31,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 from media_integrity_gate import inspect_cached_receipt, verify as verify_media_integrity
 from media_mount_guard import preflight as preflight_media_mounts
-from media_library_roots import EASTERN_MOVIE_ROOT, validate_qbt_destination
+from media_library_roots import EASTERN_MOVIE_ROOT, WESTERN_MOVIE_ROOT, validate_qbt_destination
 
 
 STATE_DIR = Path(os.environ.get("MEDIA_SORT_STATE_DIR", "state/media-sort/sorter"))
@@ -48,7 +48,6 @@ ANIME_STAGING = Path("/media/kyz/sshflashtor/_as-new")
 EASTERN_FINAL = Path("/media/kyz/sshglashtor/_es")
 EASTERN_STAGING = Path("/media/kyz/sshglashtor/_es2sort")
 WESTERN_FINAL = Path("/media/kyz/sshhlashtor/_ws")
-WESTERN_MOVIE_ROOT = EASTERN_MOVIE_ROOT.parent
 
 KNOWN_COMPLETED_FILM_ROUTES = (
     ("adastra", 2019, "western", "Ad Astra", ("Ad Astra",)),
@@ -1521,6 +1520,8 @@ def known_movie_dirs(root: Path, aliases: tuple[str, ...], year: int) -> list[Pa
 
 
 def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | None:
+    if is_hnime_scope(info, source):
+        return None
     name = str(info.get("name") or source.name)
     lower = name.lower()
     parsed = parse_season_episode(name)
@@ -2551,6 +2552,19 @@ def complete(info: dict[str, Any]) -> bool:
     except (TypeError, ValueError):
         return False
     return progress >= 0.999999 and left == 0
+
+
+def is_hnime_scope(info: dict[str, Any], source: Path | None = None) -> bool:
+    category = norm(str(info.get("category") or ""))
+    if category in {"hnime", "hcollection"}:
+        return True
+    candidates = [source] if source is not None else []
+    candidates.extend(
+        Path(str(info.get(key) or ""))
+        for key in ("content_path", "save_path")
+        if info.get(key)
+    )
+    return any(any(part.casefold() == "_hnime" for part in path.parts) for path in candidates)
 
 
 def source_for(client: QbtClient, info: dict[str, Any]) -> Path | None:
@@ -3930,13 +3944,17 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
         (info, source)
         for info in complete_infos
         for source in [source_for(client, info)]
-        if source is not None and source.is_file()
+        if source is not None and source.is_file() and not is_hnime_scope(info, source)
     ]
     duplicate_losers = qbt_episode_duplicate_losers(duplicate_candidates, client)
     for info in sorted(complete_infos, key=lambda item: str(item.get("name") or "").lower()):
         source = source_for(client, info)
         row = row_base(info, source)
         row_hash = str(info.get("hash") or "").lower()
+        if is_hnime_scope(info, source):
+            row["reason"] = "Hnime content is reserved for the dedicated _hnime workflow"
+            rows.append(row)
+            continue
         row_managed_paths = [
             path
             for torrent_hash, paths in managed_paths_by_hash.items()

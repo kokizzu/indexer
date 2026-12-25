@@ -230,6 +230,54 @@ def test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate() -> None:
             MODULE.english_subtitle_status = original_english_status
 
 
+def test_hnime_is_held_from_generic_sorter() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        source = root / "downloads" / "Example.S01E01.mkv"
+        source.parent.mkdir()
+        source.write_bytes(b"hnime fixture")
+        info = {
+            "hash": "hnime-fixture",
+            "name": "Example S01E01",
+            "category": "Hnime",
+            "progress": 1,
+            "amount_left": 0,
+            "save_path": str(source.parent),
+            "content_path": str(source),
+            "size": source.stat().st_size,
+        }
+
+        class HnimeQbt:
+            @staticmethod
+            def info(_torrent_hash: str | None = None) -> list[dict[str, object]]:
+                return [info]
+
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return [{"name": source.name, "size": source.stat().st_size, "priority": 1}]
+
+        original_load = MODULE.load_library_index
+        original_duplicate_losers = MODULE.qbt_episode_duplicate_losers
+        duplicate_inputs: list[list[tuple[dict[str, object], Path]]] = []
+        MODULE.load_library_index = lambda _infos: None
+
+        def record_duplicate_inputs(candidates, _client=None):
+            duplicate_inputs.append(candidates)
+            return {}
+
+        MODULE.qbt_episode_duplicate_losers = record_duplicate_inputs
+        try:
+            assert MODULE.is_hnime_scope(info, source)
+            rows = MODULE.build_plan(HnimeQbt())
+            assert duplicate_inputs == [[]], duplicate_inputs
+            assert len(rows) == 1, rows
+            assert rows[0]["status"] == "review", rows[0]
+            assert rows[0]["reason"] == "Hnime content is reserved for the dedicated _hnime workflow", rows[0]
+        finally:
+            MODULE.load_library_index = original_load
+            MODULE.qbt_episode_duplicate_losers = original_duplicate_losers
+
+
 def test_remove_empty_qbt_source_directory_is_non_recursive_and_scoped() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -289,6 +337,7 @@ def main() -> None:
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
     test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate()
+    test_hnime_is_held_from_generic_sorter()
     test_remove_empty_qbt_source_directory_is_non_recursive_and_scoped()
     with tempfile.TemporaryDirectory() as temp:
         plan = Path(temp) / "sort_finished_qbt_current_plan.tsv"
@@ -2572,6 +2621,29 @@ def main() -> None:
         "/api/v2/torrents/setLocation",
         {"hash": "monkey-king", "location": str(monkey_king_rule.root)},
     )
+    for destination in (
+        "/media/kyz/sshglashtor/_iu/Arisaka 2021 [w0]",
+        "/media/kyz/sshglashtor/_wSequels/Spider-Man Trilogy [w0]",
+        "/media/kyz/sshglashtor/_w2026/Example 2026 [w0]",
+    ):
+        MODULE.validate_qbt_destination(
+            "/api/v2/torrents/setLocation",
+            {"hash": "route-guard", "location": destination},
+        )
+    for destination, expected in (
+        ("/media/kyz/sshflashtor/_iu/Arisaka 2021 [w0]", "Indonesian"),
+        ("/media/kyz/sshhlashtor/_wSequels/Spider-Man Trilogy [w0]", "Western movie"),
+        ("/media/kyz/sshhlashtor/_w2026/Example 2026 [w0]", "Western movie"),
+    ):
+        try:
+            MODULE.validate_qbt_destination(
+                "/api/v2/torrents/setLocation",
+                {"hash": "route-guard", "location": destination},
+            )
+        except ValueError as exc:
+            assert expected in str(exc), (destination, exc)
+        else:
+            raise AssertionError(f"unsafe canonical movie destination was accepted: {destination}")
     try:
         MODULE.validate_qbt_destination(
             "/api/v2/torrents/setLocation",
