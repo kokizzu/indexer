@@ -164,6 +164,11 @@ def main():
     ]
     assert inspection["torrent_summary"]["matched"] == 2
     assert inspection["torrent_summary"]["completed"] == 1
+    assert [row["hash"] for row in inspection["matched_torrents"]] == ["a" * 40, "b" * 40]
+    active = inspection["matched_torrents"][1]
+    assert active["state"] == "downloading"
+    assert active["save_path"] == "/downloads"
+    assert active["content_path"] == "/downloads/Tagged H"
     assert [row["hash"] for row in inspection["completed_torrents"]] == ["a" * 40]
     assert inspection["completed_torrents"][0]["files"][0]["name"] == "episode.mkv"
     assert [row["name"] for row in inspection["rss_rules"]] == ["HCollection"]

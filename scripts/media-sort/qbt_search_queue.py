@@ -173,6 +173,17 @@ def summarize_hnime_inspection(
             )
         })
 
+    matched_rows = [
+        {
+            field: row.get(field)
+            for field in (
+                "hash", "name", "state", "progress", "amount_left", "category", "tags", "tracker",
+                "save_path", "content_path", "size",
+            )
+        }
+        for row in matched_torrents
+    ]
+
     rule_rows = []
     if isinstance(rss_rules, dict):
         for name, value in rss_rules.items():
@@ -230,6 +241,7 @@ def summarize_hnime_inspection(
             "by_state": state_counts,
             "by_save_path": path_counts,
         },
+        "matched_torrents": matched_rows,
         "completed_torrents": completed_rows,
         "rss_rules": rule_rows,
         "rss_feeds": feed_rows,
