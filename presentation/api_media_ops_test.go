@@ -298,7 +298,8 @@ func TestMediaLibrarySnapshotRouteReturnsIndexedPathsToLoopback(t *testing.T) {
 	}
 	defer res.Body.Close()
 	var body struct {
-		Entries []model.LibraryIndexEntry `json:"entries"`
+		Entries     []model.LibraryIndexEntry `json:"entries"`
+		TitleScoped *bool                     `json:"titleScoped"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
 		t.Fatal(err)
@@ -306,8 +307,76 @@ func TestMediaLibrarySnapshotRouteReturnsIndexedPathsToLoopback(t *testing.T) {
 	if res.StatusCode != http.StatusOK || len(body.Entries) != 1 || body.Entries[0].Base != "Indexed Show S01 [2of_w0]" {
 		t.Fatalf("status=%d entries=%#v", res.StatusCode, body.Entries)
 	}
+	if body.TitleScoped != nil {
+		t.Fatalf("full snapshot unexpectedly returned titleScoped metadata: %v", *body.TitleScoped)
+	}
 	if !strings.HasPrefix(query, "SELECT path, dir, base, ext, root, rootKind, is_dir, size, toUnixTimestamp64Milli(modified_at) AS modifiedAt FROM entries") {
 		t.Fatalf("expected request to use ClickHouse library paths, got %q", query)
+	}
+}
+
+func TestMediaLibrarySnapshotRouteMarksSelectiveSnapshot(t *testing.T) {
+	var query string
+	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			http.Error(w, "bad request", http.StatusInternalServerError)
+			return
+		}
+		query = string(body)
+		_, _ = io.WriteString(w, `{"path":"/library","dir":"/","base":"library","ext":"","root":"/library","rootKind":"sorted","is_dir":1,"size":0,"modifiedAt":1787229296789}`)
+	}))
+	defer clickhouse.Close()
+	dom := domain.New(conf.Config{MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite"), MoviesExts: []string{"mkv"}})
+	dom.Store = model.NewStore(conf.Config{ClickHouseURL: clickhouse.URL, ClickHouseDB: "indexer"}, clickhouse.Client())
+	server := httptest.NewServer((&WebServer{Domain: dom}).Handler())
+	defer server.Close()
+	res, err := server.Client().Post(server.URL+"/api/media-ops/library-snapshot", "application/json", strings.NewReader(`{"roots":["/library"],"titleHints":["Indexed Show"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var body struct {
+		Entries     []model.LibraryIndexEntry `json:"entries"`
+		TitleScoped *bool                     `json:"titleScoped"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK || body.TitleScoped == nil || !*body.TitleScoped {
+		t.Fatalf("status=%d titleScoped=%v entries=%#v", res.StatusCode, body.TitleScoped, body.Entries)
+	}
+	if !strings.Contains(query, "matchingSubtrees AS (") || strings.Contains(query, "WHERE (is_dir = 1 OR ext IN ('.mkv')) AND (path = '/library' OR startsWith(path, concat('/library', '/')))") {
+		t.Fatalf("selective route did not issue a title-scoped query: %s", query)
+	}
+}
+
+func TestMediaLibrarySnapshotSelectiveFailureDoesNotFallBack(t *testing.T) {
+	queries := 0
+	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries++
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		if !strings.Contains(string(body), "matchingSubtrees AS (") {
+			t.Errorf("expected selective query, got %s", body)
+		}
+		http.Error(w, "selective query unavailable", http.StatusInternalServerError)
+	}))
+	defer clickhouse.Close()
+	dom := domain.New(conf.Config{MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite"), MoviesExts: []string{"mkv"}})
+	dom.Store = model.NewStore(conf.Config{ClickHouseURL: clickhouse.URL, ClickHouseDB: "indexer"}, clickhouse.Client())
+	server := httptest.NewServer((&WebServer{Domain: dom}).Handler())
+	defer server.Close()
+	res, err := server.Client().Post(server.URL+"/api/media-ops/library-snapshot", "application/json", strings.NewReader(`{"roots":["/library"],"titleHints":["Indexed Show"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusServiceUnavailable || queries != 1 {
+		t.Fatalf("status=%d queries=%d, want 503 after one selective query", res.StatusCode, queries)
 	}
 }
 

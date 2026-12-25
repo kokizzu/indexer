@@ -3,6 +3,7 @@
 
 import importlib.util
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -248,18 +249,20 @@ def test_hnime_is_held_from_generic_sorter() -> None:
         }
 
         class HnimeQbt:
+            files_calls = 0
+
             @staticmethod
             def info(_torrent_hash: str | None = None) -> list[dict[str, object]]:
                 return [info]
 
-            @staticmethod
-            def files(_torrent_hash: str) -> list[dict[str, object]]:
+            def files(self, _torrent_hash: str) -> list[dict[str, object]]:
+                self.files_calls += 1
                 return [{"name": source.name, "size": source.stat().st_size, "priority": 1}]
 
         original_load = MODULE.load_library_index
         original_duplicate_losers = MODULE.qbt_episode_duplicate_losers
         duplicate_inputs: list[list[tuple[dict[str, object], Path]]] = []
-        MODULE.load_library_index = lambda _infos: None
+        MODULE.load_library_index = lambda *_args: None
 
         def record_duplicate_inputs(candidates, _client=None):
             duplicate_inputs.append(candidates)
@@ -268,14 +271,277 @@ def test_hnime_is_held_from_generic_sorter() -> None:
         MODULE.qbt_episode_duplicate_losers = record_duplicate_inputs
         try:
             assert MODULE.is_hnime_scope(info, source)
-            rows = MODULE.build_plan(HnimeQbt())
+            qbt = HnimeQbt()
+            rows = MODULE.build_plan(qbt)
             assert duplicate_inputs == [[]], duplicate_inputs
             assert len(rows) == 1, rows
             assert rows[0]["status"] == "review", rows[0]
             assert rows[0]["reason"] == "Hnime content is reserved for the dedicated _hnime workflow", rows[0]
+            assert qbt.files_calls == 0, qbt.files_calls
         finally:
             MODULE.load_library_index = original_load
             MODULE.qbt_episode_duplicate_losers = original_duplicate_losers
+
+
+def test_qbt_file_manifest_is_cached_and_invalidated_after_rename_or_delete() -> None:
+    client = object.__new__(MODULE.QbtClient)
+    client._files_cache = {}
+    client._files_calls = 0
+    client._files_cache_hits = 0
+    current = [{"name": "old.mkv", "size": 10, "priority": 1}]
+    requests: list[tuple[str, str, dict[str, object]]] = []
+
+    def fake_json(endpoint: str, values: dict[str, object] | None = None):
+        assert endpoint == "/api/v2/torrents/files"
+        assert values == {"hash": "manifest-test"}
+        return current
+
+    def fake_request(method: str, endpoint: str, values: dict[str, object] | None = None):
+        requests.append((method, endpoint, values or {}))
+        return ""
+
+    client.json = fake_json
+    client.request = fake_request
+    assert client.files("MANIFEST-TEST")[0]["name"] == "old.mkv"
+    current[:] = [{"name": "new.mkv", "size": 11, "priority": 1}]
+    assert client.files("manifest-test")[0]["name"] == "old.mkv"
+    assert (client._files_calls, client._files_cache_hits) == (1, 1)
+
+    client.rename_file("manifest-test", "old.mkv", "new.mkv")
+    assert client.files("manifest-test")[0]["name"] == "new.mkv"
+    client.delete("manifest-test", False)
+    assert client.files("manifest-test")[0]["name"] == "new.mkv"
+    assert client._files_calls == 3, client._files_calls
+    assert client._files_cache_hits == 1, client._files_cache_hits
+    assert [request[1] for request in requests] == [
+        "/api/v2/torrents/renameFile",
+        "/api/v2/torrents/delete",
+    ]
+
+
+def test_library_snapshot_sends_batched_title_hints_and_requires_scope_ack() -> None:
+    request_bodies: list[dict[str, object]] = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        @staticmethod
+        def read() -> bytes:
+            return json.dumps({
+                "titleScoped": True,
+                "entries": [{
+                    "path": "/library",
+                    "dir": "/",
+                    "base": "library",
+                    "ext": "",
+                    "root": "/library",
+                    "rootKind": "sorted",
+                    "is_dir": 1,
+                    "size": 0,
+                    "modifiedAt": 1787229296789,
+                }],
+            }).encode()
+
+    original_urlopen = MODULE.urlopen
+    original_url = os.environ.get("MEDIA_OPS_URL")
+
+    def fake_urlopen(request, timeout: int):
+        assert timeout == 60
+        request_bodies.append(json.loads(request.data.decode()))
+        return Response()
+
+    MODULE.urlopen = fake_urlopen
+    os.environ["MEDIA_OPS_URL"] = "http://indexer.test"
+    try:
+        assert MODULE.load_library_index([], ["Example Title", "example-title", "x"]) == 1
+        assert len(request_bodies) == 1
+        assert request_bodies[0]["titleHints"] == ["exampletitle"]
+    finally:
+        MODULE.urlopen = original_urlopen
+        if original_url is None:
+            os.environ.pop("MEDIA_OPS_URL", None)
+        else:
+            os.environ["MEDIA_OPS_URL"] = original_url
+        MODULE.reset_library_index()
+
+
+def test_library_title_hints_include_known_aliases() -> None:
+    info = {
+        "hash": "chiramune-test",
+        "name": "Chiramune S01E23 1080p WEB-DL",
+        "content_path": "/downloads/Chiramune.S01E23.mkv",
+    }
+    hints = set(MODULE.library_title_hints([info]))
+    assert {
+        "chiramune",
+        "chitosekunwaramunebinnonaka",
+        "chitoseisintheramunebottle",
+    } <= hints, hints
+
+
+def test_library_title_hints_drop_per_episode_release_noise() -> None:
+    infos = [
+        {
+            "hash": "episode-1",
+            "name": "[ASW] Example Show - S01E01 [1080p HEVC x265]",
+            "content_path": "/downloads/Example.Show.S01E01.mkv",
+        },
+        {
+            "hash": "episode-2",
+            "name": "[SubsPlease] Example Show - S01E02 (480p)",
+            "content_path": "/downloads/Example.Show.S01E02.mkv",
+        },
+    ]
+    hints = MODULE.library_title_hints(infos)
+    assert hints == ["exampleshow"], hints
+
+
+def test_stream_plan_batches_index_fetch_and_persists_each_title_group() -> None:
+    infos = [
+        {"hash": "show-e01", "name": "Example Show S01E01", "size": 20, "progress": 1, "amount_left": 0,
+         "content_path": "/downloads/Example.Show.S01E01.mkv"},
+        {"hash": "show-e02", "name": "Example Show S01E02", "size": 10, "progress": 1, "amount_left": 0,
+         "content_path": "/downloads/Example.Show.S01E02.mkv"},
+        {"hash": "small-film", "name": "Small Film 2020", "size": 5, "progress": 1, "amount_left": 0,
+         "content_path": "/downloads/Small.Film.2020.mkv"},
+        {"hash": "unfinished", "name": "Unrelated Unfinished S01E01", "size": 50, "progress": 0.25, "amount_left": 40,
+         "content_path": "/downloads/Unrelated.Unfinished.S01E01.mkv"},
+    ]
+
+    class FakeClient:
+        def __init__(self) -> None:
+            self.reset_calls = 0
+
+        def reset_file_cache(self) -> None:
+            self.reset_calls += 1
+
+    client = FakeClient()
+    saved_snapshots: list[list[dict[str, str]]] = []
+    index_calls: list[list[str]] = []
+    plan_calls: list[list[str]] = []
+    events: list[list[dict[str, str]]] = []
+    stage_events: list[str] = []
+    output = io.StringIO()
+    saved = {
+        "write_rows": MODULE.write_rows,
+        "load_library_index": MODULE.load_library_index,
+        "qbt_paths_by_hash": MODULE.qbt_paths_by_hash,
+        "build_plan": MODULE.build_plan,
+        "source_for": MODULE.source_for,
+    }
+
+    def fake_write_rows(_path, rows) -> None:
+        saved_snapshots.append([dict(row) for row in rows])
+
+    def fake_load_library_index(_infos, hints) -> int:
+        stage_events.append("index")
+        index_calls.append(list(hints))
+        return 1
+
+    def fake_qbt_paths_by_hash(group, _client):
+        stage_events.append("files:" + ",".join(item["hash"] for item in group))
+        return {item["hash"]: [Path(item["content_path"])] for item in group}
+
+    def fake_build_plan(_client, infos_override=None, **kwargs):
+        assert kwargs["library_index_ready"] is True
+        assert kwargs["reset_file_cache"] is False
+        current = list(infos_override or [])
+        assert set(kwargs["source_by_hash_override"]) == {item["hash"] for item in current}
+        plan_calls.append([item["hash"] for item in current])
+        return [{"hash": item["hash"], "status": "apply", "qbt_name": item["name"]} for item in current]
+
+    def fake_source(_client, info):
+        stage_events.append("source:" + info["hash"])
+        return Path(str(info["content_path"]))
+
+    MODULE.write_rows = fake_write_rows
+    MODULE.load_library_index = fake_load_library_index
+    MODULE.qbt_paths_by_hash = fake_qbt_paths_by_hash
+    MODULE.build_plan = fake_build_plan
+    MODULE.source_for = fake_source
+    try:
+        from contextlib import redirect_stdout
+        with redirect_stdout(output):
+            rows = MODULE.build_plan_stream(client, infos)
+        events = [
+            json.loads(line.split("\t", 1)[1])
+            for line in output.getvalue().splitlines()
+            if line.startswith("MEDIAOPS_PLAN_GROUP\t")
+        ]
+    finally:
+        for name, value in saved.items():
+            setattr(MODULE, name, value)
+
+    if client.reset_calls != 1:
+        raise AssertionError(f"qB file cache reset {client.reset_calls} times, want once")
+    if len(index_calls) != 1:
+        raise AssertionError(f"ClickHouse title snapshot fetched {len(index_calls)} times, want once")
+    if any("unrelatedunfinished" in hint for hint in index_calls[0]):
+        raise AssertionError(f"incomplete qB entries inflated title lookup hints: {index_calls[0]!r}")
+    if stage_events[:3] != ["index", "files:small-film", "source:small-film"]:
+        raise AssertionError(f"first title waited for unrelated qB file lists: {stage_events!r}")
+    if len(plan_calls) != 2 or len(events) != 2:
+        raise AssertionError(f"planned {len(plan_calls)} groups and emitted {len(events)} events, want 2 each")
+    if plan_calls[0] != ["small-film"] or set(plan_calls[1]) != {"show-e01", "show-e02"}:
+        raise AssertionError(f"groups were not size-ordered with same-title episodes together: {plan_calls}")
+    if [len(snapshot) for snapshot in saved_snapshots] != [0, 1, 3]:
+        raise AssertionError(f"persisted snapshots were not cumulative before each event: {[len(x) for x in saved_snapshots]}")
+    if [len(group) for group in events] != [1, 2] or len(rows) != 3:
+        raise AssertionError(f"unexpected streamed plan rows: events={events!r} rows={rows!r}")
+
+
+def test_stream_plan_holds_one_title_failure_and_continues() -> None:
+    infos = [
+        {"hash": "broken", "name": "Broken Show S01E01", "size": 10, "progress": 1, "amount_left": 0,
+         "content_path": "/downloads/Broken.Show.S01E01.mkv"},
+        {"hash": "good", "name": "Good Show S01E01", "size": 20, "progress": 1, "amount_left": 0,
+         "content_path": "/downloads/Good.Show.S01E01.mkv"},
+    ]
+
+    class FakeClient:
+        def reset_file_cache(self) -> None:
+            pass
+
+    import contextlib
+    original = {
+        "write_rows": MODULE.write_rows,
+        "load_library_index": MODULE.load_library_index,
+        "qbt_paths_by_hash": MODULE.qbt_paths_by_hash,
+        "build_plan": MODULE.build_plan,
+        "source_for": MODULE.source_for,
+    }
+    def fake_build_plan(_client, infos_override=None, **_kwargs):
+        current = list(infos_override or [])
+        if current[0]["hash"] == "broken":
+            raise ValueError("fixture title failure")
+        return [{"hash": item["hash"], "status": "apply", "qbt_name": item["name"]} for item in current]
+
+    MODULE.write_rows = lambda _path, _rows: None
+    MODULE.load_library_index = lambda _infos, _hints: 1
+    MODULE.qbt_paths_by_hash = lambda group, _client: {item["hash"]: [Path(item["content_path"])] for item in group}
+    MODULE.build_plan = fake_build_plan
+    MODULE.source_for = lambda _client, info: Path(str(info["content_path"]))
+    try:
+        with contextlib.redirect_stdout(io.StringIO()) as captured:
+            rows = MODULE.build_plan_stream(FakeClient(), infos)
+        groups = [
+            json.loads(line.split("\t", 1)[1])
+            for line in captured.getvalue().splitlines()
+            if line.startswith("MEDIAOPS_PLAN_GROUP\t")
+        ]
+    finally:
+        for name, value in original.items():
+            setattr(MODULE, name, value)
+    if [row["hash"] for row in rows] != ["broken", "good"]:
+        raise AssertionError(f"title failure stopped planning later groups: {rows!r}")
+    if groups[0][0]["status"] != "review" or "fixture title failure" not in groups[0][0]["reason"]:
+        raise AssertionError(f"failed title was not isolated as review: {groups[0]!r}")
+    if groups[1][0]["hash"] != "good" or groups[1][0]["status"] != "apply":
+        raise AssertionError(f"later title was not planned: {groups[1]!r}")
 
 
 def test_remove_empty_qbt_source_directory_is_non_recursive_and_scoped() -> None:
@@ -338,6 +604,12 @@ def main() -> None:
     test_qbt_duplicate_delete_waits_for_async_removal()
     test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate()
     test_hnime_is_held_from_generic_sorter()
+    test_qbt_file_manifest_is_cached_and_invalidated_after_rename_or_delete()
+    test_library_snapshot_sends_batched_title_hints_and_requires_scope_ack()
+    test_library_title_hints_include_known_aliases()
+    test_library_title_hints_drop_per_episode_release_noise()
+    test_stream_plan_batches_index_fetch_and_persists_each_title_group()
+    test_stream_plan_holds_one_title_failure_and_continues()
     test_remove_empty_qbt_source_directory_is_non_recursive_and_scoped()
     with tempfile.TemporaryDirectory() as temp:
         plan = Path(temp) / "sort_finished_qbt_current_plan.tsv"
@@ -921,7 +1193,7 @@ def main() -> None:
                 self.removed = True
 
         try:
-            MODULE.load_library_index = lambda _infos: 0
+            MODULE.load_library_index = lambda *_args: 0
             MODULE.MEDIA_MOUNT_PREFLIGHT_ACTIVE = False
             qbt = RobotGirlsZBatchQbt()
             source = wrapper / Path(qbt_names[1]).name
@@ -3328,7 +3600,7 @@ def main() -> None:
             "exact_movie", "western_movie_existing", destination_dir,
             "Exact Movie 2026", ("Exact Movie",), None, None, year=2026,
         )
-        MODULE.load_library_index = lambda _infos: 0
+        MODULE.load_library_index = lambda *_args: 0
         try:
             planned = MODULE.build_plan(ExactMovieDuplicateQbt())
             assert len(planned) == 1 and planned[0]["action"] == "delete_qbt_duplicate", planned
@@ -4338,7 +4610,7 @@ def main() -> None:
         old_alias_rows = MODULE.manual_alias_rows
         MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = final_root, staging_root
         MODULE.rule_for = lambda _client, _info, _source: rule
-        MODULE.load_library_index = lambda _infos: 0
+        MODULE.load_library_index = lambda *_args: 0
         MODULE.verify_media_integrity = MODULE.sha256_file
         MODULE.manual_alias_rows = lambda: []
         MODULE.reset_library_index()
@@ -4413,7 +4685,7 @@ def main() -> None:
             ("Mahou no Shimai Lulutto Lilly", "Magical Sisters LuluttoLilly"),
             1, int(str(info["name"])[-2:]), year=2026, total=24,
         )
-        MODULE.load_library_index = lambda _infos: 0
+        MODULE.load_library_index = lambda *_args: 0
         MODULE.verify_media_integrity = MODULE.sha256_file
         MODULE.manual_alias_rows = lambda: []
         MODULE.reset_library_index()

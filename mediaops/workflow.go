@@ -24,6 +24,7 @@ import (
 const (
 	planRelative    = "state/media-sort/sorter/sort_finished_qbt_current_plan.tsv"
 	resultsRelative = "state/media-sort/sorter/sort_finished_qbt_current_results.tsv"
+	planGroupPrefix = "MEDIAOPS_PLAN_GROUP\t"
 )
 
 type Workflow struct {
@@ -53,6 +54,76 @@ func (w Workflow) Plan(ctx context.Context, onLine func(string)) ([]PlanItem, er
 		return nil, err
 	}
 	return ReadPlan(filepath.Join(w.Dir, planRelative))
+}
+
+func (w Workflow) PlanGroups(ctx context.Context, onLine func(string), onGroup func([]PlanItem) error) error {
+	groupNumber := 0
+	var groupErr error
+	runErr := w.runTargetWithEnvLines(ctx, "plan-sort-finished-qbt-current-stream", nil, func(line string, stderr bool) error {
+		if !stderr && strings.HasPrefix(line, planGroupPrefix) {
+			if groupErr != nil {
+				return nil
+			}
+			groupNumber++
+			rows, err := decodePlanGroup(strings.TrimPrefix(line, planGroupPrefix))
+			if err != nil {
+				groupErr = fmt.Errorf("decode plan group %d: %w", groupNumber, err)
+				return groupErr
+			}
+			items, err := planItemsFromRows(rows)
+			if err != nil {
+				groupErr = fmt.Errorf("map plan group %d: %w", groupNumber, err)
+				return groupErr
+			}
+			if onGroup != nil {
+				if err := onGroup(items); err != nil {
+					groupErr = fmt.Errorf("process plan group %d: %w", groupNumber, err)
+					return groupErr
+				}
+			}
+			return nil
+		}
+		if onLine != nil {
+			onLine(line)
+		}
+		return nil
+	})
+	return runErr
+}
+
+// PlanGroupsBuffered lets the planner produce the next title while the caller
+// persists or processes the current one. The one-group buffer bounds memory
+// and applies backpressure when downstream work falls behind.
+func (w Workflow) PlanGroupsBuffered(ctx context.Context, onLine func(string), onGroup func([]PlanItem) error) error {
+	planCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	groups := make(chan []PlanItem, 1)
+	planDone := make(chan error, 1)
+	go func() {
+		err := w.PlanGroups(planCtx, onLine, func(items []PlanItem) error {
+			select {
+			case groups <- items:
+				return nil
+			case <-planCtx.Done():
+				return planCtx.Err()
+			}
+		})
+		close(groups)
+		planDone <- err
+	}()
+
+	var consumeErr error
+	for group := range groups {
+		if consumeErr != nil || onGroup == nil {
+			continue
+		}
+		if err := onGroup(group); err != nil {
+			consumeErr = err
+			cancel()
+		}
+	}
+	return errors.Join(consumeErr, <-planDone)
 }
 
 func (w Workflow) ApplySelected(ctx context.Context, hashes []string, onLine func(string)) ([]ApplyResult, error) {
@@ -104,6 +175,15 @@ func (w Workflow) runTarget(ctx context.Context, target string, onLine func(stri
 }
 
 func (w Workflow) runTargetWithEnv(ctx context.Context, target string, values map[string]string, onLine func(string)) error {
+	return w.runTargetWithEnvLines(ctx, target, values, func(line string, _ bool) error {
+		if onLine != nil {
+			onLine(line)
+		}
+		return nil
+	})
+}
+
+func (w Workflow) runTargetWithEnvLines(ctx context.Context, target string, values map[string]string, onLine func(string, bool) error) error {
 	if err := w.Validate(); err != nil {
 		return err
 	}
@@ -134,28 +214,47 @@ func (w Workflow) runTargetWithEnv(ctx context.Context, target string, values ma
 		return fmt.Errorf("start sorter target %s: %w", target, err)
 	}
 	var callbacks sync.Mutex
+	var callbackErr error
 	var readers sync.WaitGroup
-	read := func(pipe io.Reader) {
+	read := func(pipe io.Reader, stderr bool) {
 		defer readers.Done()
-		scanner := bufio.NewScanner(pipe)
-		scanner.Buffer(make([]byte, 4096), 1024*1024)
-		for scanner.Scan() {
-			if onLine != nil {
+		reader := bufio.NewReader(pipe)
+		for {
+			line, readErr := reader.ReadString('\n')
+			if len(line) > 0 {
+				line = strings.TrimSuffix(line, "\n")
+				line = strings.TrimSuffix(line, "\r")
 				callbacks.Lock()
-				onLine(scanner.Text())
+				if onLine != nil {
+					if err := onLine(line, stderr); err != nil && callbackErr == nil {
+						callbackErr = err
+					}
+				}
 				callbacks.Unlock()
+			}
+			if readErr != nil {
+				if !errors.Is(readErr, io.EOF) {
+					callbacks.Lock()
+					if callbackErr == nil {
+						callbackErr = fmt.Errorf("read sorter target %s output: %w", target, readErr)
+					}
+					callbacks.Unlock()
+				}
+				return
 			}
 		}
 	}
 	readers.Add(2)
-	go read(stdout)
-	go read(stderr)
-	waitErr := cmd.Wait()
+	go read(stdout, false)
+	go read(stderr, true)
 	readers.Wait()
+	waitErr := cmd.Wait()
+	callbacks.Lock()
+	defer callbacks.Unlock()
 	if waitErr != nil {
-		return fmt.Errorf("sorter target %s: %w", target, waitErr)
+		waitErr = fmt.Errorf("sorter target %s: %w", target, waitErr)
 	}
-	return nil
+	return errors.Join(callbackErr, waitErr)
 }
 
 func ReadPlan(path string) ([]PlanItem, error) {
@@ -163,6 +262,32 @@ func ReadPlan(path string) ([]PlanItem, error) {
 	if err != nil {
 		return nil, err
 	}
+	return planItemsFromRows(rows)
+}
+
+func decodePlanGroup(payload string) ([]map[string]string, error) {
+	trimmed := strings.TrimSpace(payload)
+	if len(trimmed) < 2 || trimmed[0] != '[' || trimmed[len(trimmed)-1] != ']' {
+		return nil, errors.New("plan group must be a JSON array")
+	}
+	var encodedRows []json.RawMessage
+	if err := json.Unmarshal([]byte(trimmed), &encodedRows); err != nil {
+		return nil, err
+	}
+	rows := make([]map[string]string, len(encodedRows))
+	for index, encoded := range encodedRows {
+		encoded = bytes.TrimSpace(encoded)
+		if len(encoded) < 2 || encoded[0] != '{' || encoded[len(encoded)-1] != '}' {
+			return nil, fmt.Errorf("row %d must be a JSON object", index+1)
+		}
+		if err := json.Unmarshal(encoded, &rows[index]); err != nil {
+			return nil, fmt.Errorf("row %d: %w", index+1, err)
+		}
+	}
+	return rows, nil
+}
+
+func planItemsFromRows(rows []map[string]string) ([]PlanItem, error) {
 	items := make([]PlanItem, 0, len(rows))
 	for _, row := range rows {
 		id := strings.TrimSpace(row["hash"])

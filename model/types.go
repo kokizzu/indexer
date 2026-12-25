@@ -1,6 +1,46 @@
 package model
 
-import "time"
+import (
+	"sort"
+	"time"
+)
+
+const (
+	MaxLibrarySnapshotRoots           = 64
+	MaxLibrarySnapshotRootBytes       = 4096
+	MaxLibrarySnapshotTitleHints      = 512
+	MaxLibrarySnapshotTitleHintBytes  = 256
+	LibrarySnapshotTitleHintBatchSize = 512
+	MinLibrarySnapshotTitleHintLength = 5
+)
+
+func NormalizeLibraryTitleHints(hints []string) []string {
+	seen := make(map[string]struct{}, len(hints))
+	keys := make([]string, 0, len(hints))
+	for _, hint := range hints {
+		key := make([]byte, 0, len(hint))
+		for index := 0; index < len(hint); index++ {
+			value := hint[index]
+			switch {
+			case value >= 'A' && value <= 'Z':
+				key = append(key, value+('a'-'A'))
+			case value >= 'a' && value <= 'z', value >= '0' && value <= '9':
+				key = append(key, value)
+			}
+		}
+		if len(key) < MinLibrarySnapshotTitleHintLength {
+			continue
+		}
+		normalized := string(key)
+		if _, exists := seen[normalized]; exists {
+			continue
+		}
+		seen[normalized] = struct{}{}
+		keys = append(keys, normalized)
+	}
+	sort.Strings(keys)
+	return keys
+}
 
 type FileEntry struct {
 	Path         string    `json:"path"`

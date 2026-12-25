@@ -275,7 +275,9 @@ def reset_library_index() -> None:
     install_library_index(())
 
 
-def load_library_index(infos: Iterable[dict[str, Any]]) -> int:
+def load_library_index(
+    infos: Iterable[dict[str, Any]], title_hints: Iterable[str] | None = None,
+) -> int:
     api_url = os.environ.get("MEDIA_OPS_URL", "").strip().rstrip("/")
     reset_library_index()
     if not api_url:
@@ -294,7 +296,12 @@ def load_library_index(infos: Iterable[dict[str, Any]]) -> int:
             if parent.name.casefold() == "downloads":
                 roots.update(str(parent / name) for name in ("_ws2sort", "_w2sort"))
                 break
-    payload = json.dumps({"roots": sorted(roots)}).encode("utf-8")
+    normalized_hints = sorted({norm(str(hint)) for hint in (title_hints or ()) if len(norm(str(hint))) >= 5})
+    payload_data: dict[str, Any] = {"roots": sorted(roots)}
+    if normalized_hints:
+        payload_data["titleHints"] = normalized_hints
+    payload = json.dumps(payload_data).encode("utf-8")
+    started = time.perf_counter()
     request = Request(
         api_url + "/api/media-ops/library-snapshot",
         data=payload,
@@ -303,10 +310,19 @@ def load_library_index(infos: Iterable[dict[str, Any]]) -> int:
     )
     try:
         with urlopen(request, timeout=60) as response:
-            result = json.loads(response.read().decode("utf-8"))
+            response_body = response.read()
+            result = json.loads(response_body.decode("utf-8"))
+        if normalized_hints and result.get("titleScoped") is not True:
+            raise QbtError("Indexer did not confirm the requested title-scoped library snapshot")
         count = install_library_index(result.get("entries") or [])
         if count:
-            print(f"LIBRARY_INDEX mode=clickhouse entries={count} roots={len(roots)}")
+            mode = "clickhouse-title" if normalized_hints else "clickhouse"
+            print(
+                f"LIBRARY_INDEX mode={mode} entries={count} roots={len(roots)} "
+                f"title_hints={len(normalized_hints)} response_bytes={len(response_body)} "
+                f"elapsed_s={time.perf_counter() - started:.3f}",
+                flush=True,
+            )
             return count
         raise QbtError("Indexer returned an empty library snapshot; refusing an incomplete filesystem fallback")
     except (HTTPError, URLError, OSError, ValueError, TypeError) as exc:
@@ -624,6 +640,17 @@ class QbtError(RuntimeError):
 class QbtClient:
     def __init__(self) -> None:
         self.req = qbt_req_factory()
+        self._files_cache: dict[str, list[dict[str, Any]]] = {}
+        self._files_calls = 0
+        self._files_cache_hits = 0
+
+    def reset_file_cache(self) -> None:
+        self._files_cache.clear()
+        self._files_calls = 0
+        self._files_cache_hits = 0
+
+    def invalidate_files(self, torrent_hash: str) -> None:
+        self._files_cache.pop(torrent_hash.lower(), None)
 
     def request(self, method: str, endpoint: str, values: dict[str, Any] | None = None) -> str:
         validate_qbt_destination(endpoint, values)
@@ -657,8 +684,16 @@ class QbtClient:
         return result
 
     def files(self, torrent_hash: str) -> list[dict[str, Any]]:
-        result = self.json("/api/v2/torrents/files", {"hash": torrent_hash})
-        return result if isinstance(result, list) else []
+        key = torrent_hash.lower()
+        cached = self._files_cache.get(key)
+        if cached is not None:
+            self._files_cache_hits += 1
+            return [dict(entry) for entry in cached]
+        self._files_calls += 1
+        result = self.json("/api/v2/torrents/files", {"hash": key})
+        files = result if isinstance(result, list) else []
+        self._files_cache[key] = [dict(entry) for entry in files]
+        return [dict(entry) for entry in files]
 
     def set_location(self, torrent_hash: str, location: Path) -> None:
         self.request(
@@ -682,6 +717,7 @@ class QbtClient:
             "/api/v2/torrents/renameFile",
             {"hash": torrent_hash, "oldPath": old_path, "newPath": new_path},
         )
+        self.invalidate_files(torrent_hash)
 
     def delete(self, torrent_hash: str, delete_files: bool) -> None:
         self.request(
@@ -689,6 +725,7 @@ class QbtClient:
             "/api/v2/torrents/delete",
             {"hashes": torrent_hash, "deleteFiles": "true" if delete_files else "false"},
         )
+        self.invalidate_files(torrent_hash)
 
 
 @dataclass(frozen=True)
@@ -1282,6 +1319,30 @@ def title_keys(value: str) -> set[str]:
         for part in item.split(",")
         if len(key := norm(part.strip())) >= 5
     }
+
+
+def library_title_hints(
+    infos: Iterable[dict[str, Any]], sources_by_hash: dict[str, Path | None] | None = None,
+) -> list[str]:
+    """Build normalized ClickHouse lookup keys from qB titles and known aliases."""
+    hints: set[str] = set()
+    sources_by_hash = sources_by_hash or {}
+    for info in infos:
+        name = str(info.get("name") or "")
+        values = [display_title(name)]
+        source = sources_by_hash.get(str(info.get("hash") or "").lower())
+        content_path = Path(str(info.get("content_path") or ""))
+        if source is not None:
+            values.append(display_title(source.stem))
+        elif content_path.suffix.lower() in VIDEO_EXTENSIONS:
+            values.append(display_title(content_path.stem))
+        normalized_name = norm(name)
+        for needle, year, _category, display, aliases in KNOWN_COMPLETED_FILM_ROUTES:
+            if needle in normalized_name and re.search(rf"(?<!\d){year}(?!\d)", name):
+                values.extend((display, *aliases))
+        for value in values:
+            hints.update(title_keys(value))
+    return sorted(hints)
 
 
 def existing_library_episode_rule(
@@ -3936,24 +3997,87 @@ FIELDS = [
 RESULT_FIELDS = FIELDS + ["result", "detail", "member_receipts"]
 
 
-def build_plan(client: QbtClient) -> list[dict[str, str]]:
+def build_plan(
+    client: QbtClient,
+    infos_override: Iterable[dict[str, Any]] | None = None,
+    managed_paths_by_hash_override: dict[str, list[Path]] | None = None,
+    source_by_hash_override: dict[str, Path | None] | None = None,
+    library_index_ready: bool = False,
+    reset_file_cache: bool = True,
+) -> list[dict[str, str]]:
+    plan_started = time.perf_counter()
     rows: list[dict[str, str]] = []
     planned_episode_rows: list[tuple[dict[str, str], Rule, Path]] = []
-    infos = client.info()
-    load_library_index(infos)
-    existing_season_folders.cache_clear()
-    managed_paths_by_hash = qbt_paths_by_hash(infos, client)
-    managed_paths = [path for paths in managed_paths_by_hash.values() for path in paths]
+    reset_cache = getattr(client, "reset_file_cache", None)
+    if reset_file_cache and callable(reset_cache):
+        reset_cache()
+    stage_started = time.perf_counter()
+    infos = list(infos_override) if infos_override is not None else client.info()
+    print(
+        f"SORT_PLAN_TIMING stage=qbt_info seconds={time.perf_counter() - stage_started:.3f} "
+        f"torrents={len(infos)}",
+        flush=True,
+    )
     complete_infos = [info for info in infos if complete(info)]
+    stage_started = time.perf_counter()
+    source_by_hash: dict[str, Path | None] = (
+        source_by_hash_override
+        if source_by_hash_override is not None
+        else {}
+    )
+    if source_by_hash_override is None:
+        for info in complete_infos:
+            if is_hnime_scope(info):
+                continue
+            source_by_hash[str(info.get("hash") or "").lower()] = source_for(client, info)
+    source_prefetch_seconds = time.perf_counter() - stage_started
+    index_infos = [info for info in infos if complete(info) and not is_hnime_scope(info)]
+    title_hints = library_title_hints(index_infos, source_by_hash)
+    index_started = time.perf_counter()
+    if not library_index_ready:
+        if title_hints:
+            load_library_index(index_infos, title_hints)
+        else:
+            reset_library_index()
+    print(
+        f"SORT_PLAN_TIMING stage=source_prefetch seconds={source_prefetch_seconds:.3f} "
+        f"completed={len(complete_infos)}",
+        flush=True,
+    )
+    print(
+        f"SORT_PLAN_TIMING stage=library_index seconds={time.perf_counter() - index_started:.3f} "
+        f"title_hints={len(title_hints)}",
+        flush=True,
+    )
+    existing_season_folders.cache_clear()
+    stage_started = time.perf_counter()
+    managed_paths_by_hash = (
+        qbt_paths_by_hash(infos, client)
+        if managed_paths_by_hash_override is None
+        else managed_paths_by_hash_override
+    )
+    managed_paths = [path for paths in managed_paths_by_hash.values() for path in paths]
+    print(
+        f"SORT_PLAN_TIMING stage=qbt_managed_paths seconds={time.perf_counter() - stage_started:.3f} "
+        f"paths={len(managed_paths)}",
+        flush=True,
+    )
+    stage_started = time.perf_counter()
     duplicate_candidates = [
         (info, source)
         for info in complete_infos
-        for source in [source_for(client, info)]
+        for source in [source_by_hash.get(str(info.get("hash") or "").lower())]
         if source is not None and source.is_file() and not is_hnime_scope(info, source)
     ]
     duplicate_losers = qbt_episode_duplicate_losers(duplicate_candidates, client)
+    print(
+        f"SORT_PLAN_TIMING stage=duplicate_scan seconds={time.perf_counter() - stage_started:.3f} "
+        f"candidates={len(duplicate_candidates)} losers={len(duplicate_losers)}",
+        flush=True,
+    )
+    stage_started = time.perf_counter()
     for info in sorted(complete_infos, key=lambda item: str(item.get("name") or "").lower()):
-        source = source_for(client, info)
+        source = source_by_hash.get(str(info.get("hash") or "").lower())
         row = row_base(info, source)
         row_hash = str(info.get("hash") or "").lower()
         if is_hnime_scope(info, source):
@@ -4458,7 +4582,175 @@ def build_plan(client: QbtClient) -> list[dict[str, str]]:
             row["reason"] = f"review required: {exc}"
             rows.append(row)
     coalesce_new_episode_destinations(planned_episode_rows, managed_paths)
+    file_calls = getattr(client, "_files_calls", None)
+    file_cache_hits = getattr(client, "_files_cache_hits", None)
+    print(
+        f"SORT_PLAN_TIMING stage=route_rows seconds={time.perf_counter() - stage_started:.3f} "
+        f"rows={len(rows)} file_api_calls={file_calls if file_calls is not None else 'n/a'} "
+        f"file_cache_hits={file_cache_hits if file_cache_hits is not None else 'n/a'} "
+        f"total_seconds={time.perf_counter() - plan_started:.3f}",
+        flush=True,
+    )
     return rows
+
+
+def completed_qbt_title_groups(
+    infos: Iterable[dict[str, Any]],
+) -> list[list[dict[str, Any]]]:
+    candidates: list[tuple[dict[str, Any], set[str]]] = []
+    for info in infos:
+        if not complete(info) or is_hnime_scope(info):
+            continue
+        keys = title_keys(display_title(str(info.get("name") or "")))
+        if not keys:
+            keys = {"hash:" + str(info.get("hash") or "").lower()}
+        candidates.append((info, keys))
+
+    parents = list(range(len(candidates)))
+
+    def find(index: int) -> int:
+        while parents[index] != index:
+            parents[index] = parents[parents[index]]
+            index = parents[index]
+        return index
+
+    def union(left: int, right: int) -> None:
+        left_root, right_root = find(left), find(right)
+        if left_root != right_root:
+            parents[max(left_root, right_root)] = min(left_root, right_root)
+
+    key_owner: dict[str, int] = {}
+    for index, (_info, keys) in enumerate(candidates):
+        for key in keys:
+            previous = key_owner.setdefault(key, index)
+            union(index, previous)
+
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for index, (info, _keys) in enumerate(candidates):
+        grouped.setdefault(find(index), []).append(info)
+    result = [
+        sorted(group, key=lambda item: str(item.get("name") or "").casefold())
+        for group in grouped.values()
+    ]
+    return sorted(
+        result,
+        key=lambda group: (
+            sum(max(0, int(item.get("size") or 0)) for item in group),
+            min(norm(display_title(str(item.get("name") or ""))) for item in group),
+        ),
+    )
+
+
+def coarse_qbt_managed_paths(infos: Iterable[dict[str, Any]]) -> dict[str, list[Path]]:
+    managed: dict[str, list[Path]] = {}
+    for info in infos:
+        torrent_hash = str(info.get("hash") or "").lower()
+        if not torrent_hash or is_hnime_scope(info):
+            continue
+        content_path = Path(str(info.get("content_path") or ""))
+        if content_path.is_absolute() and content_path != Path("/"):
+            managed[torrent_hash] = [content_path]
+    return managed
+
+
+def emit_plan_group(rows: list[dict[str, str]], cumulative: list[dict[str, str]]) -> None:
+    cumulative.extend(rows)
+    write_rows(PLAN, cumulative)
+    print(
+        "MEDIAOPS_PLAN_GROUP\t" + json.dumps(rows, ensure_ascii=False, separators=(",", ":")),
+        flush=True,
+    )
+
+
+def build_plan_stream(
+    client: QbtClient,
+    infos: Iterable[dict[str, Any]],
+) -> list[dict[str, str]]:
+    """Batch-fetch title-scoped library rows, then stream durable title groups."""
+    plan_started = time.perf_counter()
+    infos = list(infos)
+    reset_file_cache = getattr(client, "reset_file_cache", None)
+    if callable(reset_file_cache):
+        reset_file_cache()
+    cumulative: list[dict[str, str]] = []
+    write_rows(PLAN, cumulative)
+    managed_by_hash = coarse_qbt_managed_paths(infos)
+
+    index_infos = [info for info in infos if complete(info) and not is_hnime_scope(info)]
+    source_by_hash: dict[str, Path | None] = {}
+    hint_started = time.perf_counter()
+    title_hints = library_title_hints(index_infos)
+    if title_hints:
+        load_library_index(index_infos, title_hints)
+    else:
+        reset_library_index()
+    print(
+        f"SORT_STREAM_LOOKUP completed={len(index_infos)} "
+        f"title_hints={len(title_hints)} hint_seconds={time.perf_counter() - hint_started:.3f} "
+        "qbt_file_lists=deferred_per_title",
+        flush=True,
+    )
+
+    reserved = [info for info in infos if complete(info) and is_hnime_scope(info)]
+    if reserved:
+        try:
+            rows = build_plan(
+                client, infos_override=reserved,
+                managed_paths_by_hash_override=managed_by_hash,
+                source_by_hash_override=source_by_hash,
+                library_index_ready=True,
+                reset_file_cache=False,
+            )
+        except (QbtError, OSError, ValueError) as exc:
+            rows = []
+            for info in reserved:
+                row = row_base(info, None)
+                row["reason"] = f"Hnime content is reserved for the dedicated _hnime workflow; {type(exc).__name__}"
+                rows.append(row)
+        emit_plan_group(rows, cumulative)
+
+    groups = completed_qbt_title_groups(infos)
+    for group_number, group in enumerate(groups, 1):
+        group_started = time.perf_counter()
+        group_sources: dict[str, Path | None] = {}
+        try:
+            exact_paths = qbt_paths_by_hash(group, client)
+            for info in group:
+                torrent_hash = str(info.get("hash") or "").lower()
+                group_sources[torrent_hash] = source_for(client, info)
+            managed_for_group = dict(managed_by_hash)
+            managed_for_group.update(exact_paths)
+            rows = build_plan(
+                client, infos_override=group,
+                managed_paths_by_hash_override=managed_for_group,
+                source_by_hash_override=group_sources,
+                library_index_ready=True,
+                reset_file_cache=False,
+            )
+        except (QbtError, OSError, ValueError) as exc:
+            rows = []
+            for info in group:
+                source = group_sources.get(str(info.get("hash") or "").lower())
+                row = row_base(info, source)
+                row["reason"] = f"title-group planning failed: {type(exc).__name__}: {exc}"
+                rows.append(row)
+        emit_plan_group(rows, cumulative)
+        for torrent_hash, paths in exact_paths.items():
+            managed_by_hash[torrent_hash] = paths
+        print(
+            f"SORT_TITLE_GROUP index={group_number}/{len(groups)} qbt_rows={len(group)} "
+            f"plan_rows={len(rows)} bytes={sum(max(0, int(item.get('size') or 0)) for item in group)} "
+            f"seconds={time.perf_counter() - group_started:.3f}",
+            flush=True,
+        )
+
+    apply_count = sum(row.get("status") == "apply" for row in cumulative)
+    print(
+        f"SORT_STREAM_TIMING groups={len(groups)} rows={len(cumulative)} apply_rows={apply_count} "
+        f"total_seconds={time.perf_counter() - plan_started:.3f}",
+        flush=True,
+    )
+    return cumulative
 
 
 def write_rows(path: Path, rows: list[dict[str, str]]) -> None:
@@ -4636,6 +4928,8 @@ def qbt_paths_by_hash(
     for info in infos:
         torrent_hash = str(info.get("hash") or "").lower()
         if torrent_hash:
+            if is_hnime_scope(info):
+                continue
             result[torrent_hash] = qbt_paths_from_infos([info], client=client)
     return result
 
@@ -6605,22 +6899,23 @@ def main(argv: list[str]) -> int:
             print(str(exc), file=sys.stderr)
             return 1
     if len(argv) != 2 or argv[1] not in {
-        "plan", "apply", "apply-selected", "verify", "verify-selected", "recover-cleanup-selected",
+        "plan", "plan-stream", "apply", "apply-selected", "verify", "verify-selected", "recover-cleanup-selected",
         "flatten-mixed-selected",
     }:
         print(
-            "usage: sort_finished_qbt_current.py plan|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|inspect-hash HASH|inspect-path ABSOLUTE_PATH|remove-empty-dir ABSOLUTE_PATH|inspect-title TITLE|inspect-results HASH|inspect-errors",
+            "usage: sort_finished_qbt_current.py plan|plan-stream|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|inspect-hash HASH|inspect-path ABSOLUTE_PATH|remove-empty-dir ABSOLUTE_PATH|inspect-title TITLE|inspect-results HASH|inspect-errors",
             file=sys.stderr,
         )
         return 2
     mode = argv[1]
     try:
         client = QbtClient()
-        if mode == "plan":
-            preflight_media_paths(qbt_media_paths(client.info()), False)
+        if mode in {"plan", "plan-stream"}:
+            infos = client.info()
+            preflight_media_paths(qbt_media_paths(infos), False)
             global MEDIA_MOUNT_PREFLIGHT_ACTIVE
             MEDIA_MOUNT_PREFLIGHT_ACTIVE = True
-            rows = build_plan(client)
+            rows = build_plan(client) if mode == "plan" else build_plan_stream(client, infos)
             write_rows(PLAN, rows)
             apply_rows_count = sum(row.get("status") == "apply" for row in rows)
             review_count = len(rows) - apply_rows_count

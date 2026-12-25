@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"indexer/mediaops"
 )
@@ -446,8 +447,9 @@ func (d *Domain) enqueueMediaOpsSync(store *mediaops.Store, pending int) (mediao
 }
 
 func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow, store *mediaops.Store, runID string) {
-	activityPhase := ""
+	var activityMu sync.Mutex
 	current := ""
+	currentPhase := ""
 	activity := func(phase string, items []mediaops.PlanItem, line string) {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -456,9 +458,16 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 		if len(line) > 600 {
 			line = line[:600]
 		}
-		if activityPhase != phase {
-			activityPhase = phase
-			current = ""
+		activityMu.Lock()
+		defer activityMu.Unlock()
+		if phase == "planning" && currentPhase != "planning" {
+			return
+		}
+		if phase != "planning" {
+			currentPhase = phase
+		}
+		if len(items) == 1 && (phase == "applying" || phase == "verifying") {
+			current = items[0].Title
 		}
 		for _, item := range items {
 			if item.SourcePath != "" && strings.Contains(line, item.SourcePath) {
@@ -476,150 +485,66 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 		})
 	}
 
-	items, err := workflow.Plan(ctx, func(line string) { activity("planning", nil, line) })
-	if err != nil {
-		d.finishMediaOpsRun(store, runID, "failed", "planning", "Sorter plan failed", err.Error())
-		return
-	}
-	guardPlanItems(items)
-	if err := store.UpsertPlan(mediaops.Run{
-		ID: runID, Task: "completed-qbt-sort", Status: "running", Phase: "applying",
-		Activity: fmt.Sprintf("Plan loaded: %d completed qBittorrent entries", len(items)),
-	}, items); err != nil {
-		d.finishMediaOpsRun(store, runID, "failed", "planning", "Could not persist sorter plan", err.Error())
-		return
-	}
 	attempted := map[string]mediaops.PlanItem{}
+	attempts := map[string]int{}
 	var runErrors []string
-	for {
-		batch := nextPendingMediaOpsBatch(items)
-		hashes := make([]string, 0)
-		for _, item := range batch {
-			hashes = append(hashes, item.ID)
-		}
-		if len(batch) == 0 {
-			break
-		}
-		_ = store.UpdateRun(runID, mediaops.Run{Status: "running", Phase: "applying", CurrentItem: batch[0].Title, Activity: fmt.Sprintf("Applying %d safety-approved qBittorrent hashes", len(batch))})
-		for _, item := range batch {
-			_ = store.UpdateItem(runID, item.ID, "running", "", "")
-		}
-		results, applyErr := workflow.ApplySelected(ctx, hashes, func(line string) { activity("applying", items, line) })
-		resultByID := make(map[string]mediaops.ApplyResult, len(results))
-		for _, result := range results {
-			resultByID[result.ID] = result
-		}
-		verifyHashes := make([]string, 0)
-		verifyTitles := make(map[string][]string)
-		for _, item := range batch {
-			result, found := resultByID[item.ID]
-			if !found {
-				message := "No apply receipt was written for this selected hash"
-				if applyErr != nil {
-					message = applyErr.Error()
+	for pass := 1; ; pass++ {
+		passActions := 0
+		passRetries := 0
+		_ = store.UpdateRun(runID, mediaops.Run{
+			Status: "running", Phase: "planning",
+			Activity: fmt.Sprintf("Planning completed qBittorrent titles (pass %d)", pass),
+		})
+		activityMu.Lock()
+		currentPhase, current = "planning", ""
+		activityMu.Unlock()
+		planErr := workflow.PlanGroupsBuffered(ctx, func(line string) { activity("planning", nil, line) }, func(group []mediaops.PlanItem) error {
+			guardPlanItems(group)
+			sort.SliceStable(group, func(left, right int) bool {
+				if group[left].State != group[right].State {
+					return group[left].State == "pending"
 				}
-				item.State, item.Error = "failed", message
-				_ = store.UpdateItem(runID, item.ID, item.State, "", message)
-				runErrors = append(runErrors, message)
-				attempted[item.ID] = item
-				continue
-			}
-			state, reason := applyResultState(result), result.Detail
-			var receiptErr error
-			switch state {
-			case "moved":
-				receiptErr = store.RecordMoveScoped(runID, item.ID, item.SourcePath, item.DestinationPath, item.DestinationScope)
-			case "deleted":
-				if result.Result == "deleted_qbt_duplicate_and_merged" {
-					receiptErr = store.RecordDeleteAndPathChanges(runID, item.ID, item.SourcePath, item.PathChanges)
-				} else {
-					receiptErr = store.RecordDelete(runID, item.ID, item.SourcePath)
+				if group[left].SizeBytes != group[right].SizeBytes {
+					return group[left].SizeBytes < group[right].SizeBytes
 				}
-			default:
-				receiptErr = store.UpdateItem(runID, item.ID, state, reason, "")
-			}
-			if receiptErr != nil {
-				state, reason = "failed", "Could not persist operation receipt"
-				_ = store.UpdateItem(runID, item.ID, state, reason, receiptErr.Error())
-				runErrors = append(runErrors, receiptErr.Error())
-			} else if (state == "moved" || state == "deleted") && reason != "" {
-				_ = store.UpdateItem(runID, item.ID, state, reason, "")
-			}
-			if state == "moved" || state == "deleted" {
-				verifyHashes = append(verifyHashes, item.ID)
-				verifyTitles[item.Title] = append(verifyTitles[item.Title], item.ID)
-			}
-			if result.Result == "error" && !sorterGuardHold(reason) {
-				runErrors = append(runErrors, reason)
-			}
-			item.State, item.Reason = state, reason
-			attempted[item.ID] = item
-		}
-		if applyErr != nil {
-			runErrors = append(runErrors, applyErr.Error())
-		}
-		if len(verifyHashes) > 0 {
-			if _, syncErr := d.StartMediaOpsIndexSync(); syncErr != nil {
-				runErrors = append(runErrors, "could not queue ClickHouse path sync: "+syncErr.Error())
-			}
-		}
-		if len(verifyHashes) > 0 {
-			verifyFailures := map[string]bool{}
-			verifyErr := workflow.VerifySelected(ctx, verifyHashes, func(line string) {
-				activity("verifying", items, line)
-				if strings.HasPrefix(line, "verify FAIL ") {
-					verifyFailures[strings.TrimPrefix(line, "verify FAIL ")] = true
-				}
+				return group[left].ID < group[right].ID
 			})
-			if verifyErr != nil {
-				runErrors = append(runErrors, verifyErr.Error())
-				if len(verifyFailures) == 0 {
-					for _, hash := range verifyHashes {
-						verifyFailures[attempted[hash].Title] = true
-					}
+			if err := store.UpsertPlan(mediaops.Run{
+				ID: runID, Task: "completed-qbt-sort", Status: "running", Phase: "pipeline",
+				Activity: fmt.Sprintf("Queued %d items from title group %q", len(group), firstPlanTitle(group)),
+			}, group); err != nil {
+				return fmt.Errorf("persist streamed title group: %w", err)
+			}
+			for _, item := range group {
+				if prior, ok := attempted[item.ID]; ok {
+					_ = store.UpdateItem(runID, item.ID, prior.State, prior.Reason, prior.Error)
+					continue
 				}
-				for title := range verifyFailures {
-					for _, hash := range verifyTitles[title] {
-						prior := attempted[hash]
-						prior.State, prior.Error = "failed", "Selected post-apply verification failed"
-						prior.Reason = verifyErr.Error()
-						attempted[hash] = prior
-						_ = store.UpdateItem(runID, hash, prior.State, prior.Reason, verifyErr.Error())
-					}
+				if item.State != "pending" {
+					continue
+				}
+				activity("applying", []mediaops.PlanItem{item}, "Starting selected qBittorrent action")
+				processed, changed, retryable, itemErr := d.applyMediaOpsSortItem(ctx, workflow, store, runID, item, activity)
+				attempts[item.ID]++
+				if changed {
+					passActions++
+				}
+				if retryable && attempts[item.ID] < 2 {
+					passRetries++
+					continue
+				}
+				attempted[item.ID] = processed
+				if itemErr != "" {
+					runErrors = append(runErrors, itemErr)
 				}
 			}
-		}
-
-		_ = store.UpdateRun(runID, mediaops.Run{Status: "running", Phase: "planning", CurrentItem: "", Activity: "Refreshing qBittorrent plan for new completions"})
-		refreshed, planErr := workflow.Plan(ctx, func(line string) { activity("planning", nil, line) })
+			return nil
+		})
 		if planErr != nil {
 			runErrors = append(runErrors, planErr.Error())
 			break
 		}
-		guardPlanItems(refreshed)
-		present := make(map[string]bool, len(refreshed))
-		for index := range refreshed {
-			item := &refreshed[index]
-			present[item.ID] = true
-			if prior, ok := attempted[item.ID]; ok {
-				item.State, item.Reason, item.Error = prior.State, prior.Reason, prior.Error
-			}
-		}
-		for _, prior := range items {
-			if prior.State != "pending" || present[prior.ID] {
-				continue
-			}
-			if _, wasAttempted := attempted[prior.ID]; wasAttempted {
-				continue
-			}
-			prior.State = "held"
-			prior.Reason = "safety hold: hash disappeared from refreshed plan before apply; verify current qBittorrent state"
-			attempted[prior.ID] = prior
-			_ = store.UpdateItem(runID, prior.ID, prior.State, prior.Reason, "")
-		}
-		items = refreshed
-		if err := store.UpsertPlan(mediaops.Run{ID: runID, Task: "completed-qbt-sort", Status: "running", Phase: "planning", Activity: fmt.Sprintf("Refreshed plan: %d completed qBittorrent entries", len(items))}, items); err != nil {
-			runErrors = append(runErrors, err.Error())
+		if passActions == 0 && passRetries == 0 {
 			break
 		}
 	}
@@ -636,6 +561,118 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 	}
 	d.finishMediaOpsRun(store, runID, status, "completed", fmt.Sprintf("Sort pass finished: %d moved, %d deleted, %d held, %d failed", snapshot.Run.Moved, snapshot.Run.Deleted, snapshot.Run.Held, snapshot.Run.Failed), lastError)
 	_, _ = d.StartMediaOpsIndexSync()
+}
+
+func (d *Domain) applyMediaOpsSortItem(
+	ctx context.Context, workflow mediaops.Workflow, store *mediaops.Store, runID string,
+	item mediaops.PlanItem, activity func(string, []mediaops.PlanItem, string),
+) (mediaops.PlanItem, bool, bool, string) {
+	if err := store.UpdateRun(runID, mediaops.Run{
+		Status: "running", Phase: "applying", CurrentItem: item.Title,
+		Activity: fmt.Sprintf("Applying completed qBittorrent item %q", item.Title),
+	}); err != nil {
+		item.State, item.Error = "failed", err.Error()
+		_ = store.UpdateItem(runID, item.ID, item.State, "", err.Error())
+		return item, false, false, err.Error()
+	}
+	if err := store.UpdateItem(runID, item.ID, "running", "", ""); err != nil {
+		item.State, item.Error = "failed", err.Error()
+		return item, false, false, err.Error()
+	}
+
+	results, applyErr := workflow.ApplySelected(ctx, []string{item.ID}, func(line string) {
+		activity("applying", []mediaops.PlanItem{item}, line)
+	})
+	result, found := selectedResult(results, item.ID)
+	if !found {
+		message := "No apply receipt was written for this selected hash"
+		if applyErr != nil {
+			message = applyErr.Error()
+		}
+		item.State, item.Error = "failed", message
+		_ = store.UpdateItem(runID, item.ID, item.State, "", message)
+		return item, false, false, message
+	}
+
+	state, reason := applyResultState(result), result.Detail
+	var receiptErr error
+	switch state {
+	case "moved":
+		receiptErr = store.RecordMoveScoped(runID, item.ID, item.SourcePath, item.DestinationPath, item.DestinationScope)
+	case "deleted":
+		if result.Result == "deleted_qbt_duplicate_and_merged" {
+			receiptErr = store.RecordDeleteAndPathChanges(runID, item.ID, item.SourcePath, item.PathChanges)
+		} else {
+			receiptErr = store.RecordDelete(runID, item.ID, item.SourcePath)
+		}
+	default:
+		receiptErr = store.UpdateItem(runID, item.ID, state, reason, "")
+	}
+	if receiptErr != nil {
+		state, reason = "failed", "Could not persist operation receipt"
+		_ = store.UpdateItem(runID, item.ID, state, reason, receiptErr.Error())
+	} else if (state == "moved" || state == "deleted") && reason != "" {
+		_ = store.UpdateItem(runID, item.ID, state, reason, "")
+	}
+	item.State, item.Reason = state, reason
+	changed := state == "moved" || state == "deleted"
+	var errorsFound []string
+	if receiptErr != nil {
+		errorsFound = append(errorsFound, receiptErr.Error())
+	}
+	if applyErr != nil {
+		errorsFound = append(errorsFound, applyErr.Error())
+	}
+	if result.Result == "error" && !sorterGuardHold(reason) {
+		errorsFound = append(errorsFound, reason)
+	}
+	if changed {
+		if _, syncErr := d.StartMediaOpsIndexSync(); syncErr != nil {
+			errorsFound = append(errorsFound, "could not queue ClickHouse path sync: "+syncErr.Error())
+		}
+		var verifyFailure bool
+		verifyErr := workflow.VerifySelected(ctx, []string{item.ID}, func(line string) {
+			activity("verifying", []mediaops.PlanItem{item}, line)
+			if strings.HasPrefix(line, "verify FAIL ") {
+				verifyFailure = true
+			}
+		})
+		if verifyErr != nil || verifyFailure {
+			if verifyErr == nil {
+				verifyErr = errors.New("selected post-apply verification failed")
+			}
+			item.State, item.Error, item.Reason = "failed", "Selected post-apply verification failed", verifyErr.Error()
+			_ = store.UpdateItem(runID, item.ID, item.State, item.Reason, item.Error)
+			errorsFound = append(errorsFound, verifyErr.Error())
+		}
+	}
+	if state == "failed" && mediaOpsStalePlanFailure(reason) {
+		return item, changed, true, strings.Join(uniqueStrings(errorsFound), "; ")
+	}
+	return item, changed, false, strings.Join(uniqueStrings(errorsFound), "; ")
+}
+
+func mediaOpsStalePlanFailure(reason string) bool {
+	for _, hint := range []string{
+		"source changed since plan", "source size changed since plan",
+		"destination is occupied", "planned merge source is qB-managed at apply time",
+		"source content is missing or unresolved at apply time", "torrent is no longer complete",
+		"qB batch member layout changed since the plan",
+	} {
+		if strings.Contains(strings.ToLower(reason), strings.ToLower(hint)) {
+			return true
+		}
+	}
+	return false
+}
+
+func firstPlanTitle(items []mediaops.PlanItem) string {
+	for _, item := range items {
+		if strings.TrimSpace(item.Title) != "" {
+			return item.Title
+		}
+	}
+	return "unknown title"
 }
 
 func nextPendingMediaOpsBatch(items []mediaops.PlanItem) []mediaops.PlanItem {

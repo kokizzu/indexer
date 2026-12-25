@@ -8,12 +8,14 @@ import (
 
 	"indexer/domain"
 	"indexer/mediaops"
+	"indexer/model"
 
 	"github.com/gofiber/fiber/v2"
 )
 
 type mediaLibrarySnapshotRequest struct {
-	Roots []string `json:"roots"`
+	Roots      []string `json:"roots"`
+	TitleHints []string `json:"titleHints"`
 }
 
 type mediaOpsExternalMoveRequest struct {
@@ -56,19 +58,41 @@ func mediaLibrarySnapshotHandler(d *domain.Domain) fiber.Handler {
 		if len(request.Roots) == 0 || len(request.Roots) > 64 {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "provide between 1 and 64 library roots"})
 		}
+		titleScoped := len(request.TitleHints) > 0
+		if titleScoped && len(request.TitleHints) > model.MaxLibrarySnapshotTitleHints {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "provide no more than 512 library title hints"})
+		}
 		for _, root := range request.Roots {
 			if strings.TrimSpace(root) == "" {
 				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "library roots must not be empty"})
 			}
+			if titleScoped && len(root) > model.MaxLibrarySnapshotRootBytes {
+				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "library root exceeds 4096 bytes"})
+			}
 		}
-		entries, err := d.MediaLibrarySnapshot(request.Roots)
+		for _, hint := range request.TitleHints {
+			if len(hint) > model.MaxLibrarySnapshotTitleHintBytes {
+				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "library title hint exceeds 256 bytes"})
+			}
+		}
+		var entries []model.LibraryIndexEntry
+		var err error
+		if titleScoped {
+			entries, err = d.MediaLibrarySnapshotForTitleHints(request.Roots, request.TitleHints)
+		} else {
+			entries, err = d.MediaLibrarySnapshot(request.Roots)
+		}
 		if errors.Is(err, domain.ErrMediaLibraryIndexRebuilding) {
 			return c.Status(http.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 		}
 		if err != nil {
 			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": err.Error()})
 		}
-		return c.JSON(fiber.Map{"entries": entries})
+		response := fiber.Map{"entries": entries}
+		if titleScoped {
+			response["titleScoped"] = true
+		}
+		return c.JSON(response)
 	}
 }
 

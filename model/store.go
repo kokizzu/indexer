@@ -306,6 +306,137 @@ func (s *Store) LibrarySnapshot(roots, mediaExtensions []string) ([]LibraryIndex
 	return out, nil
 }
 
+func (s *Store) LibrarySnapshotByTitleHints(roots, mediaExtensions, titleHints []string) ([]LibraryIndexEntry, error) {
+	if len(roots) > MaxLibrarySnapshotRoots {
+		return nil, fmt.Errorf("provide no more than %d library roots", MaxLibrarySnapshotRoots)
+	}
+	if len(titleHints) > MaxLibrarySnapshotTitleHints {
+		return nil, fmt.Errorf("provide no more than %d library title hints", MaxLibrarySnapshotTitleHints)
+	}
+	for _, root := range roots {
+		if len(root) > MaxLibrarySnapshotRootBytes {
+			return nil, fmt.Errorf("library root exceeds %d bytes", MaxLibrarySnapshotRootBytes)
+		}
+	}
+	for _, hint := range titleHints {
+		if len(hint) > MaxLibrarySnapshotTitleHintBytes {
+			return nil, fmt.Errorf("library title hint exceeds %d bytes", MaxLibrarySnapshotTitleHintBytes)
+		}
+	}
+
+	cleanRoots := make([]string, 0, len(roots))
+	seenRoots := make(map[string]struct{}, len(roots))
+	for _, root := range roots {
+		root = filepath.Clean(strings.TrimSpace(root))
+		if root == "." || root == string(filepath.Separator) || root == "" {
+			continue
+		}
+		if _, exists := seenRoots[root]; exists {
+			continue
+		}
+		seenRoots[root] = struct{}{}
+		cleanRoots = append(cleanRoots, root)
+	}
+	if len(cleanRoots) == 0 {
+		return []LibraryIndexEntry{}, nil
+	}
+	sort.Strings(cleanRoots)
+	quotedRoots := make([]string, 0, len(cleanRoots))
+	for _, root := range cleanRoots {
+		quotedRoots = append(quotedRoots, quoteSQL(root))
+	}
+
+	cleanExtensions := make([]string, 0, len(mediaExtensions))
+	seenExtensions := make(map[string]struct{}, len(mediaExtensions))
+	for _, extension := range mediaExtensions {
+		extension = strings.ToLower(strings.TrimSpace(extension))
+		if extension == "" {
+			continue
+		}
+		if !strings.HasPrefix(extension, ".") {
+			extension = "." + extension
+		}
+		if _, exists := seenExtensions[extension]; exists {
+			continue
+		}
+		seenExtensions[extension] = struct{}{}
+		cleanExtensions = append(cleanExtensions, quoteSQL(extension))
+	}
+	sort.Strings(cleanExtensions)
+	mediaClause := "0"
+	if len(cleanExtensions) > 0 {
+		mediaClause = "ext IN (" + strings.Join(cleanExtensions, ", ") + ")"
+	}
+
+	normalizedHints := NormalizeLibraryTitleHints(titleHints)
+	columns := "path, dir, base, ext, root, rootKind, is_dir, size, toUnixTimestamp64Milli(modified_at) AS modifiedAt"
+	rowsByPath := make(map[string]map[string]any)
+	if len(normalizedHints) == 0 {
+		query := "SELECT " + columns + " FROM entries WHERE path IN (" + strings.Join(quotedRoots, ", ") + ") ORDER BY path FORMAT JSONEachRow"
+		rows, err := s.Query(query)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			rowsByPath[X.ToS(row["path"])] = row
+		}
+	} else {
+		rootArray := "[" + strings.Join(quotedRoots, ", ") + "]"
+		rootRanges := make([]string, 0, len(quotedRoots))
+		for _, root := range quotedRoots {
+			rootRanges = append(rootRanges, "startsWith(path, concat("+root+", '/'))")
+		}
+		rootRangeClause := "(" + strings.Join(rootRanges, " OR ") + ")"
+		for start := 0; start < len(normalizedHints); start += LibrarySnapshotTitleHintBatchSize {
+			end := start + LibrarySnapshotTitleHintBatchSize
+			if end > len(normalizedHints) {
+				end = len(normalizedHints)
+			}
+			quotedHints := make([]string, 0, end-start)
+			for _, hint := range normalizedHints[start:end] {
+				quotedHints = append(quotedHints, quoteSQL(hint))
+			}
+			hintArray := "[" + strings.Join(quotedHints, ", ") + "]"
+			query := "WITH " + rootArray + " AS requestedRoots, " + hintArray + " AS titleHints, " +
+				"matchingSubtrees AS (SELECT DISTINCT concat(matchedRoot, '/', arrayElement(splitByChar('/', substring(path, length(matchedRoot) + 2)), 1)) AS topLevel " +
+				"FROM (SELECT path, base, arrayFirst(requestedRoot -> startsWith(path, concat(requestedRoot, '/')), requestedRoots) AS matchedRoot " +
+				"FROM entries WHERE " + rootRangeClause + " AND (is_dir = 1 OR " + mediaClause + ")) " +
+				"WHERE matchedRoot != '' AND arrayExists(titleHint -> position(replaceRegexpAll(lowerUTF8(base), '[^a-z0-9]', ''), titleHint) > 0, titleHints)) " +
+				"SELECT " + columns + " FROM entries WHERE (has(requestedRoots, path) OR arrayExists(topLevel -> path = topLevel OR startsWith(path, concat(topLevel, '/')), " +
+				"(SELECT groupArray(topLevel) FROM matchingSubtrees))) AND (is_dir = 1 OR " + mediaClause + ") ORDER BY path FORMAT JSONEachRow"
+			rows, err := s.Query(query)
+			if err != nil {
+				return nil, err
+			}
+			for _, row := range rows {
+				rowsByPath[X.ToS(row["path"])] = row
+			}
+		}
+	}
+
+	paths := make([]string, 0, len(rowsByPath))
+	for path := range rowsByPath {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	out := make([]LibraryIndexEntry, 0, len(paths))
+	for _, path := range paths {
+		row := rowsByPath[path]
+		out = append(out, LibraryIndexEntry{
+			Path:       X.ToS(row["path"]),
+			Dir:        X.ToS(row["dir"]),
+			Base:       X.ToS(row["base"]),
+			Ext:        X.ToS(row["ext"]),
+			Root:       X.ToS(row["root"]),
+			RootKind:   X.ToS(row["rootKind"]),
+			IsDir:      uint8(X.ToI(row["is_dir"])),
+			Size:       X.ToI(row["size"]),
+			ModifiedAt: X.ToI(row["modifiedAt"]),
+		})
+	}
+	return out, nil
+}
+
 func (s *Store) RenameEntries(oldPath, newPath string) error {
 	return s.RenameEntriesMany([]PathMove{{SourcePath: oldPath, DestinationPath: newPath}})
 }

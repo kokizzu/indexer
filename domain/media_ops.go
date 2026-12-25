@@ -19,6 +19,24 @@ import (
 var ErrMediaLibraryIndexRebuilding = errors.New("media library index is rebuilding")
 
 func (d *Domain) MediaLibrarySnapshot(roots []string) ([]model.LibraryIndexEntry, error) {
+	return d.mediaLibrarySnapshot(roots, nil, false)
+}
+
+func (d *Domain) MediaLibrarySnapshotForTitleHints(roots, titleHints []string) ([]model.LibraryIndexEntry, error) {
+	return d.mediaLibrarySnapshot(roots, titleHints, true)
+}
+
+func (d *Domain) mediaLibrarySnapshot(roots, titleHints []string, titleScoped bool) ([]model.LibraryIndexEntry, error) {
+	if titleScoped {
+		if len(titleHints) > model.MaxLibrarySnapshotTitleHints {
+			return nil, fmt.Errorf("provide no more than %d library title hints", model.MaxLibrarySnapshotTitleHints)
+		}
+		for _, hint := range titleHints {
+			if len(hint) > model.MaxLibrarySnapshotTitleHintBytes {
+				return nil, fmt.Errorf("library title hint exceeds %d bytes", model.MaxLibrarySnapshotTitleHintBytes)
+			}
+		}
+	}
 	if _, err := d.CheckMediaMounts(roots, false); err != nil {
 		return nil, fmt.Errorf("media mount preflight: %w", err)
 	}
@@ -29,12 +47,21 @@ func (d *Domain) MediaLibrarySnapshot(roots []string) ([]model.LibraryIndexEntry
 		return nil, fmt.Errorf("index store unavailable")
 	}
 	key := mediaLibrarySnapshotKey(roots, d.Cfg.MoviesExts)
+	if titleScoped {
+		key += "\x02titleHints\x00" + strings.Join(model.NormalizeLibraryTitleHints(titleHints), "\x00")
+	}
 	d.mediaLibrarySnapshotMu.Lock()
 	defer d.mediaLibrarySnapshotMu.Unlock()
 	if d.mediaLibrarySnapshotKey == key && d.mediaLibrarySnapshotRows != nil && time.Since(d.mediaLibrarySnapshotAt) < 30*time.Second {
 		return append([]model.LibraryIndexEntry(nil), d.mediaLibrarySnapshotRows...), nil
 	}
-	entries, err := d.Store.LibrarySnapshot(roots, d.Cfg.MoviesExts)
+	var entries []model.LibraryIndexEntry
+	var err error
+	if titleScoped {
+		entries, err = d.Store.LibrarySnapshotByTitleHints(roots, d.Cfg.MoviesExts, titleHints)
+	} else {
+		entries, err = d.Store.LibrarySnapshot(roots, d.Cfg.MoviesExts)
+	}
 	if err != nil {
 		return nil, err
 	}

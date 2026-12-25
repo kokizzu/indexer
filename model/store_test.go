@@ -3,8 +3,10 @@ package model
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +167,145 @@ func TestLibrarySnapshotQueriesOnlyRequestedRootsAndMediaEntries(t *testing.T) {
 	}
 	if strings.Contains(query, "SELECT *") || strings.Contains(query, "FORMAT JSONEachRow") == false {
 		t.Fatalf("expected a narrow JSONEachRow query, got %q", query)
+	}
+}
+
+func TestNormalizeLibraryTitleHintsKeepsSafeDeduplicatedASCIIKeys(t *testing.T) {
+	got := NormalizeLibraryTitleHints([]string{
+		"Indexed Show",
+		"indexed-show",
+		"tiny",
+		"Show'); DROP TABLE entries;--",
+		"日本語",
+	})
+	want := []string{"indexedshow", "showdroptableentries"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("normalized title hints=%v, want %v", got, want)
+	}
+}
+
+func TestLibrarySnapshotByTitleHintsReturnsMatchingTopLevelSubtree(t *testing.T) {
+	var query string
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		query = string(raw)
+		body := strings.Join([]string{
+			`{"path":"/library","dir":"/","base":"library","ext":"","root":"/library","rootKind":"sorted","is_dir":1,"size":0,"modifiedAt":1787229296789}`,
+			`{"path":"/library/Indexed Show S02 [2of_w0]","dir":"/library","base":"Indexed Show S02 [2of_w0]","ext":"","root":"/library","rootKind":"sorted","is_dir":1,"size":0,"modifiedAt":1787229296789}`,
+			`{"path":"/library/Indexed Show S02 [2of_w0]/S02","dir":"/library/Indexed Show S02 [2of_w0]","base":"S02","ext":"","root":"/library","rootKind":"sorted","is_dir":1,"size":0,"modifiedAt":1787229296789}`,
+			`{"path":"/library/Indexed Show S02 [2of_w0]/S02/Indexed.Show.S02E01.mkv","dir":"/library/Indexed Show S02 [2of_w0]/S02","base":"Indexed.Show.S02E01.mkv","ext":".mkv","root":"/library","rootKind":"sorted","is_dir":0,"size":10,"modifiedAt":1787229296789}`,
+			`{"path":"/library/Indexed Show S02 [2of_w0]/S02/Indexed.Show.S02E02.mkv","dir":"/library/Indexed Show S02 [2of_w0]/S02","base":"Indexed.Show.S02E02.mkv","ext":".mkv","root":"/library","rootKind":"sorted","is_dir":0,"size":10,"modifiedAt":1787229296789}`,
+		}, "\n")
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	})}
+	store := NewStore(conf.Config{ClickHouseURL: "http://127.0.0.1:8127", ClickHouseDB: "indexer"}, client)
+	entries, err := store.LibrarySnapshotByTitleHints([]string{"/library"}, []string{"mkv"}, []string{"Indexed Show S02"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 5 || entries[0].Path != "/library" || entries[1].Path != "/library/Indexed Show S02 [2of_w0]" || entries[2].Base != "S02" || entries[4].Base != "Indexed.Show.S02E02.mkv" {
+		t.Fatalf("unexpected selective snapshot: %#v", entries)
+	}
+	for _, expected := range []string{
+		"matchingSubtrees AS (",
+		"arrayFirst(requestedRoot -> startsWith(path, concat(requestedRoot, '/')), requestedRoots)",
+		"startsWith(path, concat('/library', '/'))",
+		"replaceRegexpAll(lowerUTF8(base), '[^a-z0-9]', '')",
+		"position(replaceRegexpAll(lowerUTF8(base), '[^a-z0-9]', ''), titleHint) > 0",
+		"arrayExists(topLevel -> path = topLevel OR startsWith(path, concat(topLevel, '/'))",
+		"'indexedshows02'",
+	} {
+		if !strings.Contains(query, expected) {
+			t.Fatalf("selective query missing %q: %s", expected, query)
+		}
+	}
+	if strings.Contains(query, "WHERE (is_dir = 1 OR ext IN ('.mkv')) AND (path = '/library' OR startsWith(path, concat('/library', '/')))") {
+		t.Fatalf("selective query selected all root descendants: %s", query)
+	}
+}
+
+func TestLibrarySnapshotByTitleHintsNoMatchIsRootOnly(t *testing.T) {
+	var query string
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		query = string(raw)
+		body := `{"path":"/library","dir":"/","base":"library","ext":"","root":"/library","rootKind":"sorted","is_dir":1,"size":0,"modifiedAt":1787229296789}`
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	})}
+	store := NewStore(conf.Config{ClickHouseURL: "http://127.0.0.1:8127", ClickHouseDB: "indexer"}, client)
+	entries, err := store.LibrarySnapshotByTitleHints([]string{"/library"}, []string{"mkv"}, []string{"not-in-library"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Path != "/library" {
+		t.Fatalf("no-match snapshot=%#v, want root row only", entries)
+	}
+	if !strings.Contains(query, "matchingSubtrees AS (") || !strings.Contains(query, "'notinlibrary'") {
+		t.Fatalf("expected selective no-match query, got %s", query)
+	}
+	if strings.Contains(query, "FROM entries WHERE (is_dir = 1 OR ext IN ('.mkv')) AND (path = '/library' OR startsWith(path, concat('/library', '/')))") {
+		t.Fatalf("no-match query fell back to full-root descendants: %s", query)
+	}
+}
+
+func TestLibrarySnapshotByTitleHintsWithNoUsableKeyQueriesOnlyRoots(t *testing.T) {
+	var query string
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		query = string(raw)
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+	})}
+	store := NewStore(conf.Config{ClickHouseURL: "http://127.0.0.1:8127", ClickHouseDB: "indexer"}, client)
+	entries, err := store.LibrarySnapshotByTitleHints([]string{"/library"}, []string{"mkv"}, []string{"tiny", "日本語"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("unexpected root-only entries: %#v", entries)
+	}
+	if !strings.Contains(query, "WHERE path IN ('/library')") || strings.Contains(query, "startsWith(path") {
+		t.Fatalf("invalid hints did not produce a root-only query: %s", query)
+	}
+}
+
+func TestLibrarySnapshotByTitleHintsUsesOneBoundedQuery(t *testing.T) {
+	var queries []string
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		queries = append(queries, string(raw))
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+	})}
+	store := NewStore(conf.Config{ClickHouseURL: "http://127.0.0.1:8127", ClickHouseDB: "indexer"}, client)
+	hints := make([]string, 130)
+	for i := range hints {
+		hints[i] = fmt.Sprintf("titlehint%03d", i)
+	}
+	if _, err := store.LibrarySnapshotByTitleHints([]string{"/library"}, []string{"mkv"}, hints); err != nil {
+		t.Fatal(err)
+	}
+	if len(queries) != 1 {
+		t.Fatalf("queries=%d, want one bounded query for 130 hints", len(queries))
+	}
+	count := 0
+	for _, hint := range hints {
+		if strings.Contains(queries[0], quoteSQL(hint)) {
+			count++
+		}
+	}
+	if count != len(hints) || count > LibrarySnapshotTitleHintBatchSize {
+		t.Fatalf("query contains %d hints, want all %d within limit %d", count, len(hints), LibrarySnapshotTitleHintBatchSize)
 	}
 }
 

@@ -244,7 +244,11 @@ func TestStartMediaOpsSortRunsWorkflowAndPersistsReceipts(t *testing.T) {
 		t.Fatal(err)
 	}
 	resultsPath := filepath.Join(planDir, "sort_finished_qbt_current_results.tsv")
-	makefile := "plan-sort-finished-qbt-current:\n\t@printf 'plan ready\\n'\n" +
+	makefile := planGroupMakeTarget(t, map[string]string{
+		"action": "move", "status": "apply", "hash": hash, "qbt_name": "Example S01E01",
+		"source": "/incoming/e01.mkv", "source_size": "123", "destination_dir": "/media/_as/Example S01",
+		"destination": "/media/_as/Example S01/e01.mkv", "reason": "verified", "cleanup_extras": "[]",
+	}) +
 		"apply-sort-finished-qbt-current:\n\t@false\n" +
 		"apply-sort-finished-qbt-current-selected:\n" +
 		"\t@printf 'FULL DECODE PROGRESS 50%% time=5s speed=2.0x /incoming/e01.mkv\\n'\n" +
@@ -310,7 +314,13 @@ func TestStartMediaOpsSortPersistsMergedDuplicateAndAllIndexChanges(t *testing.T
 		t.Fatal(err)
 	}
 	resultsPath := filepath.Join(planDir, "sort_finished_qbt_current_results.tsv")
-	makefile := "plan-sort-finished-qbt-current:\n\t@printf 'plan refreshed\\n'\n" +
+	makefile := planGroupMakeTarget(t, map[string]string{
+		"action": "delete_qbt_duplicate", "status": "apply", "hash": hash, "qbt_name": "Example S01E12",
+		"source": "/incoming/duplicate.mkv", "destination_dir": "/library/Example S01",
+		"destination": "/library/Example S01/E12.mkv", "reason": "merge aliases", "merge_count": "2",
+		"merge_plan":    "move=>/library/Old/E01.mkv=>/library/Example S01/E01.mkv|delete=>/library/Old/E02.mkv=>/library/Example S01/E02.mkv",
+		"merge_sources": "/library/Old",
+	}) +
 		"apply-sort-finished-qbt-current-selected:\n" +
 		"\t@printf 'hash\\tresult\\tdetail\\n%s\\tdeleted_qbt_duplicate_and_merged\\tverified merge\\n' \"$$QBT_SORT_HASHES\" > '" + resultsPath + "'\n" +
 		"verify-sort-finished-qbt-current-selected:\n\t@printf 'verify PASS Example S01E12\\n'\n"
@@ -343,6 +353,57 @@ func TestStartMediaOpsSortPersistsMergedDuplicateAndAllIndexChanges(t *testing.T
 	t.Fatal("sort worker did not finish within the test deadline")
 }
 
+func TestStartMediaOpsSortRefreshesAStaleTitlePlanAfterApplyGuard(t *testing.T) {
+	root := t.TempDir()
+	planDir := filepath.Join(root, "state", "media-sort", "sorter")
+	if err := os.MkdirAll(planDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sorterDir := filepath.Join(root, "scripts", "media-sort")
+	if err := os.MkdirAll(sorterDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sorterDir, "sort_finished_qbt_current.py"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hash := "0123456789abcdef0123456789abcdef01234567"
+	firstEvent := planGroupCommand(t, map[string]string{
+		"action": "move", "status": "apply", "hash": hash, "qbt_name": "Example S01E01",
+		"source": "/incoming/e01.mkv", "source_size": "123", "destination_dir": "/media/_as/Old Example",
+		"destination": "/media/_as/Old Example/e01.mkv", "reason": "initial title route",
+	})
+	refreshedEvent := planGroupCommand(t, map[string]string{
+		"action": "move", "status": "apply", "hash": hash, "qbt_name": "Example S01E01",
+		"source": "/incoming/e01.mkv", "source_size": "123", "destination_dir": "/media/_as/Example S01",
+		"destination": "/media/_as/Example S01/e01.mkv", "reason": "refreshed title route",
+	})
+	planMarker := filepath.Join(root, "first-plan")
+	refreshMarker := filepath.Join(root, "refreshed-plan")
+	applyMarker := filepath.Join(root, "first-apply")
+	resultsPath := filepath.Join(root, "state", "media-sort", "sorter", "sort_finished_qbt_current_results.tsv")
+	makefile := "plan-sort-finished-qbt-current-stream:\n" +
+		"\t@if test -e '" + refreshMarker + "'; then :; elif test -e '" + planMarker + "'; then " + refreshedEvent + "; touch '" + refreshMarker + "'; else " + firstEvent + "; touch '" + planMarker + "'; fi\n" +
+		"apply-sort-finished-qbt-current-selected:\n" +
+		"\t@if test -e '" + applyMarker + "'; then printf 'hash\\tresult\\tdetail\\n%s\\tmoved_and_qbt_removed\\tverified refreshed move\\n' \"$$QBT_SORT_HASHES\" > '" + resultsPath + "'; else printf 'hash\\tresult\\tdetail\\n%s\\terror\\tdestination is occupied\\n' \"$$QBT_SORT_HASHES\" > '" + resultsPath + "'; touch '" + applyMarker + "'; exit 1; fi\n" +
+		"verify-sort-finished-qbt-current-selected:\n\t@printf 'verify PASS Example S01E01\\n'\n"
+	if err := os.WriteFile(filepath.Join(root, "Makefile"), []byte(makefile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	d := New(conf.Config{MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite"), MediaOpsWorkflowDir: root})
+	started, err := d.StartMediaOpsSort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := waitMediaOpsRun(t, d, started.Run.ID)
+	if snapshot.Run.Status != "completed" || snapshot.Run.Moved != 1 || snapshot.Run.Failed != 0 {
+		t.Fatalf("stale plan was not refreshed after apply guard: %+v", snapshot.Run)
+	}
+	if len(snapshot.Items) != 1 || snapshot.Items[0].State != "moved" || snapshot.Items[0].DestinationPath != "/media/_as/Example S01/e01.mkv" {
+		t.Fatalf("unexpected refreshed item result: %+v", snapshot.Items)
+	}
+}
+
 func TestStartMediaOpsSortKeepsSuccessfulReceiptWhenHashDisappears(t *testing.T) {
 	root := t.TempDir()
 	planDir := filepath.Join(root, "state", "media-sort", "sorter")
@@ -357,20 +418,15 @@ func TestStartMediaOpsSortKeepsSuccessfulReceiptWhenHashDisappears(t *testing.T)
 		t.Fatal(err)
 	}
 	hash := "0123456789abcdef0123456789abcdef01234567"
-	planPath := filepath.Join(planDir, "sort_finished_qbt_current_plan.tsv")
 	markerPath := filepath.Join(planDir, "first_plan_done")
 	resultsPath := filepath.Join(planDir, "sort_finished_qbt_current_results.tsv")
-	planRow := "action\tstatus\thash\tqbt_name\tsource\tsource_size\tdestination_dir\tdestination\treason\tcleanup_extras\n" +
-		"move\tapply\t" + hash + "\tExample S01E01\t/incoming/e01.mkv\t123\t/media/_as/Example S01\t/media/_as/Example S01/e01.mkv\tverified\t[]\n"
-	emptyPlan := "action\tstatus\thash\tqbt_name\tsource\tsource_size\tdestination_dir\tdestination\treason\tcleanup_extras\n"
-	printfFormat := func(value string) string {
-		value = strings.ReplaceAll(value, "\\", "\\\\")
-		value = strings.ReplaceAll(value, "\t", "\\t")
-		value = strings.ReplaceAll(value, "\n", "\\n")
-		return strings.ReplaceAll(value, "'", "'\\''")
-	}
-	makefile := "plan-sort-finished-qbt-current:\n" +
-		"\t@if test -e '" + markerPath + "'; then printf '" + printfFormat(emptyPlan) + "' > '" + planPath + "'; else printf '" + printfFormat(planRow) + "' > '" + planPath + "'; touch '" + markerPath + "'; fi\n" +
+	planEvent := planGroupCommand(t, map[string]string{
+		"action": "move", "status": "apply", "hash": hash, "qbt_name": "Example S01E01",
+		"source": "/incoming/e01.mkv", "source_size": "123", "destination_dir": "/media/_as/Example S01",
+		"destination": "/media/_as/Example S01/e01.mkv", "reason": "verified", "cleanup_extras": "[]",
+	})
+	makefile := "plan-sort-finished-qbt-current-stream:\n" +
+		"\t@if test -e '" + markerPath + "'; then :; else " + planEvent + "; touch '" + markerPath + "'; fi\n" +
 		"apply-sort-finished-qbt-current-selected:\n" +
 		"\t@printf 'hash\\tresult\\tdetail\\n%s\\tmoved_and_qbt_removed\\tqB move verified\\n' \"$$QBT_SORT_HASHES\" > '" + resultsPath + "'\n" +
 		"verify-sort-finished-qbt-current-selected:\n\t@printf 'verify PASS Example S01E01\\n'\n"
@@ -423,7 +479,12 @@ func TestStartMediaOpsSortAllowsDifferentEpisodeCleanupDuringSeasonMerge(t *test
 		t.Fatal(err)
 	}
 	resultsPath := filepath.Join(planDir, "sort_finished_qbt_current_results.tsv")
-	makefile := "plan-sort-finished-qbt-current:\n\t@printf 'plan ready\\n'\n" +
+	makefile := planGroupMakeTarget(t, map[string]string{
+		"action": "move_remove_qbt", "status": "apply", "hash": hash, "qbt_name": "Final Table S01E05",
+		"source": "/incoming/Final.Table.S01E05.mkv", "source_size": "392", "destination_dir": "/media/_es2sort/Final Table S01",
+		"destination": "/media/_es2sort/Final Table S01/Final.Table.S01E05.mkv", "merge_count": "11",
+		"reason": "consolidate duplicate season folders", "cleanup_extras": `[{"path":"/library/Final.Table.S01E06.720p.mkv","size":768}]`,
+	}) +
 		"apply-sort-finished-qbt-current-selected:\n" +
 		"\t@printf 'hash\\tresult\\tdetail\\n%s\\tmoved_and_qbt_removed\\tverified qB move\\n' \"$$QBT_SORT_HASHES\" > '" + resultsPath + "'\n" +
 		"verify-sort-finished-qbt-current-selected:\n\t@printf 'verify PASS Final Table S01E05\\n'\n"
@@ -475,7 +536,19 @@ func TestStartMediaOpsSortHoldsConflictingEpisodeCleanupButContinues(t *testing.
 		t.Fatal(err)
 	}
 	resultsPath := filepath.Join(planDir, "sort_finished_qbt_current_results.tsv")
-	makefile := "plan-sort-finished-qbt-current:\n\t@printf 'plan ready\\n'\n" +
+	makefile := planGroupMakeTarget(t,
+		map[string]string{
+			"action": "move", "status": "apply", "hash": crossHash, "qbt_name": "Sheriff Country S02E05",
+			"source": "/incoming/Sheriff.Country.S02E05.mp4", "source_size": "123", "destination_dir": "/media/_ws/Sheriff Country S02",
+			"destination": "/media/_ws/Sheriff Country S02/Sheriff.Country.S02E05.mp4", "reason": "verified",
+			"cleanup_extras": `[{"path":"/library/Sheriff.Country.S02E05.Fire.Country.S05E05.720p.mkv","size":768}]`,
+		},
+		map[string]string{
+			"action": "move", "status": "apply", "hash": safeHash, "qbt_name": "Example S01E01",
+			"source": "/incoming/Example.S01E01.mkv", "source_size": "123", "destination_dir": "/media/_as/Example S01",
+			"destination": "/media/_as/Example S01/Example.S01E01.mkv", "reason": "verified", "cleanup_extras": "[]",
+		},
+	) +
 		"apply-sort-finished-qbt-current:\n\t@false\n" +
 		"apply-sort-finished-qbt-current-selected:\n\t@printf 'hash\\tresult\\tdetail\\n%s\\tmoved_and_qbt_removed\\tverified\\n' \"$$QBT_SORT_HASHES\" > '" + resultsPath + "'\n" +
 		"verify-sort-finished-qbt-current-selected:\n\t@printf 'verify PASS selected\\n'\n"
@@ -510,4 +583,23 @@ func TestStartMediaOpsSortHoldsConflictingEpisodeCleanupButContinues(t *testing.
 		return
 	}
 	t.Fatal("sort worker did not finish within the test deadline")
+}
+
+func planGroupMakeTarget(t *testing.T, rows ...map[string]string) string {
+	t.Helper()
+	return "plan-sort-finished-qbt-current-stream:\n\t@" + planGroupCommand(t, rows...) + "\n"
+}
+
+func planGroupCommand(t *testing.T, rows ...map[string]string) string {
+	t.Helper()
+	payload, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := "MEDIAOPS_PLAN_GROUP\t" + string(payload)
+	return "printf '%s\\n' " + testMakeShellQuote(event)
+}
+
+func testMakeShellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }

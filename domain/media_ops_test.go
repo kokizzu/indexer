@@ -155,8 +155,16 @@ func TestRecordExternalMediaOpsMoveRefreshesOneScopeAndIsIdempotent(t *testing.T
 
 func TestMediaLibrarySnapshotCachesOnePlanSnapshotUntilInvalidated(t *testing.T) {
 	queries := 0
+	var queryBodies []string
 	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		queries++
+		query, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			http.Error(w, "bad request", http.StatusInternalServerError)
+			return
+		}
+		queryBodies = append(queryBodies, string(query))
 		_, _ = io.WriteString(w, `{"path":"/library/Show S01 [1of_w0]","dir":"/library","base":"Show S01 [1of_w0]","ext":"","root":"/library","rootKind":"sorted","is_dir":1,"size":0,"modifiedAt":1787229296789}`)
 	}))
 	defer clickhouse.Close()
@@ -177,6 +185,24 @@ func TestMediaLibrarySnapshotCachesOnePlanSnapshotUntilInvalidated(t *testing.T)
 	}
 	if queries != 2 {
 		t.Fatalf("invalidated snapshot made %d ClickHouse reads, want two", queries)
+	}
+	if _, err := d.MediaLibrarySnapshotForTitleHints([]string{"/library"}, []string{"Show S01"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.MediaLibrarySnapshotForTitleHints([]string{"/library"}, []string{"show-s01"}); err != nil {
+		t.Fatal(err)
+	}
+	if queries != 3 {
+		t.Fatalf("normalized-equivalent title hints should share one cached query, got %d reads", queries)
+	}
+	if _, err := d.MediaLibrarySnapshotForTitleHints([]string{"/library"}, []string{"Other Show"}); err != nil {
+		t.Fatal(err)
+	}
+	if queries != 4 {
+		t.Fatalf("different title hints reused an incompatible cache entry, got %d reads", queries)
+	}
+	if !strings.Contains(queryBodies[0], "startsWith(path, concat('/library', '/'))") || !strings.Contains(queryBodies[2], "matchingSubtrees AS (") {
+		t.Fatalf("full/selective snapshots used unexpected SQL: %q", queryBodies)
 	}
 }
 
