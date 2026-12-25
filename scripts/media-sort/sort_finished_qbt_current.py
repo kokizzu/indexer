@@ -89,6 +89,11 @@ KNOWN_COMPLETED_FILM_ROUTES = (
         ("Spider-Man Brand New Day", "Spider-Man 2026 Brand New Day"),
     ),
     (
+        "thefurthermisadventuresofcliffbooth", 2026, "western_sequels",
+        "The Further Mis-Adventures of Cliff Booth",
+        ("The Further Mis-Adventures of Cliff Booth", "Untitled Cliff Booth Movie"),
+    ),
+    (
         "starwarsthemandalorianandgrogu", 2026, "western",
         "Star Wars The Mandalorian and Grogu",
         ("Star Wars The Mandalorian and Grogu", "The Mandalorian and Grogu"),

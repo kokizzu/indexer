@@ -4461,6 +4461,11 @@ def main() -> None:
             ("Jurassic World Rebirth 2025", "western", "Jurassic World Rebirth 2025"),
             ("La.Haine.1995", "western", "La Haine 1995"),
             ("Portrait of A Lady on Fire.2019", "western", "Portrait of a Lady on Fire 2019"),
+            (
+                "The Further Mis-Adventures of Cliff Booth Movie 2026",
+                "western_sequels",
+                "The Further Mis-Adventures of Cliff Booth 2026",
+            ),
             ("Spider-Man Brand New Day 2026 576p WEBRip x265-SSN", "western_sequels", "Spider-Man Brand New Day 2026"),
             ("Star Wars The Mandalorian And Grogu 2026", "western", "Star Wars The Mandalorian and Grogu 2026"),
             ("Superman 2025", "western", "Superman 2025"),
@@ -4477,7 +4482,10 @@ def main() -> None:
                 if category == "anime":
                     assert rule.root == MODULE.ANIME_FINAL, rule
                 elif category == "western_sequels":
-                    assert rule.root == sequel_folder, rule
+                    expected_root = sequel_folder if display.startswith("Spider-Man") else (
+                        MODULE.WESTERN_MOVIE_ROOT / "_wSequels" / f"{display} [w0]"
+                    )
+                    assert rule.root == expected_root, rule
                 else:
                     assert rule.root == MODULE.WESTERN_MOVIE_ROOT / f"_w{rule.year}" / f"{display} [w0]", rule
 
