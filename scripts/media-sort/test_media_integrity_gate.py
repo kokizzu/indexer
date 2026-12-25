@@ -229,6 +229,61 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
+        source = root / "chapter-warning.mp4"
+        source.write_bytes(b"chapter-warning-media")
+        cache = root / "cache"
+        cache.mkdir()
+        old_root = MODULE.ROOT
+        old_profile = getattr(MODULE, "decode_profile", None)
+        old_run = MODULE.subprocess.run
+        old_ffmpeg = MODULE.run_ffmpeg_with_progress
+        old_input_options = MODULE.input_options
+        MODULE.ROOT = cache
+        MODULE.decode_profile = lambda: "test-profile-v1"
+        MODULE.input_options = lambda _path: []
+        calls = []
+
+        def fake_probe(command, **_kwargs):
+            return type("ProbeResult", (), {
+                "stdout": json.dumps({
+                    "streams": [
+                        {"codec_type": "video", "codec_name": "h264", "index": 0},
+                        {"codec_type": "audio", "codec_name": "aac", "index": 1},
+                    ],
+                    "format": {
+                        "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+                        "duration": "1",
+                    },
+                })
+            })()
+
+        def fake_ffmpeg(command, *_args, **_kwargs):
+            calls.append(command)
+            if "-ignore_chapters" not in command:
+                return MODULE.subprocess.CompletedProcess(
+                    command, 0, b"", b"[mov,mp4,m4a,3gp,3g2,mj2 @ 0x1] Referenced QT chapter track not found\n",
+                )
+            return MODULE.subprocess.CompletedProcess(command, 0, b"", b"")
+
+        MODULE.subprocess.run = fake_probe
+        MODULE.run_ffmpeg_with_progress = fake_ffmpeg
+        try:
+            digest = MODULE.content_hash(source)
+            MODULE._verify_locked(source, source.stat(), digest, source)
+        finally:
+            MODULE.ROOT = old_root
+            MODULE.subprocess.run = old_run
+            MODULE.run_ffmpeg_with_progress = old_ffmpeg
+            MODULE.input_options = old_input_options
+            if old_profile is None:
+                del MODULE.decode_profile
+            else:
+                MODULE.decode_profile = old_profile
+        assert len(calls) == 1, len(calls)
+        assert calls[0].index("-ignore_chapters") < calls[0].index("-i")
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
         source = root / "cached.mkv"
         source.write_bytes(b"verified media bytes")
         cache = root / "cache"

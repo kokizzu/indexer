@@ -625,29 +625,16 @@ def _verify_locked(p,before,digest,source,pass_fds=(),profile=None):
         # Keep codec explode checks; OGM container headers need a separate demux policy.
         options=['-f_err_detect','careful',*options]
         sink_options=['-vf','setpts=N/FRAME_RATE/TB','-af','asetpts=N/SR/TB']
+    mov_format='mov' in metadata.get('format',{}).get('format_name','').split(',')
+    chapter_options=['-ignore_chapters','1'] if mov_format else []
     progress=ROOT/(digest+'.progress')
     print('FULL DECODE START',p,before.st_size,flush=True)
     result=run_ffmpeg_with_progress(
-        ['ffmpeg','-v','error','-xerror','-nostdin','-threads','2','-err_detect','explode',*options,'-i',str(source),'-map','0:v','-map','0:a?',*sink_options,'-fps_mode:v','passthrough','-enc_time_base:v','-1','-progress',str(progress),'-f','null','-'],
+        ['ffmpeg','-v','error','-xerror','-nostdin','-threads','2','-err_detect','explode',*options,*chapter_options,'-i',str(source),'-map','0:v','-map','0:a?',*sink_options,'-fps_mode:v','passthrough','-enc_time_base:v','-1','-progress',str(progress),'-f','null','-'],
         progress,p,metadata.get('format',{}).get('duration'),pass_fds=pass_fds)
     chapter_retry=False
     lines=result.stderr.decode('utf-8',errors='replace').splitlines()
     diagnostic_stage='initial'
-    mov_format='mov' in metadata.get('format',{}).get('format_name','').split(',')
-    chapter_only=bool(lines) and all(re.fullmatch(
-        r'\[mov,mp4,m4a,3gp,3g2,mj2 @ (?:0x)?[0-9a-fA-F]+\] Referenced QT chapter track not found',line)
-        for line in lines)
-    if result.returncode==0 and mov_format and chapter_only:
-        # Retry AV decoding without chapter parsing; never accept the noisy pass itself.
-        chapter_retry=True
-        clean_progress=ROOT/(digest+'.chapters-ignored.progress')
-        print('FULL DECODE RETRY CHAPTER METADATA',p,flush=True)
-        result=run_ffmpeg_with_progress(['ffmpeg','-v','error','-xerror','-nostdin','-threads','2',
-            '-err_detect','explode','-ignore_chapters','1','-i',str(source),'-map','0:v','-map','0:a?',
-            '-fps_mode:v','passthrough','-enc_time_base:v','-1','-progress',str(clean_progress),
-            '-f','null','-'],clean_progress,p,metadata.get('format',{}).get('duration'),pass_fds=pass_fds)
-        lines=result.stderr.decode('utf-8',errors='replace').splitlines()
-        diagnostic_stage='chapters-ignored'
     audio_clock_retry=False
     if not chapter_retry and result.returncode==0 and tiny_audio_clock_only(lines,metadata):
         audio_clock_retry=True
@@ -720,6 +707,7 @@ def _verify_locked(p,before,digest,source,pass_fds=(),profile=None):
     receipt=dict(path=str(p),size=before.st_size,mtime_ns=before.st_mtime_ns,sha256=digest,
                  decode_profile=profile,
                  checked=time.time(),probe=metadata,chapter_metadata_retry=chapter_retry,audio_clock_retry=audio_clock_retry,
+                 chapter_metadata_ignored=mov_format,
                  video_clock_retry=video_clock_retry,
                  normalized_video_clock_retry=normalized_video_clock_retry,
                  independent_stream_retry=independent_stream_retry,
