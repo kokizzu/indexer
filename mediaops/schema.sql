@@ -14,6 +14,22 @@ CREATE TABLE IF NOT EXISTS media_ops_runs (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS media_ops_run_steps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL REFERENCES media_ops_runs(id) ON DELETE CASCADE,
+  sequence INTEGER NOT NULL,
+  phase TEXT NOT NULL,
+  status TEXT NOT NULL,
+  current_item TEXT NOT NULL DEFAULT '',
+  activity TEXT NOT NULL DEFAULT '',
+  last_error TEXT NOT NULL DEFAULT '',
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  finished_at TEXT NOT NULL DEFAULT '',
+  elapsed_ms INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (run_id, sequence)
+);
+
 CREATE TABLE IF NOT EXISTS media_ops_items (
   run_id TEXT NOT NULL REFERENCES media_ops_runs(id) ON DELETE CASCADE,
   item_id TEXT NOT NULL,
@@ -45,6 +61,7 @@ CREATE TABLE IF NOT EXISTS media_ops_moves (
 );
 
 CREATE INDEX IF NOT EXISTS media_ops_runs_updated ON media_ops_runs(updated_at DESC);
+CREATE INDEX IF NOT EXISTS media_ops_run_steps_run ON media_ops_run_steps(run_id, sequence);
 CREATE INDEX IF NOT EXISTS media_ops_items_state ON media_ops_items(run_id, state, updated_at DESC);
 CREATE INDEX IF NOT EXISTS media_ops_moves_pending ON media_ops_moves(indexed, created_at);
 

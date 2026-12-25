@@ -64,6 +64,20 @@ type PlanItem struct {
 	UpdatedAt        time.Time    `json:"updatedAt"`
 }
 
+type RunStep struct {
+	ID          int64     `json:"id"`
+	Sequence    int       `json:"sequence"`
+	Phase       string    `json:"phase"`
+	Status      string    `json:"status"`
+	CurrentItem string    `json:"currentItem"`
+	Activity    string    `json:"activity"`
+	LastError   string    `json:"lastError,omitempty"`
+	StartedAt   time.Time `json:"startedAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+	FinishedAt  time.Time `json:"finishedAt,omitempty"`
+	ElapsedMS   int64     `json:"elapsedMs"`
+}
+
 type PathChange struct {
 	SourcePath       string
 	DestinationPath  string
@@ -90,18 +104,20 @@ type Snapshot struct {
 	Runs        []Run         `json:"runs"`
 	Queues      []QueueStatus `json:"queues"`
 	Items       []PlanItem    `json:"items"`
+	Steps       []RunStep     `json:"steps"`
 	PendingSync int           `json:"pendingIndexSync"`
 	SyncError   string        `json:"syncError,omitempty"`
 	Message     string        `json:"message,omitempty"`
 }
 
 type QueueStatus struct {
-	Name      string `json:"name"`
-	Queued    int    `json:"queued"`
-	Running   int    `json:"running"`
-	Completed int    `json:"completed"`
-	Partial   int    `json:"partial"`
-	Failed    int    `json:"failed"`
+	Name        string `json:"name"`
+	Queued      int    `json:"queued"`
+	Running     int    `json:"running"`
+	Completed   int    `json:"completed"`
+	Partial     int    `json:"partial"`
+	Failed      int    `json:"failed"`
+	Interrupted int    `json:"interrupted"`
 }
 
 func Open(path string) (*Store, error) {
@@ -134,9 +150,16 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("migrate media ops item columns: %w", err)
 	}
-	if _, err := db.Exec(`UPDATE media_ops_runs SET status='interrupted', phase='interrupted', current_item='', activity='Indexer restarted during this run', last_error='Run interrupted by Indexer restart', updated_at=? WHERE status='running'`, time.Now().UTC().Format(timeLayout)); err != nil {
+	now := time.Now().UTC().Format(timeLayout)
+	if _, err := db.Exec(`UPDATE media_ops_runs SET status='interrupted', phase='interrupted', current_item='', activity='Indexer restarted during this run', last_error='Run interrupted by Indexer restart', updated_at=? WHERE status='running'`, now); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("recover interrupted media ops run: %w", err)
+	}
+	if _, err := db.Exec(`UPDATE media_ops_run_steps SET status='interrupted', finished_at=?, updated_at=?,
+elapsed_ms=MAX(0, CAST((julianday(?) - julianday(started_at)) * 86400000 AS INTEGER))
+WHERE finished_at='' AND run_id IN (SELECT id FROM media_ops_runs WHERE status='interrupted')`, now, now, now); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("recover interrupted media ops steps: %w", err)
 	}
 	if _, err := db.Exec(`UPDATE media_ops_items SET state='pending', error='Run interrupted by Indexer restart', updated_at=? WHERE state='running'`, time.Now().UTC().Format(timeLayout)); err != nil {
 		_ = db.Close()
@@ -244,6 +267,54 @@ func ensureRunColumns(db *sql.DB) error {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+func recordRunStepTx(tx *sql.Tx, run Run, now string) error {
+	if run.ID == "" || run.Phase == "" {
+		return nil
+	}
+	terminal := run.Status == "completed" || run.Status == "partial" || run.Status == "failed" || run.Status == "interrupted"
+	var stepID int64
+	var activePhase, startedAt string
+	err := tx.QueryRow(`SELECT id, phase, started_at FROM media_ops_run_steps
+WHERE run_id=? AND finished_at='' ORDER BY sequence DESC LIMIT 1`, run.ID).Scan(&stepID, &activePhase, &startedAt)
+	hasActive := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if hasActive && (activePhase != run.Phase || terminal) {
+		status := "completed"
+		if terminal {
+			status = run.Status
+		}
+		if _, err := tx.Exec(`UPDATE media_ops_run_steps SET status=?, updated_at=?, finished_at=?, elapsed_ms=? WHERE id=?`, status, now, now, elapsedRunStepMS(startedAt, now), stepID); err != nil {
+			return err
+		}
+		hasActive = false
+	}
+	if terminal {
+		return nil
+	}
+	if hasActive {
+		_, err := tx.Exec(`UPDATE media_ops_run_steps SET status=?, current_item=?, activity=?, last_error=CASE WHEN ?='' THEN last_error ELSE ? END, updated_at=?, elapsed_ms=? WHERE id=?`, run.Status, run.CurrentItem, run.Activity, run.LastError, run.LastError, now, elapsedRunStepMS(startedAt, now), stepID)
+		return err
+	}
+	var sequence int
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(sequence), 0) + 1 FROM media_ops_run_steps WHERE run_id=?`, run.ID).Scan(&sequence); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO media_ops_run_steps(run_id, sequence, phase, status, current_item, activity, last_error, started_at, updated_at)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`, run.ID, sequence, run.Phase, run.Status, run.CurrentItem, run.Activity, run.LastError, now, now)
+	return err
+}
+
+func elapsedRunStepMS(startedAt, endedAt string) int64 {
+	start, startErr := time.Parse(timeLayout, startedAt)
+	end, endErr := time.Parse(timeLayout, endedAt)
+	if startErr != nil || endErr != nil || end.Before(start) {
+		return 0
+	}
+	return end.Sub(start).Milliseconds()
+}
+
 func (s *Store) UpsertPlan(run Run, items []PlanItem) error {
 	if run.ID == "" || run.Task == "" {
 		return errors.New("run id and task are required")
@@ -276,6 +347,9 @@ ON CONFLICT(id) DO UPDATE SET task=excluded.task, status=excluded.status, phase=
 		if err := insertPlanItem(tx, run.ID, item, now); err != nil {
 			return err
 		}
+	}
+	if err := recordRunStepTx(tx, run, now); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -311,9 +385,19 @@ func (s *Store) StartRun(run Run) error {
 	if run.Status == "running" {
 		claimedAt = now
 	}
-	_, err := s.db.Exec(`INSERT INTO media_ops_runs(id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)`, run.ID, run.Task, run.QueueName, run.Priority, run.Status, run.Phase, run.CurrentItem, run.Activity, run.LastError, now, claimedAt, now)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO media_ops_runs(id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)`, run.ID, run.Task, run.QueueName, run.Priority, run.Status, run.Phase, run.CurrentItem, run.Activity, run.LastError, now, claimedAt, now); err != nil {
+		return err
+	}
+	if err := recordRunStepTx(tx, run, now); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func normalizeQueueName(queueName string) string {
@@ -354,6 +438,9 @@ FROM media_ops_runs WHERE queue_name=? AND task=? AND status IN ('queued','runni
 	_, err = tx.Exec(`INSERT INTO media_ops_runs(id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at)
 VALUES(?, ?, ?, ?, 'queued', 'queued', '', ?, '', ?, '', '', ?)`, run.ID, run.Task, run.QueueName, run.Priority, run.Activity, now, now)
 	if err != nil {
+		return Run{}, false, err
+	}
+	if err := recordRunStepTx(tx, run, now); err != nil {
 		return Run{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -398,6 +485,9 @@ VALUES(?, ?, ?, ?, 'queued', 'queued', '', ?, '', ?, '', '', ?)`, run.ID, run.Ta
 		if err := insertPlanItem(tx, run.ID, item, now); err != nil {
 			return Run{}, false, err
 		}
+	}
+	if err := recordRunStepTx(tx, run, now); err != nil {
+		return Run{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Run{}, false, err
@@ -447,10 +537,14 @@ FROM media_ops_runs WHERE queue_name=? AND task=? AND status='interrupted' ORDER
 	if _, err := tx.Exec(`UPDATE media_ops_items SET state='pending', error='Resumed after Indexer restart', updated_at=? WHERE run_id=? AND state='running'`, now, interrupted.ID); err != nil {
 		return Run{}, false, err
 	}
+	interrupted.Status, interrupted.Phase, interrupted.CurrentItem = "queued", "queued", ""
+	interrupted.Activity, interrupted.LastError = activity, ""
+	if err := recordRunStepTx(tx, interrupted, now); err != nil {
+		return Run{}, false, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Run{}, false, err
 	}
-	interrupted.Status, interrupted.Phase, interrupted.CurrentItem = "queued", "queued", ""
 	interrupted.Activity, interrupted.LastError, interrupted.FinishedAt, interrupted.UpdatedAt = activity, "", time.Time{}, mustParseTime(now)
 	return interrupted, true, nil
 }
@@ -504,6 +598,9 @@ VALUES(?, ?, ?, ?, 'queued', 'queued', '', ?, '', ?, '', '', ?)`, queued.ID, que
 	if _, err := tx.Exec(`UPDATE media_ops_runs SET last_error=?, updated_at=? WHERE id=?`, "Run interrupted by Indexer restart; recovery queued as "+runID, now, interruptedID); err != nil {
 		return Run{}, false, err
 	}
+	if err := recordRunStepTx(tx, queued, now); err != nil {
+		return Run{}, false, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Run{}, false, err
 	}
@@ -542,6 +639,9 @@ ORDER BY priority DESC, started_at, id LIMIT 1`, queueName).Scan(&runID)
 	if err != nil {
 		return Run{}, false, err
 	}
+	if err := recordRunStepTx(tx, run, now); err != nil {
+		return Run{}, false, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Run{}, false, err
 	}
@@ -576,15 +676,34 @@ func mustParseTime(value string) time.Time {
 }
 
 func (s *Store) UpdateRun(runID string, run Run) error {
+	return s.updateRun(runID, run, true)
+}
+
+func (s *Store) UpdateRunActivity(runID string, run Run) error {
+	return s.updateRun(runID, run, false)
+}
+
+func (s *Store) updateRun(runID string, run Run, updateLastError bool) error {
 	now := time.Now().UTC().Format(timeLayout)
 	finishedAt := ""
 	switch run.Status {
 	case "completed", "partial", "failed", "interrupted":
 		finishedAt = now
 	}
-	result, err := s.db.Exec(`UPDATE media_ops_runs SET status=?, phase=?, current_item=?, activity=?, last_error=?,
-finished_at=CASE WHEN ?='' THEN finished_at ELSE ? END, updated_at=? WHERE id=?`,
-		run.Status, run.Phase, run.CurrentItem, run.Activity, run.LastError, finishedAt, finishedAt, now, runID)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	query := `UPDATE media_ops_runs SET status=?, phase=?, current_item=?, activity=?, last_error=?,
+finished_at=CASE WHEN ?='' THEN finished_at ELSE ? END, updated_at=? WHERE id=?`
+	args := []any{run.Status, run.Phase, run.CurrentItem, run.Activity, run.LastError, finishedAt, finishedAt, now, runID}
+	if !updateLastError {
+		query = `UPDATE media_ops_runs SET status=?, phase=?, current_item=?, activity=?,
+finished_at=CASE WHEN ?='' THEN finished_at ELSE ? END, updated_at=? WHERE id=?`
+		args = []any{run.Status, run.Phase, run.CurrentItem, run.Activity, finishedAt, finishedAt, now, runID}
+	}
+	result, err := tx.Exec(query, args...)
 	if err != nil {
 		return err
 	}
@@ -595,7 +714,11 @@ finished_at=CASE WHEN ?='' THEN finished_at ELSE ? END, updated_at=? WHERE id=?`
 	if count == 0 {
 		return fmt.Errorf("media ops run not found: %s", runID)
 	}
-	return nil
+	run.ID = runID
+	if err := recordRunStepTx(tx, run, now); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) UpdateItem(runID, itemID, state, reason, itemError string) error {
@@ -868,7 +991,7 @@ func (s *Store) Snapshot() (Snapshot, error) {
 }
 
 func (s *Store) SnapshotForRun(runID string) (Snapshot, error) {
-	out := Snapshot{Items: []PlanItem{}, Runs: []Run{}, Queues: []QueueStatus{}}
+	out := Snapshot{Items: []PlanItem{}, Runs: []Run{}, Queues: []QueueStatus{}, Steps: []RunStep{}}
 	query := `SELECT id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at
 FROM media_ops_runs ORDER BY updated_at DESC LIMIT 1`
 	args := []any{}
@@ -913,14 +1036,14 @@ FROM media_ops_runs ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THE
 	queueRows, err := s.db.Query(`SELECT queue_name,
 COALESCE(SUM(status='queued'),0), COALESCE(SUM(status='running'),0),
 COALESCE(SUM(status='completed'),0), COALESCE(SUM(status='partial'),0),
-COALESCE(SUM(status='failed'),0)
+COALESCE(SUM(status='failed'),0), COALESCE(SUM(status='interrupted'),0)
 FROM media_ops_runs GROUP BY queue_name ORDER BY queue_name`)
 	if err != nil {
 		return out, err
 	}
 	for queueRows.Next() {
 		var queue QueueStatus
-		if err := queueRows.Scan(&queue.Name, &queue.Queued, &queue.Running, &queue.Completed, &queue.Partial, &queue.Failed); err != nil {
+		if err := queueRows.Scan(&queue.Name, &queue.Queued, &queue.Running, &queue.Completed, &queue.Partial, &queue.Failed, &queue.Interrupted); err != nil {
 			_ = queueRows.Close()
 			return out, err
 		}
@@ -941,6 +1064,35 @@ FROM media_ops_runs GROUP BY queue_name ORDER BY queue_name`)
 	}
 	if err := s.populateRunCounts(&out.Run); err != nil {
 		return out, err
+	}
+	stepRows, err := s.db.Query(`SELECT id, sequence, phase, status, current_item, activity, last_error,
+started_at, updated_at, finished_at,
+CASE WHEN finished_at='' THEN MAX(elapsed_ms, CAST((julianday(?) - julianday(started_at)) * 86400000 AS INTEGER)) ELSE elapsed_ms END
+FROM media_ops_run_steps WHERE run_id=? ORDER BY sequence DESC LIMIT 100`, time.Now().UTC().Format(timeLayout), out.Run.ID)
+	if err != nil {
+		return out, err
+	}
+	for stepRows.Next() {
+		var step RunStep
+		var startedAt, updatedAt, finishedAt string
+		if err := stepRows.Scan(&step.ID, &step.Sequence, &step.Phase, &step.Status, &step.CurrentItem, &step.Activity, &step.LastError, &startedAt, &updatedAt, &finishedAt, &step.ElapsedMS); err != nil {
+			_ = stepRows.Close()
+			return out, err
+		}
+		step.StartedAt = mustParseTime(startedAt)
+		step.UpdatedAt = mustParseTime(updatedAt)
+		step.FinishedAt = mustParseTime(finishedAt)
+		out.Steps = append(out.Steps, step)
+	}
+	if err := stepRows.Err(); err != nil {
+		_ = stepRows.Close()
+		return out, err
+	}
+	if err := stepRows.Close(); err != nil {
+		return out, err
+	}
+	for left, right := 0, len(out.Steps)-1; left < right; left, right = left+1, right-1 {
+		out.Steps[left], out.Steps[right] = out.Steps[right], out.Steps[left]
 	}
 	rows, err = s.db.Query(`SELECT item_id, title, state, source_path, destination_path, destination_scope, category, size_bytes, file_modified_at, reason, error, updated_at
 FROM media_ops_items WHERE run_id=? ORDER BY CASE state WHEN 'running' THEN 0 WHEN 'pending' THEN 1 WHEN 'failed' THEN 2 WHEN 'held' THEN 3 ELSE 4 END, updated_at DESC LIMIT 250`, out.Run.ID)

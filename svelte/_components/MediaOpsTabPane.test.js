@@ -6,25 +6,32 @@ import { compile } from 'svelte/compiler';
 const componentPath = new URL('./MediaOpsTabPane.svelte', import.meta.url);
 const source = readFileSync(componentPath, 'utf8');
 
-test('Media Ops pane compiles with explicit integrity queue controls', () => {
+test('Media Ops pane compiles with queue controls and a phase timeline', () => {
   const compiled = compile(source, { filename: componentPath.pathname, generate: 'client' });
   assert.ok(compiled.js.code.length > 0);
   assert.match(source, /fetch\('\/api\/media-ops\/integrity\/start',\s*\{\s*method:\s*'POST'\s*\}\)/);
   assert.match(source, /queueName === 'integrity-check'/);
   assert.match(source, /full-video-decode': 'Full video decode'/);
+  assert.match(source, /mediaOpsTimelineWrap/);
+  assert.match(source, /Longest completed phase/);
+  assert.match(source, /steps\s*=\s*snapshot\?\.steps/);
+  assert.match(source, /<th>Interrupted<\/th>/);
+  assert.match(source, /queue\.interrupted/);
   assert.match(source, /snapshot\?\.message/);
 });
 
-test('integrity details fetch a selected run without starting work during status polling', () => {
+test('run details fetch any selected queue and prefer the active qB run', () => {
   const refreshHandler = source.match(/async function refresh\([\s\S]*?\n  async function startSort\(\)/)?.[0] || '';
-  const startHandler = source.match(/async function startIntegrityCheck\([\s\S]*?\n  function selectIntegrityRun\(/)?.[0] || '';
+  const startHandler = source.match(/async function startIntegrityCheck\([\s\S]*?\n  function selectRun\(/)?.[0] || '';
 
-  assert.match(refreshHandler, /runId\s*=\s*selectedIntegrityRunId/);
+  assert.match(refreshHandler, /runId\s*=\s*selectedRunId/);
   assert.match(refreshHandler, /\?runId=\$\{encodeURIComponent\(runId\)\}/);
+  assert.match(refreshHandler, /recent\.queueName === 'qbt-sort'/);
   assert.doesNotMatch(refreshHandler, /integrity\/start/);
   assert.match(startHandler, /method:\s*'POST'/);
-  assert.match(source, /aria-pressed=\{selectedIntegrityRunId === String\(recent\.id\)\}/);
-  assert.match(source, /onclick=\{\(\) => selectIntegrityRun\(recent\.id\)\}/);
+  assert.match(source, /aria-pressed=\{selectedRunId === String\(recent\.id\)\}/);
+  assert.match(source, /onclick=\{\(\) => selectRun\(recent\.id\)\}/);
+  assert.match(source, /Follow active queue/);
 });
 
 test('verified items contribute to the selected run progress and polling remains focus gated', () => {

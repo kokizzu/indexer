@@ -93,6 +93,102 @@ func TestRunSnapshotIncludesLiveActivity(t *testing.T) {
 	}
 }
 
+func TestRunActivityUpdatePreservesExistingError(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	if err := store.StartRun(Run{ID: "run-error", Task: "qbt-sort", QueueName: "qbt-sort", Status: "running", Phase: "planning"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateRun("run-error", Run{Status: "running", Phase: "planning", LastError: "previous diagnostic"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateRunActivity("run-error", Run{Status: "running", Phase: "planning", Activity: "Still planning"}); err != nil {
+		t.Fatal(err)
+	}
+
+	snapshot, err := store.SnapshotForRun("run-error")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Run.LastError != "previous diagnostic" || len(snapshot.Steps) != 1 || snapshot.Steps[0].LastError != "previous diagnostic" || snapshot.Steps[0].Activity != "Still planning" {
+		t.Fatalf("activity update lost error or timeline detail: run=%+v steps=%+v", snapshot.Run, snapshot.Steps)
+	}
+}
+
+func TestRunSnapshotTracksPhaseTimeline(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	if err := store.StartRun(Run{ID: "run-timeline", Task: "completed-qbt-sort", Status: "running", Phase: "planning", Activity: "Reading qBittorrent"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateRun("run-timeline", Run{Status: "running", Phase: "applying", CurrentItem: "Example S01E01", Activity: "Moving through qBittorrent"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateRun("run-timeline", Run{Status: "running", Phase: "verifying", CurrentItem: "Example S01E01", Activity: "Checking destination"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateRun("run-timeline", Run{Status: "completed", Phase: "completed", Activity: "Sort pass finished"}); err != nil {
+		t.Fatal(err)
+	}
+
+	snapshot, err := store.SnapshotForRun("run-timeline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Steps) != 3 {
+		t.Fatalf("timeline has %d steps, want planning/applying/verifying: %+v", len(snapshot.Steps), snapshot.Steps)
+	}
+	wantPhases := []string{"planning", "applying", "verifying"}
+	for index, phase := range wantPhases {
+		step := snapshot.Steps[index]
+		if step.Phase != phase || step.Status != "completed" || step.ElapsedMS < 0 || step.FinishedAt.IsZero() {
+			t.Fatalf("step %d = %+v, want completed %s step with duration", index, step, phase)
+		}
+	}
+}
+
+func TestOpenClosesInterruptedRunStep(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "progress.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StartRun(Run{ID: "run-interrupted-step", Task: "qbt-sort", QueueName: "qbt-sort", Status: "running", Phase: "planning", Activity: "Reading current state"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	snapshot, err := store.SnapshotForRun("run-interrupted-step")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Run.Status != "interrupted" || len(snapshot.Steps) != 1 {
+		t.Fatalf("recovered run or timeline missing: run=%+v steps=%+v", snapshot.Run, snapshot.Steps)
+	}
+	if snapshot.Steps[0].Status != "interrupted" || snapshot.Steps[0].FinishedAt.IsZero() {
+		t.Fatalf("active phase was not closed as interrupted: %+v", snapshot.Steps[0])
+	}
+	if len(snapshot.Queues) != 1 || snapshot.Queues[0].Name != "qbt-sort" || snapshot.Queues[0].Interrupted != 1 {
+		t.Fatalf("queue summary omitted interrupted run: %+v", snapshot.Queues)
+	}
+}
+
 func TestDurableQueuesPersistIndependentLanesAndDeduplicateActiveTasks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "progress.sqlite")
 	store, err := Open(path)

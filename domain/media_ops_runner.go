@@ -446,6 +446,8 @@ func (d *Domain) enqueueMediaOpsSync(store *mediaops.Store, pending int) (mediao
 }
 
 func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow, store *mediaops.Store, runID string) {
+	activityPhase := ""
+	current := ""
 	activity := func(phase string, items []mediaops.PlanItem, line string) {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -454,7 +456,10 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 		if len(line) > 600 {
 			line = line[:600]
 		}
-		current := ""
+		if activityPhase != phase {
+			activityPhase = phase
+			current = ""
+		}
 		for _, item := range items {
 			if item.SourcePath != "" && strings.Contains(line, item.SourcePath) {
 				current = item.Title
@@ -465,13 +470,9 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 				current = item.Title
 			}
 		}
-		previous, _ := store.Snapshot()
-		if current == "" && previous.Run.Phase == phase {
-			current = previous.Run.CurrentItem
-		}
-		_ = store.UpdateRun(runID, mediaops.Run{
+		_ = store.UpdateRunActivity(runID, mediaops.Run{
 			Status: "running", Phase: phase, CurrentItem: current,
-			Activity: line, LastError: previous.Run.LastError,
+			Activity: line,
 		})
 	}
 

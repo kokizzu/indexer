@@ -42,12 +42,18 @@ func TestMediaOpsProgressRouteReturnsSelectedRunDetails(t *testing.T) {
 	}
 	const runID = "integrity-check-selected"
 	const itemID = "abc123"
+	if err := store.StartRun(mediaops.Run{ID: runID, Task: "full-video-decode", QueueName: "integrity-check", Status: "running", Phase: "full-decode", Activity: "Decoding example"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.UpsertPlan(mediaops.Run{
 		ID: runID, Task: "full-video-decode", QueueName: "integrity-check", Status: "completed",
 	}, []mediaops.PlanItem{{
 		ID: itemID, Title: "Example S01E01.mkv", State: "verified", SourcePath: "/library/Example S01E01.mkv",
 		SizeBytes: 123, FileModifiedAt: 456, Reason: "Full video decode passed",
 	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateRun(runID, mediaops.Run{Status: "completed", Phase: "completed", Activity: "Decode finished"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
@@ -65,7 +71,7 @@ func TestMediaOpsProgressRouteReturnsSelectedRunDetails(t *testing.T) {
 	if err := json.NewDecoder(res.Body).Decode(&snapshot); err != nil {
 		t.Fatal(err)
 	}
-	if res.StatusCode != http.StatusOK || snapshot.Run.ID != runID || snapshot.Run.Verified != 1 || len(snapshot.Items) != 1 || snapshot.Items[0].State != "verified" {
+	if res.StatusCode != http.StatusOK || snapshot.Run.ID != runID || snapshot.Run.Verified != 1 || len(snapshot.Items) != 1 || snapshot.Items[0].State != "verified" || len(snapshot.Steps) != 1 || snapshot.Steps[0].Phase != "full-decode" || snapshot.Steps[0].FinishedAt.IsZero() {
 		t.Fatalf("status=%d snapshot=%+v", res.StatusCode, snapshot)
 	}
 }

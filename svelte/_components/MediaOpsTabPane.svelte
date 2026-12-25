@@ -4,7 +4,7 @@
   import { formatBytes } from '../_helpers/xFormatter.js';
   import { isMediaOpsPollingEnabled, reconcileMediaOpsPolling } from '../_helpers/mediaOpsPolling.js';
 
-  let snapshot = { run: {}, runs: [], queues: [], items: [] };
+  let snapshot = { run: {}, runs: [], queues: [], items: [], steps: [] };
   let loading = true;
   let error = '';
   let timer = null;
@@ -12,14 +12,15 @@
   let refreshing = false;
   let starting = false;
   let integrityStarting = false;
-  let selectedIntegrityRunId = '';
-  let integrityDetailsLoading = false;
-  let integrityDetailsError = '';
+  let selectedRunId = '';
+  let runDetailsLoading = false;
+  let runDetailsError = '';
   let progressRequest = null;
 
-  async function refresh(runId = selectedIntegrityRunId) {
+  async function refresh(runId = selectedRunId) {
     if (!isMediaOpsPollingEnabled($activeTab, document.visibilityState, document.hasFocus()) || refreshing) return;
     refreshing = true;
+    let followRunId = '';
     const controller = new AbortController();
     progressRequest = controller;
     try {
@@ -28,22 +29,31 @@
       const body = await response.text();
       if (progressRequest !== controller) return;
       if (!response.ok) throw new Error(body || `HTTP ${response.status}`);
-      snapshot = body ? JSON.parse(body) : { run: {}, runs: [], queues: [], items: [] };
-      integrityDetailsError = '';
+      snapshot = body ? JSON.parse(body) : { run: {}, runs: [], queues: [], items: [], steps: [] };
+      runDetailsError = '';
       error = '';
+      if (!runId && !selectedRunId) {
+        const activeSort = (snapshot.runs || []).find((recent) => recent.queueName === 'qbt-sort' && (recent.status === 'running' || recent.status === 'queued'));
+        if (activeSort && String(snapshot.run?.id || '') !== String(activeSort.id)) {
+          selectedRunId = String(activeSort.id);
+          followRunId = selectedRunId;
+          runDetailsLoading = true;
+        }
+      }
     } catch (err) {
       if (progressRequest === controller && err?.name !== 'AbortError') {
         error = String(err?.message || err);
-        integrityDetailsError = runId ? error : '';
+        runDetailsError = runId ? error : '';
       }
     } finally {
       if (progressRequest === controller) {
         progressRequest = null;
         loading = false;
-        integrityDetailsLoading = false;
+        runDetailsLoading = false;
         refreshing = false;
       }
     }
+    if (followRunId && mounted && $activeTab === 'mediaOps') refresh(followRunId);
   }
 
   async function startSort() {
@@ -54,7 +64,10 @@
       const body = await response.text();
       const data = body ? JSON.parse(body) : {};
       if (!response.ok && response.status !== 409) throw new Error(data.error || `HTTP ${response.status}`);
-      if (data.run) snapshot = data;
+      if (data.run) {
+        snapshot = data;
+        if (data.run.id) selectedRunId = String(data.run.id);
+      }
       error = '';
     } catch (err) {
       error = String(err?.message || err);
@@ -77,8 +90,8 @@
         progressRequest = null;
         refreshing = false;
         snapshot = data;
-        if (data.run.queueName === 'integrity-check' && data.run.id) {
-          selectedIntegrityRunId = String(data.run.id);
+        if (data.run.id) {
+          selectedRunId = String(data.run.id);
         }
       }
       error = '';
@@ -90,15 +103,24 @@
     }
   }
 
-  function selectIntegrityRun(runId) {
-    const nextRunId = selectedIntegrityRunId === String(runId) ? '' : String(runId);
-    selectedIntegrityRunId = nextRunId;
-    integrityDetailsLoading = Boolean(nextRunId);
-    integrityDetailsError = '';
+  function selectRun(runId) {
+    selectedRunId = String(runId);
+    runDetailsLoading = true;
+    runDetailsError = '';
     progressRequest?.abort();
     progressRequest = null;
     refreshing = false;
-    if ($activeTab === 'mediaOps') refresh(nextRunId);
+    if ($activeTab === 'mediaOps') refresh(selectedRunId);
+  }
+
+  function followLiveQueue() {
+    selectedRunId = '';
+    runDetailsLoading = true;
+    runDetailsError = '';
+    progressRequest?.abort();
+    progressRequest = null;
+    refreshing = false;
+    if ($activeTab === 'mediaOps') refresh('');
   }
 
   function updatePolling(activeTabName) {
@@ -125,19 +147,22 @@
   $: if (mounted) updatePolling($activeTab);
   $: runs = snapshot?.runs || [];
   $: queues = snapshot?.queues || [];
+  $: steps = snapshot?.steps || [];
   $: activeRuns = runs.filter((recent) => recent.status === 'running' || recent.status === 'queued');
   $: activeSortRun = activeRuns.find((recent) => recent.queueName === 'qbt-sort');
   $: integrityActiveRun = activeRuns.find((recent) => recent.queueName === 'integrity-check');
   $: qbtActive = Boolean(activeSortRun);
   $: run = activeSortRun || runs.find((recent) => recent.queueName === 'qbt-sort') || snapshot?.run || {};
-  $: selectedIntegrityRun = runs.find((recent) => String(recent.id) === selectedIntegrityRunId) ||
-    (String(snapshot?.run?.id || '') === selectedIntegrityRunId ? snapshot?.run : null);
-  $: viewRun = selectedIntegrityRun || run;
+  $: selectedRun = runs.find((recent) => String(recent.id) === selectedRunId) ||
+    (String(snapshot?.run?.id || '') === selectedRunId ? snapshot?.run : null);
+  $: viewRun = selectedRun || run;
   $: items = snapshot?.items || [];
   $: verified = Number(viewRun.verified || 0);
   $: processed = verified + Number(viewRun.moved || 0) + Number(viewRun.deleted || 0) + Number(viewRun.held || 0) + Number(viewRun.failed || 0);
   $: percent = Number(viewRun.total || 0) ? Math.min(100, processed * 100 / Number(viewRun.total)) : 0;
   $: phase = viewRun.phase || viewRun.status || 'idle';
+  $: activeStep = steps.find((step) => !isFinishedStep(step)) || null;
+  $: slowestStep = steps.filter(isFinishedStep).reduce((slowest, step) => !slowest || Number(step.elapsedMs) > Number(slowest.elapsedMs) ? step : slowest, null);
 
   function timestamp(value) {
     if (!value) return '-';
@@ -148,12 +173,32 @@
   function elapsed(value) {
     const start = Date.parse(value?.claimedAt || value?.startedAt || '');
     if (!Number.isFinite(start)) return '-';
-    const finish = Date.parse(value?.finishedAt || '') || Date.now();
+    const finishedAt = value?.finishedAt || '';
+    const finish = finishedAt && !finishedAt.startsWith('0001-') ? Date.parse(finishedAt) : Date.now();
     const seconds = Math.max(0, Math.floor((finish - start) / 1000));
     const hours = Math.floor(seconds / 3600);
     const minutes = Math.floor((seconds % 3600) / 60);
     const remainder = seconds % 60;
     return hours ? `${hours}h ${minutes}m` : minutes ? `${minutes}m ${remainder}s` : `${remainder}s`;
+  }
+
+  function duration(milliseconds) {
+    const seconds = Math.max(0, Math.floor(Number(milliseconds || 0) / 1000));
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const remainder = seconds % 60;
+    return hours ? `${hours}h ${minutes}m` : minutes ? `${minutes}m ${remainder}s` : `${remainder}s`;
+  }
+
+  function age(value) {
+    const updated = Date.parse(value || '');
+    if (!Number.isFinite(updated)) return '-';
+    return duration(Math.max(0, Date.now() - updated));
+  }
+
+  function isFinishedStep(step) {
+    const value = String(step?.finishedAt || '');
+    return Boolean(value && !value.startsWith('0001-') && Number.isFinite(Date.parse(value)));
   }
 
   function queueLabel(name) {
@@ -184,7 +229,7 @@
   <header class="mediaOpsHeader">
     <div>
       <h1>Media Ops</h1>
-      <div class="muted">{taskLabel(viewRun.task) || 'No sorter run recorded'} · {viewRun.status || 'idle'}</div>
+      <div class="muted">{taskLabel(viewRun.task) || 'No sorter run recorded'} · {queueLabel(viewRun.queueName || '')} · {viewRun.status || 'idle'}</div>
     </div>
     <div class="mediaOpsActions">
       <button class="startButton" onclick={startSort} disabled={starting || qbtActive}>{starting ? 'Starting…' : qbtActive ? activeSortRun.status === 'queued' ? 'Sort queued' : 'Sort running' : 'Start sort'}</button>
@@ -216,6 +261,18 @@
     {#if snapshot?.message}<div class="muted">{snapshot.message}</div>{/if}
   </section>
 
+  <section class="mediaOpsDiagnosis" aria-label="Queue timing diagnosis">
+    {#if activeStep}
+      <div><strong>Current phase:</strong> {activeStep.phase} · {duration(activeStep.elapsedMs)} · last update {age(activeStep.updatedAt)} ago</div>
+    {/if}
+    {#if slowestStep}
+      <div><strong>Longest completed phase:</strong> {slowestStep.phase} · {duration(slowestStep.elapsedMs)} · {slowestStep.activity || slowestStep.currentItem || 'No activity detail'}</div>
+    {/if}
+    {#if !activeStep && !slowestStep}
+      <div class="muted">No phase timing recorded for this run</div>
+    {/if}
+  </section>
+
   <section class="mediaOpsMetrics" aria-label="Media operation totals">
     <div><span>Verified</span><strong>{verified}</strong></div>
     <div><span>Moved</span><strong>{viewRun.moved || 0}</strong></div>
@@ -240,21 +297,48 @@
     <h2>Queue lanes</h2>
     <div class="mediaOpsTableWrap mediaOpsQueueWrap">
       <table class="mediaOpsTable">
-        <thead><tr><th>Lane</th><th>Queued</th><th>Running</th><th>Completed</th><th>Partial</th><th>Failed</th></tr></thead>
+        <thead><tr><th>Lane</th><th>Queued</th><th>Running</th><th>Completed</th><th>Partial</th><th>Failed</th><th>Interrupted</th></tr></thead>
         <tbody>
           {#if !queues.length}
-            <tr><td colspan="6" class="mediaOpsEmpty">No queued work</td></tr>
+            <tr><td colspan="7" class="mediaOpsEmpty">No queued work</td></tr>
           {:else}
             {#each queues as queue (queue.name)}
               <tr>
                 <td>{queueLabel(queue.name)}</td><td>{queue.queued}</td><td>{queue.running}</td>
-                <td>{queue.completed}</td><td>{queue.partial}</td><td>{queue.failed}</td>
+                <td>{queue.completed}</td><td>{queue.partial}</td><td>{queue.failed}</td><td>{queue.interrupted}</td>
               </tr>
             {/each}
           {/if}
         </tbody>
       </table>
     </div>
+  </section>
+
+  <section class="mediaOpsSection">
+    <h2>Run steps</h2>
+    {#if runDetailsLoading}
+      <div class="mediaOpsEmpty">Loading run details…</div>
+    {:else if runDetailsError}
+      <div class="mediaOpsError">Could not load run details: {runDetailsError}</div>
+    {:else if !steps.length}
+      <div class="mediaOpsEmpty">No phase timing recorded for this run</div>
+    {:else}
+      <div class="mediaOpsTableWrap mediaOpsTimelineWrap">
+        <table class="mediaOpsTable">
+          <thead><tr><th>#</th><th>Phase</th><th>Status</th><th>Duration</th><th>Item</th><th>Activity / error</th><th>Last update</th></tr></thead>
+          <tbody>
+            {#each steps as step (step.id)}
+              <tr>
+                <td>{step.sequence}</td><td>{step.phase}</td>
+                <td><span class={`state state-${step.status}`}>{step.status}</span></td>
+                <td class="nowrap">{duration(step.elapsedMs)}</td><td>{step.currentItem || '-'}</td>
+                <td>{step.lastError || step.activity || '-'}</td><td class="nowrap">{timestamp(step.updatedAt)}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {/if}
   </section>
 
   <section class="mediaOpsSection">
@@ -271,7 +355,7 @@
                 <td>{taskLabel(recent.task) || recent.id}</td><td>{queueLabel(recent.queueName || '')}</td>
                 <td><span class={`state state-${recent.status}`}>{recent.status}</span></td>
                 <td class="nowrap">{elapsed(recent)}</td><td>{recent.lastError || recent.activity || '-'}</td>
-                <td>{#if recent.queueName === 'integrity-check'}<button class="detailsButton" type="button" aria-pressed={selectedIntegrityRunId === String(recent.id)} onclick={() => selectIntegrityRun(recent.id)}>{selectedIntegrityRunId === String(recent.id) ? 'Hide details' : 'Show details'}</button>{:else}-{/if}</td>
+                <td><button class="detailsButton" type="button" aria-pressed={selectedRunId === String(recent.id)} onclick={() => selectRun(recent.id)}>{selectedRunId === String(recent.id) ? 'Viewing' : 'Details'}</button></td>
               </tr>
             {/each}
           {/if}
@@ -280,8 +364,11 @@
     </div>
   </section>
 
-  <section class="mediaOpsSection" aria-label={selectedIntegrityRun ? 'Video integrity items' : 'Media operation items'}>
-    <h2>{selectedIntegrityRun ? `Video integrity · ${taskLabel(selectedIntegrityRun.task)}` : 'Media operation items'}</h2>
+  <section class="mediaOpsSection" aria-label="Selected run items">
+    <div class="mediaOpsSectionTitle">
+      <h2>{taskLabel(viewRun.task) || 'Media operation'} items</h2>
+      {#if selectedRunId}<button class="detailsButton" type="button" onclick={followLiveQueue}>Follow active queue</button>{/if}
+    </div>
     <div class="mediaOpsTableWrap">
       <table class="mediaOpsTable">
         <thead>
@@ -290,10 +377,10 @@
         <tbody>
           {#if loading && !items.length}
             <tr><td colspan="6" class="mediaOpsEmpty">Loading progress…</td></tr>
-          {:else if selectedIntegrityRunId && integrityDetailsLoading}
-            <tr><td colspan="6" class="mediaOpsEmpty">Loading video-check items…</td></tr>
-          {:else if selectedIntegrityRunId && integrityDetailsError}
-            <tr><td colspan="6" class="mediaOpsEmpty">Could not load video-check items: {integrityDetailsError}</td></tr>
+          {:else if selectedRunId && runDetailsLoading}
+            <tr><td colspan="6" class="mediaOpsEmpty">Loading run items…</td></tr>
+          {:else if selectedRunId && runDetailsError}
+            <tr><td colspan="6" class="mediaOpsEmpty">Could not load run items: {runDetailsError}</td></tr>
           {:else if !items.length}
             <tr><td colspan="6" class="mediaOpsEmpty">No media operations recorded</td></tr>
           {:else}
@@ -336,7 +423,9 @@
   .mediaOpsMeta { display:flex; justify-content:space-between; gap:12px; margin:7px 0 14px; font-size:12px; }
   .mediaOpsSection { margin:14px 0; }
   .mediaOpsSection h2 { margin:0 0 6px; font-size:15px; font-weight:600; }
-  .mediaOpsQueueWrap, .mediaOpsRunsWrap { max-height:220px; }
+  .mediaOpsSectionTitle { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .mediaOpsQueueWrap, .mediaOpsRunsWrap, .mediaOpsTimelineWrap { max-height:260px; }
+  .mediaOpsDiagnosis { display:flex; flex-wrap:wrap; gap:6px 18px; padding:8px 0; font-size:12px; border-bottom:1px solid var(--line); }
   .mediaOpsTableWrap { overflow:auto; max-height:calc(100vh - 310px); border-top:1px solid var(--line); }
   .mediaOpsTable { width:100%; border-collapse:collapse; font-size:13px; }
   .mediaOpsTable th, .mediaOpsTable td { padding:9px 10px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
