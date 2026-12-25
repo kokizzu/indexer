@@ -26,9 +26,18 @@ class FakeQbt:
         self.add_name = "Drama 720p ENG SUB"
         self.add_hash = "d" * 40
         self.defer_delete_files = False
+        self.categories = {}
+        self.rss_rules = {}
+        self.rss_feeds = {}
 
     def json(self, endpoint, values=None):
         self.calls.append(("GET", endpoint, values))
+        if endpoint == "/api/v2/torrents/categories":
+            return self.categories
+        if endpoint == "/api/v2/rss/rules":
+            return self.rss_rules
+        if endpoint == "/api/v2/rss/items":
+            return self.rss_feeds
         if endpoint == "/api/v2/search/plugins":
             return [{"name": "engine1", "enabled": True}, {"name": "off", "enabled": False}]
         if endpoint == "/api/v2/search/status":
@@ -75,6 +84,10 @@ class FakeQbt:
                 if info["hash"] in selected:
                     info["save_path"] = values["location"]
             return self.location_response
+        if endpoint == "/api/v2/torrents/editCategory":
+            category = values["category"]
+            self.categories[category]["savePath"] = values["savePath"]
+            return "Ok."
         raise AssertionError(endpoint)
 
     def info(self, torrent_hash=None):
@@ -112,6 +125,68 @@ def main():
     assert MODULE.matches_search_title("白日梦我 第01集", "白日梦我")
     assert not MODULE.matches_search_title("Spider-Man Brand New Day", "白日梦我")
     assert client.calls[-1][1] == "/api/v2/search/delete"
+
+    primary_root = Path("/media/kyz/sshflashtor/_hnime")
+    old_root = Path("/media/kyz/sshhlashtor/_hnime")
+    client.categories = {
+        "HCollection": {"savePath": str(old_root)},
+        "Unrelated": {"savePath": "/downloads/other"},
+    }
+    client.rss_rules = {
+        "HCollection": {
+            "enabled": True, "assignedCategory": "HCollection", "savePath": str(old_root),
+            "addPaused": False, "useRegex": False,
+        },
+        "unrelated": {"enabled": True, "assignedCategory": "Other", "savePath": "/downloads/other"},
+    }
+    client.rss_feeds = {"feeds": {
+        "hcollection": {"name": "HCollection", "isFolder": True, "children": {}},
+        "other": {"name": "Other", "isFolder": True, "children": {}},
+    }}
+    client.infos = [
+        {"hash": "a" * 40, "name": "Finished H", "state": "stalledUP", "progress": 1,
+         "amount_left": 0, "category": "HCollection", "tags": "", "save_path": str(old_root),
+         "content_path": str(old_root / "Finished H"), "size": 20},
+        {"hash": "b" * 40, "name": "Tagged H", "state": "downloading", "progress": .5,
+         "amount_left": 10, "category": "", "tags": "HCollection,keep", "save_path": "/downloads",
+         "content_path": "/downloads/Tagged H", "size": 20},
+        {"hash": "c" * 40, "name": "Unrelated", "state": "stalledUP", "progress": 1,
+         "amount_left": 0, "category": "Other", "tags": "", "save_path": "/downloads/other",
+         "content_path": "/downloads/other/Unrelated", "size": 20},
+    ]
+    client.torrent_files = [{"name": "episode.mkv", "size": 20, "priority": 1}]
+    with patch.object(MODULE.sorter, "preflight_media_paths") as preflight:
+        inspection = MODULE.inspect_hnime_collection(client, "HCollection", [primary_root, old_root])
+    preflight.assert_called_once_with([primary_root, old_root], False)
+    assert inspection["categories"] == [
+        {"name": "HCollection", "save_path": str(old_root)},
+        {"name": "Unrelated", "save_path": "/downloads/other"},
+    ]
+    assert inspection["torrent_summary"]["matched"] == 2
+    assert inspection["torrent_summary"]["completed"] == 1
+    assert [row["hash"] for row in inspection["completed_torrents"]] == ["a" * 40]
+    assert inspection["completed_torrents"][0]["files"][0]["name"] == "episode.mkv"
+    assert [row["name"] for row in inspection["rss_rules"]] == ["HCollection"]
+    assert inspection["rss_feeds"] == [
+        {"name": "HCollection", "path": ["HCollection"], "is_folder": True},
+    ]
+
+    client.categories = {"Hnime": {"savePath": ""}}
+    category_path = MODULE.set_category_save_path(
+        client, "Hnime", "", primary_root,
+    )
+    assert category_path == {
+        "category": "Hnime", "changed": True, "previous": "", "save_path": str(primary_root),
+    }
+    category_call = next(call for call in client.calls if call[1] == "/api/v2/torrents/editCategory")
+    assert category_call[2] == {"category": "Hnime", "savePath": str(primary_root)}
+    assert MODULE.set_category_save_path(client, "Hnime", str(primary_root), primary_root)["changed"] is False
+    try:
+        MODULE.set_category_save_path(client, "Hnime", "", old_root)
+    except ValueError as exc:
+        assert "does not match" in str(exc)
+    else:
+        raise AssertionError("category path drift was not rejected")
 
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp) / "King of Painting.mkv"

@@ -5,9 +5,10 @@ MEDIA_SORT_STATE_DIR ?= state/media-sort/sorter
 MEDIA_INTEGRITY_ROOT ?= state/media-sort/full_decode
 MEDIA_OPS_URL ?= http://127.0.0.1:18080
 MEDIA_OPS_GOCACHE ?= $(CURDIR)/_tmp/media-ops-build-cache
+MEDIA_MOUNT_VERIFY_ARGS ?=
 
 .PHONY: media-sort-migration-plan media-sort-migration-copy media-sort-migration-verify-copy media-sort-migration-retire media-sort-migration-apply media-sort-migration-verify media-sort-migration-test media-sort-integrity-cache-plan media-sort-integrity-cache-copy media-sort-integrity-cache-verify media-sort-integrity-cache-retire media-sort-integrity-cache-test media-sort-integrity-gate-test media-sort-integrity-inspect media-sort-integrity-history media-sort-integrity-hash-check media-sort-integrity-diagnostic media-sort-integrity-verify media-sort-subtitle-inspect media-sort-subtitle-test media-sort-sorter-test media-sort-index-benchmark media-sort-sorter-plan media-sort-sorter-apply media-sort-sorter-apply-selected media-sort-sorter-verify-selected media-sort-sorter-inspect-hash media-sort-sorter-inspect-results media-sort-sorter-inspect-errors media-sort-sorter-inspect-path media-sort-sorter-inspect-title media-sort-sorter-canonicalize media-sort-anime-alias-test media-sort-anime-alias-plan media-sort-anime-alias-verify media-sort-anime-marker-test media-sort-anime-marker-plan media-sort-anime-marker-verify media-sort-anime-marker-apply plan-sort-finished-qbt-current apply-sort-finished-qbt-current-selected verify-sort-finished-qbt-current-selected media-ops-test media-ops-tidy media-ops-progress-test media-ops-polling-test media-ops-sort-start media-ops-sort-status media-ops-sort-sync media-ops-record-external-move media-mount-test media-mount-python-test media-mount-verify media-mount-verify-local
-.PHONY: media-sort-qbt-search media-sort-qbt-search-queue media-sort-qbt-search-queue-selected media-sort-qbt-set-location media-sort-qbt-detach-completed-keep-files media-sort-qbt-remove-empty-metadata media-sort-qbt-remove-empty-source-dir media-sort-qbt-remove-verified-duplicate media-sort-qbt-remove-identified-duplicate media-sort-qbt-search-release-metadata-limit media-sort-qbt-search-test
+.PHONY: media-sort-qbt-search media-sort-qbt-search-queue media-sort-qbt-search-queue-selected media-sort-qbt-set-location media-sort-qbt-set-category-path media-sort-qbt-detach-completed-keep-files media-sort-qbt-remove-empty-metadata media-sort-qbt-remove-empty-source-dir media-sort-qbt-remove-verified-duplicate media-sort-qbt-remove-identified-duplicate media-sort-qbt-search-release-metadata-limit media-sort-qbt-search-test media-sort-qbt-inspect-collection
 .PHONY: media-sort-hgame-priority-plan media-sort-hgame-priority-apply media-sort-hgame-priority-verify media-sort-hgame-priority-test
 .PHONY: media-sort-movie-raw-plan media-sort-movie-raw-apply media-sort-movie-raw-verify media-sort-movie-raw-stage-subtitle media-sort-movie-raw-test
 .PHONY: media-sort-movie-ops-relocation-plan media-sort-movie-ops-relocation-copy media-sort-movie-ops-relocation-verify-copy media-sort-movie-ops-relocation-retire media-sort-movie-ops-relocation-verify media-sort-movie-ops-relocation-test media-sort-movie-ops-service-test media-sort-movie-ops-service-install
@@ -92,7 +93,7 @@ media-mount-python-test:
 	python3 -B scripts/media-sort/test_media_mount_guard.py
 
 media-mount-verify:
-	python3 -B scripts/media-sort/media_mount_guard.py
+	python3 -B scripts/media-sort/media_mount_guard.py $(MEDIA_MOUNT_VERIFY_ARGS)
 
 media-mount-verify-local:
 	python3 -B scripts/media-sort/media_mount_guard.py --local-only
@@ -198,6 +199,12 @@ QBT_SEARCH_EXPECTED_FILES ?=
 QBT_MOVE_HASHES ?=
 QBT_MOVE_SOURCE ?=
 QBT_MOVE_DESTINATION ?=
+QBT_COLLECTION_NAME ?= HCollection
+QBT_COLLECTION_ROOT ?= /media/kyz/sshflashtor/_hnime
+QBT_COLLECTION_OLD_ROOT ?= /media/kyz/sshhlashtor/_hnime
+QBT_CATEGORY_NAME ?= Hnime
+QBT_CATEGORY_EXPECTED_SAVE_PATH ?=
+QBT_CATEGORY_DESTINATION ?= $(QBT_COLLECTION_ROOT)
 QBT_REMOVE_HASH ?=
 QBT_REMOVE_SOURCE ?=
 QBT_REMOVE_SOURCE_SIZE ?=
@@ -228,6 +235,14 @@ media-sort-qbt-set-location:
 	@test -n "$(QBT_MOVE_SOURCE)" || { printf '%s\n' 'Set QBT_MOVE_SOURCE to the reviewed current qB save path'; exit 2; }
 	@test -n "$(QBT_MOVE_DESTINATION)" || { printf '%s\n' 'Set QBT_MOVE_DESTINATION to an approved library path'; exit 2; }
 	python3 -u scripts/media-sort/qbt_search_queue.py move-selected "$(QBT_MOVE_HASHES)" "$(QBT_MOVE_SOURCE)" "$(QBT_MOVE_DESTINATION)"
+
+media-sort-qbt-inspect-collection:
+	python3 -u scripts/media-sort/qbt_search_queue.py inspect-collection "$(QBT_COLLECTION_NAME)" "$(QBT_COLLECTION_ROOT)" "$(QBT_COLLECTION_OLD_ROOT)"
+
+media-sort-qbt-set-category-path:
+	@test -n "$(QBT_CATEGORY_NAME)" || { printf '%s\n' 'Set QBT_CATEGORY_NAME to an existing qBittorrent category'; exit 2; }
+	@test -n "$(QBT_CATEGORY_DESTINATION)" || { printf '%s\n' 'Set QBT_CATEGORY_DESTINATION to a verified mounted path'; exit 2; }
+	python3 -u scripts/media-sort/qbt_search_queue.py set-category-path "$(QBT_CATEGORY_NAME)" "$(QBT_CATEGORY_EXPECTED_SAVE_PATH)" "$(QBT_CATEGORY_DESTINATION)"
 
 QBT_DETACH_HASH ?=
 QBT_DETACH_PATH ?=

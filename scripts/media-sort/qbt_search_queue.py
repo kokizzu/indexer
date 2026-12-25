@@ -99,6 +99,198 @@ def matches_search_title(name: str, pattern: str) -> bool:
     return True
 
 
+def _path_under_roots(value: Any, roots: list[Path]) -> bool:
+    try:
+        candidate = Path(str(value))
+    except (TypeError, ValueError):
+        return False
+    if not candidate.is_absolute():
+        return False
+    for root in roots:
+        try:
+            candidate.relative_to(root)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def _tag_names(value: Any) -> set[str]:
+    if isinstance(value, str):
+        values = value.split(",")
+    elif isinstance(value, (list, tuple, set)):
+        values = value
+    else:
+        values = []
+    return {str(item).strip().casefold() for item in values if str(item).strip()}
+
+
+def summarize_hnime_inspection(
+    categories: Any,
+    torrents: list[dict[str, Any]],
+    rss_rules: Any,
+    rss_feeds: Any,
+    collection: str,
+    roots: list[Path],
+) -> dict[str, Any]:
+    key = collection.casefold()
+    category_rows = []
+    if isinstance(categories, dict):
+        for name, value in categories.items():
+            row = value if isinstance(value, dict) else {}
+            save_path = row.get("savePath") or row.get("save_path") or ""
+            category_rows.append({"name": name, "save_path": save_path})
+
+    matched_torrents = []
+    state_counts: dict[str, int] = {}
+    path_counts: dict[str, int] = {}
+    for row in torrents:
+        save_path = row.get("save_path") or ""
+        content_path = row.get("content_path") or ""
+        matched = (
+            str(row.get("category") or "").casefold() == key
+            or key in _tag_names(row.get("tags"))
+            or _path_under_roots(save_path, roots)
+            or _path_under_roots(content_path, roots)
+        )
+        if not matched:
+            continue
+        state = str(row.get("state") or "unknown")
+        state_counts[state] = state_counts.get(state, 0) + 1
+        path = str(save_path)
+        path_counts[path] = path_counts.get(path, 0) + 1
+        matched_torrents.append(row)
+
+    completed_rows = []
+    for row in matched_torrents:
+        if float(row.get("progress") or 0) < 1 or int(row.get("amount_left") or 0) != 0:
+            continue
+        completed_rows.append({
+            field: row.get(field)
+            for field in (
+                "hash", "name", "state", "progress", "amount_left", "category", "tags", "tracker",
+                "save_path", "content_path", "size",
+            )
+        })
+
+    rule_rows = []
+    if isinstance(rss_rules, dict):
+        for name, value in rss_rules.items():
+            if not isinstance(value, dict):
+                continue
+            save_path = value.get("savePath") or value.get("save_path") or ""
+            assigned_category = value.get("assignedCategory") or value.get("category") or ""
+            relevant = (
+                str(name).casefold() in {key, "hnime"}
+                or str(assigned_category).casefold() in {key, "hnime"}
+                or _path_under_roots(save_path, roots)
+            )
+            if relevant:
+                rule_rows.append({
+                    "name": name,
+                    "enabled": value.get("enabled"),
+                    "assigned_category": assigned_category,
+                    "save_path": save_path,
+                    "add_paused": value.get("addPaused"),
+                    "use_regex": value.get("useRegex"),
+                })
+
+    feed_rows = []
+
+    def walk_feeds(node: Any, parents: tuple[str, ...] = ()) -> None:
+        if not isinstance(node, dict):
+            return
+        entries = node.get("feeds", node)
+        if isinstance(entries, dict):
+            for key_name, value in entries.items():
+                if not isinstance(value, dict):
+                    continue
+                name = str(value.get("name") or key_name)
+                path = (*parents, name)
+                if any(term in "/".join(path).casefold() for term in (key, "hnime")):
+                    feed_rows.append({
+                        "name": name,
+                        "path": list(path),
+                        "is_folder": value.get("isFolder"),
+                    })
+                children = value.get("children")
+                if children:
+                    walk_feeds(children, path)
+
+    walk_feeds(rss_feeds)
+
+    return {
+        "collection": collection,
+        "roots": [str(root) for root in roots],
+        "categories": category_rows,
+        "torrent_summary": {
+            "matched": len(matched_torrents),
+            "completed": len(completed_rows),
+            "active_or_incomplete": len(matched_torrents) - len(completed_rows),
+            "by_state": state_counts,
+            "by_save_path": path_counts,
+        },
+        "completed_torrents": completed_rows,
+        "rss_rules": rule_rows,
+        "rss_feeds": feed_rows,
+    }
+
+
+def inspect_hnime_collection(client: Any, collection: str, roots: list[Path]) -> dict[str, Any]:
+    sorter.preflight_media_paths(roots, False)
+    categories = client.json("/api/v2/torrents/categories")
+    rss_rules = client.json("/api/v2/rss/rules")
+    rss_feeds = client.json("/api/v2/rss/items", {"withData": "false"})
+    info_rows = client.info()
+    summary = summarize_hnime_inspection(
+        categories, info_rows, rss_rules, rss_feeds, collection, roots,
+    )
+    by_hash = {str(row.get("hash") or "").casefold(): row for row in info_rows}
+    for row in summary["completed_torrents"]:
+        torrent_hash = str(row.get("hash") or "").casefold()
+        row["files"] = [
+            {"name": file_row.get("name"), "size": file_row.get("size"), "priority": file_row.get("priority")}
+            for file_row in client.files(torrent_hash)
+        ] if torrent_hash in by_hash else []
+    return summary
+
+
+def set_category_save_path(
+    client: Any,
+    category: str,
+    expected_current: str,
+    destination: Path,
+) -> dict[str, Any]:
+    category = category.strip()
+    destination = Path(destination)
+    if not category or not destination.is_absolute() or destination == Path("/"):
+        raise ValueError("a category and an absolute destination directory are required")
+    categories = client.json("/api/v2/torrents/categories")
+    if not isinstance(categories, dict) or category not in categories:
+        raise ValueError(f"qBittorrent category {category!r} does not exist")
+    row = categories[category] if isinstance(categories[category], dict) else {}
+    current = str(row.get("savePath") or row.get("save_path") or "")
+    target = str(destination)
+    if current == target:
+        return {"category": category, "changed": False, "previous": current, "save_path": target}
+    if current != expected_current:
+        raise ValueError(
+            f"qBittorrent category {category!r} save path does not match the reviewed value"
+        )
+    client.request("POST", "/api/v2/torrents/editCategory", {
+        "category": category,
+        "savePath": target,
+    })
+    updated = client.json("/api/v2/torrents/categories")
+    if not isinstance(updated, dict) or category not in updated:
+        raise sorter.QbtError(f"qBittorrent category {category!r} disappeared after update")
+    updated_row = updated[category] if isinstance(updated[category], dict) else {}
+    confirmed = str(updated_row.get("savePath") or updated_row.get("save_path") or "")
+    if confirmed != target:
+        raise sorter.QbtError(f"qBittorrent did not confirm category {category!r} save path")
+    return {"category": category, "changed": True, "previous": current, "save_path": target}
+
+
 def rank_results(rows: list[dict[str, Any]], pattern: str) -> list[dict[str, Any]]:
     unique: dict[tuple[str, str], dict[str, Any]] = {}
     for row in rows:
@@ -563,6 +755,18 @@ def remove_empty_metadata_torrent(
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 5 and argv[1] == "inspect-collection":
+        try:
+            roots = [Path(argv[3]), Path(argv[4])]
+            if any(not root.is_absolute() for root in roots):
+                raise ValueError("collection roots must be absolute paths")
+            client = sorter.QbtClient()
+            result = inspect_hnime_collection(client, argv[2], roots)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        except (sorter.QbtError, OSError, ValueError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
     if len(argv) >= 3 and argv[1] == "search":
         try:
             client = sorter.QbtClient()
@@ -626,6 +830,17 @@ def main(argv: list[str]) -> int:
         except (sorter.QbtError, OSError, ValueError, TimeoutError, KeyError) as exc:
             print(str(exc), file=sys.stderr)
             return 1
+    if len(argv) == 5 and argv[1] == "set-category-path":
+        try:
+            destination = Path(argv[4])
+            sorter.preflight_media_paths([destination], True)
+            client = sorter.QbtClient()
+            result = set_category_save_path(client, argv[2], argv[3], destination)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        except (sorter.QbtError, OSError, ValueError, TimeoutError, KeyError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
     if len(argv) == 5 and argv[1] == "detach-completed-keep-files":
         try:
             client = sorter.QbtClient()
@@ -670,9 +885,11 @@ def main(argv: list[str]) -> int:
         except (sorter.QbtError, OSError, ValueError, TimeoutError, KeyError) as exc:
             print(str(exc), file=sys.stderr)
             return 1
-    print("usage: qbt_search_queue.py search TITLE | queue SEARCH_ID RESULT_INDEX DESTINATION | "
+    print("usage: qbt_search_queue.py inspect-collection CATEGORY ROOT OLD_ROOT | "
+          "search TITLE | queue SEARCH_ID RESULT_INDEX DESTINATION | "
           "queue-selected SEARCH_ID RESULT_INDEX DESTINATION KEEP_TOKEN EXPECTED_COUNT | "
           "release-metadata-limit HASH | move-selected HASH[,HASH...] SOURCE DESTINATION | "
+          "set-category-path CATEGORY EXPECTED_CURRENT DESTINATION | "
           "detach-completed-keep-files HASH ABSOLUTE_FILE_PATH EXPECTED_SIZE | "
           "remove-empty-metadata HASH EXACT_NAME ABSOLUTE_SAVE_PATH | "
           "remove-verified-duplicate HASH SOURCE SOURCE_SIZE KEEPER KEEPER_SIZE confirmed | "
