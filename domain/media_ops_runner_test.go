@@ -210,6 +210,125 @@ func TestStartMediaOpsHnimeSortPersistsHeldPlanWithoutApplying(t *testing.T) {
 	}
 }
 
+func TestStartMediaOpsHnimeSortReplansAtSafeItemBoundary(t *testing.T) {
+	root := t.TempDir()
+	sorterDir := filepath.Join(root, "scripts", "media-sort")
+	if err := os.MkdirAll(sorterDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sorterDir, "sort_finished_qbt_current.py"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	planMarker := filepath.Join(root, "first-plan-done")
+	applyMarker := filepath.Join(root, "first-apply-started")
+	releaseMarker := filepath.Join(root, "release-first-apply")
+	applyCount := filepath.Join(root, "apply-count")
+	canonical := "/media/kyz/sshflashtor/_hnime"
+	firstHash := strings.Repeat("1", 40)
+	staleHash := strings.Repeat("2", 40)
+	freshHash := strings.Repeat("3", 40)
+
+	planItem := func(hash, id, title, file string) map[string]any {
+		return map[string]any{
+			"id": id, "title": title, "state": "pending", "reason": "fixture plan",
+			"sourcePath":       canonical + "/" + file,
+			"destinationPath":  canonical + "/Harem Camp [8Ew0]/" + file,
+			"destinationScope": canonical, "category": "Hnime", "sizeBytes": 10,
+			"payload": map[string]any{"qbt_hash": hash, "detach_after_move": false},
+		}
+	}
+	firstPlan, err := json.Marshal(map[string]any{"items": []any{
+		planItem(firstHash, strings.Repeat("a", 64), "First item", "first.mkv"),
+		planItem(staleHash, strings.Repeat("b", 64), "Stale second item", "stale.mkv"),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshPlan, err := json.Marshal(map[string]any{"items": []any{
+		planItem(freshHash, strings.Repeat("c", 64), "Fresh item", "fresh.mkv"),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstReceipt, err := json.Marshal(mediaops.HnimeApplyResult{
+		Hash: firstHash, SourcePath: canonical + "/first.mkv", DestinationScope: canonical,
+		Detail: "first fixture item verified",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshReceipt, err := json.Marshal(mediaops.HnimeApplyResult{
+		Hash: freshHash, SourcePath: canonical + "/fresh.mkv", DestinationScope: canonical,
+		Detail: "fresh fixture item verified",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	makefile := "media-sort-hnime-plan:\n" +
+		"\t@if test -e '" + planMarker + "'; then printf '%s\\n' '" + string(freshPlan) + "'; else printf '%s\\n' '" + string(firstPlan) + "'; touch '" + planMarker + "'; fi\n" +
+		"media-sort-hnime-apply-item:\n" +
+		"\t@count=$$(wc -c < '" + applyCount + "' 2>/dev/null || printf 0); printf x >> '" + applyCount + "'; " +
+		"if test $$count -eq 0; then touch '" + applyMarker + "'; while test ! -e '" + releaseMarker + "'; do sleep 0.01; done; printf '%s\\n' '" + string(firstReceipt) + "'; " +
+		"elif test $$count -eq 1; then printf '%s\\n' '" + string(freshReceipt) + "'; else exit 8; fi\n"
+	if err := os.WriteFile(filepath.Join(root, "Makefile"), []byte(makefile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	d := New(conf.Config{MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite"), MediaOpsWorkflowDir: root})
+	started, err := d.StartMediaOpsHnimeSort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(applyMarker); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(applyMarker); err != nil {
+		t.Fatalf("first Hnime apply did not start: %v", err)
+	}
+	requested, err := d.RequestMediaOpsHnimeReplan(started.Run.ID)
+	if err != nil || !requested.Run.ReplanRequested {
+		t.Fatalf("replan request = %+v, %v", requested.Run, err)
+	}
+	if err := os.WriteFile(releaseMarker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	old := waitMediaOpsRun(t, d, started.Run.ID)
+	if old.Run.Status != "partial" || old.Run.Verified != 1 || old.Run.Superseded != 1 || old.Run.Pending != 0 || old.Run.Failed != 0 || old.Run.ReplanRequested {
+		t.Fatalf("old run did not finish at the safe boundary: %+v items=%+v", old.Run, old.Items)
+	}
+	oldStates := map[string]string{}
+	for _, item := range old.Items {
+		oldStates[item.ID] = item.State
+	}
+	if oldStates[strings.Repeat("a", 64)] != "verified" || oldStates[strings.Repeat("b", 64)] != "superseded" {
+		t.Fatalf("old item states = %#v, want verified first item and superseded stale item", oldStates)
+	}
+
+	var freshRun mediaops.Run
+	for _, run := range old.Runs {
+		if run.ID != started.Run.ID && run.Task == mediaOpsHnimeTask {
+			freshRun = run
+			break
+		}
+	}
+	if freshRun.ID == "" {
+		t.Fatalf("fresh Hnime run missing after replan: %+v", old.Runs)
+	}
+	fresh := waitMediaOpsRun(t, d, freshRun.ID)
+	if fresh.Run.Status != "completed" || fresh.Run.Verified != 1 || fresh.Run.Failed != 0 || len(fresh.Items) != 1 || fresh.Items[0].ID != strings.Repeat("c", 64) {
+		t.Fatalf("fresh plan did not run independently: %+v items=%+v", fresh.Run, fresh.Items)
+	}
+	count, err := os.ReadFile(applyCount)
+	if err != nil || len(count) != 2 {
+		t.Fatalf("apply count = %d bytes, err=%v; want exactly active+fresh items", len(count), err)
+	}
+}
+
 func waitMediaOpsRun(t *testing.T, d *Domain, runID string) mediaops.Snapshot {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

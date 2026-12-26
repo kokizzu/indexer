@@ -83,6 +83,17 @@ func (d *Domain) StartMediaOpsHnimeSort() (mediaops.Snapshot, error) {
 	return store.SnapshotForRun(run.ID)
 }
 
+func (d *Domain) RequestMediaOpsHnimeReplan(runID string) (mediaops.Snapshot, error) {
+	store, err := d.mediaOpsStore()
+	if err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	if _, err := store.RequestHnimeReplan(runID); err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	return store.SnapshotForRun(runID)
+}
+
 func (d *Domain) StartMediaOpsIndexSync() (mediaops.Snapshot, error) {
 	store, err := d.mediaOpsStore()
 	if err != nil {
@@ -542,6 +553,12 @@ func (d *Domain) runMediaOpsHnimeSort(ctx context.Context, workflow mediaops.Wor
 		d.finishMediaOpsRun(store, runID, "failed", "applying", "Could not load durable Hnime items", err.Error())
 		return
 	}
+	if replanned, err := d.completeRequestedHnimeReplan(store, runID); err != nil {
+		d.finishMediaOpsRun(store, runID, "failed", "replanned", "Could not safely replace the Hnime plan", err.Error())
+		return
+	} else if replanned {
+		return
+	}
 	sort.SliceStable(items, func(left, right int) bool {
 		if items[left].SizeBytes != items[right].SizeBytes {
 			return items[left].SizeBytes < items[right].SizeBytes
@@ -551,6 +568,12 @@ func (d *Domain) runMediaOpsHnimeSort(ctx context.Context, workflow mediaops.Wor
 	var failures []string
 	moved := 0
 	for index, item := range items {
+		if replanned, err := d.completeRequestedHnimeReplan(store, runID); err != nil {
+			d.finishMediaOpsRun(store, runID, "failed", "replanned", "Could not safely replace the Hnime plan", err.Error())
+			return
+		} else if replanned {
+			return
+		}
 		if err := ctx.Err(); err != nil {
 			_ = store.UpdateItem(runID, item.ID, "pending", "", "")
 			failures = append(failures, "Hnime run stopped and will resume: "+err.Error())
@@ -620,6 +643,12 @@ func (d *Domain) runMediaOpsHnimeSort(ctx context.Context, workflow mediaops.Wor
 			}
 		}
 	}
+	if replanned, err := d.completeRequestedHnimeReplan(store, runID); err != nil {
+		d.finishMediaOpsRun(store, runID, "failed", "replanned", "Could not safely replace the Hnime plan", err.Error())
+		return
+	} else if replanned {
+		return
+	}
 
 	if moved > 0 {
 		if _, err := d.StartMediaOpsIndexSync(); err != nil {
@@ -638,6 +667,26 @@ func (d *Domain) runMediaOpsHnimeSort(ctx context.Context, workflow mediaops.Wor
 	d.finishMediaOpsRun(store, runID, status, "completed", fmt.Sprintf(
 		"Hnime organization finished: %d moved, %d verified, %d held, %d failed", snapshot.Run.Moved, snapshot.Run.Verified, snapshot.Run.Held, snapshot.Run.Failed,
 	), strings.Join(uniqueStrings(failures), "; "))
+}
+
+func (d *Domain) completeRequestedHnimeReplan(store *mediaops.Store, runID string) (bool, error) {
+	requested, err := store.HnimeReplanRequested(runID)
+	if err != nil || !requested {
+		return false, err
+	}
+	nextRunID, err := newMediaOpsRunID("hnime-sort")
+	if err != nil {
+		return false, err
+	}
+	completed, superseded, err := store.CompleteHnimeReplan(runID, nextRunID)
+	if err != nil || !completed {
+		return completed, err
+	}
+	log.Printf("media-ops Hnime replan: run=%s superseded=%d next=%s", runID, superseded, nextRunID)
+	if _, err := d.StartMediaOpsIndexSync(); err != nil {
+		log.Printf("media-ops Hnime replan: ClickHouse sync enqueue for prior receipts: %v", err)
+	}
+	return true, nil
 }
 
 func mediaOpsFFmpegProgress(line string) (float64, float64) {

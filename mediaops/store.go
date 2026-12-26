@@ -22,33 +22,36 @@ import (
 var schema string
 
 const timeLayout = time.RFC3339Nano
+const runSelectColumns = "id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at, replan_requested"
 
 type Store struct {
 	db *sql.DB
 }
 
 type Run struct {
-	ID          string    `json:"id"`
-	Task        string    `json:"task"`
-	QueueName   string    `json:"queueName"`
-	Priority    int       `json:"priority"`
-	Status      string    `json:"status"`
-	Phase       string    `json:"phase"`
-	CurrentItem string    `json:"currentItem"`
-	Activity    string    `json:"activity"`
-	LastError   string    `json:"lastError,omitempty"`
-	StartedAt   time.Time `json:"startedAt"`
-	ClaimedAt   time.Time `json:"claimedAt,omitempty"`
-	FinishedAt  time.Time `json:"finishedAt,omitempty"`
-	UpdatedAt   time.Time `json:"updatedAt"`
-	Total       int       `json:"total"`
-	Pending     int       `json:"pending"`
-	Running     int       `json:"running"`
-	Moved       int       `json:"moved"`
-	Deleted     int       `json:"deleted"`
-	Verified    int       `json:"verified"`
-	Held        int       `json:"held"`
-	Failed      int       `json:"failed"`
+	ID              string    `json:"id"`
+	Task            string    `json:"task"`
+	QueueName       string    `json:"queueName"`
+	Priority        int       `json:"priority"`
+	Status          string    `json:"status"`
+	Phase           string    `json:"phase"`
+	CurrentItem     string    `json:"currentItem"`
+	Activity        string    `json:"activity"`
+	LastError       string    `json:"lastError,omitempty"`
+	ReplanRequested bool      `json:"replanRequested"`
+	StartedAt       time.Time `json:"startedAt"`
+	ClaimedAt       time.Time `json:"claimedAt,omitempty"`
+	FinishedAt      time.Time `json:"finishedAt,omitempty"`
+	UpdatedAt       time.Time `json:"updatedAt"`
+	Total           int       `json:"total"`
+	Pending         int       `json:"pending"`
+	Running         int       `json:"running"`
+	Moved           int       `json:"moved"`
+	Deleted         int       `json:"deleted"`
+	Verified        int       `json:"verified"`
+	Held            int       `json:"held"`
+	Failed          int       `json:"failed"`
+	Superseded      int       `json:"superseded"`
 }
 
 type PlanItem struct {
@@ -234,7 +237,7 @@ func ensureItemColumns(db *sql.DB) error {
 	}
 	for _, statement := range []string{
 		`UPDATE media_ops_items SET queue_name=COALESCE((SELECT queue_name FROM media_ops_runs WHERE id=media_ops_items.run_id), 'default') WHERE queue_name=''`,
-		`UPDATE media_ops_items SET finished_at=updated_at WHERE finished_at='' AND state IN ('moved','deleted','done','verified','held','failed')`,
+		`UPDATE media_ops_items SET finished_at=updated_at WHERE finished_at='' AND state IN ('moved','deleted','done','verified','held','failed','superseded')`,
 		`CREATE INDEX IF NOT EXISTS media_ops_items_queue_state ON media_ops_items(queue_name, state)`,
 		`CREATE INDEX IF NOT EXISTS media_ops_items_queue_finished ON media_ops_items(queue_name, finished_at)`,
 		`CREATE INDEX IF NOT EXISTS media_ops_items_queue_elapsed ON media_ops_items(queue_name, elapsed_ms)`,
@@ -297,14 +300,15 @@ func ensureRunColumns(db *sql.DB) error {
 		return err
 	}
 	for name, declaration := range map[string]string{
-		"phase":        "TEXT NOT NULL DEFAULT ''",
-		"current_item": "TEXT NOT NULL DEFAULT ''",
-		"activity":     "TEXT NOT NULL DEFAULT ''",
-		"last_error":   "TEXT NOT NULL DEFAULT ''",
-		"queue_name":   "TEXT NOT NULL DEFAULT 'default'",
-		"priority":     "INTEGER NOT NULL DEFAULT 0",
-		"claimed_at":   "TEXT NOT NULL DEFAULT ''",
-		"finished_at":  "TEXT NOT NULL DEFAULT ''",
+		"phase":            "TEXT NOT NULL DEFAULT ''",
+		"current_item":     "TEXT NOT NULL DEFAULT ''",
+		"activity":         "TEXT NOT NULL DEFAULT ''",
+		"last_error":       "TEXT NOT NULL DEFAULT ''",
+		"queue_name":       "TEXT NOT NULL DEFAULT 'default'",
+		"priority":         "INTEGER NOT NULL DEFAULT 0",
+		"claimed_at":       "TEXT NOT NULL DEFAULT ''",
+		"finished_at":      "TEXT NOT NULL DEFAULT ''",
+		"replan_requested": "INTEGER NOT NULL DEFAULT 0",
 	} {
 		if columns[name] {
 			continue
@@ -428,8 +432,8 @@ ON CONFLICT(run_id, item_id) DO UPDATE SET
  payload_sha256=CASE WHEN length(excluded.payload_zlib)>0 THEN excluded.payload_sha256 ELSE media_ops_items.payload_sha256 END,
  queue_name=excluded.queue_name,
  activity=CASE WHEN media_ops_items.state='running' THEN media_ops_items.activity ELSE excluded.activity END,
- state=CASE WHEN media_ops_items.state IN ('moved','deleted','done','verified') THEN media_ops_items.state ELSE excluded.state END,
- finished_at=CASE WHEN media_ops_items.state IN ('moved','deleted','done','verified') THEN media_ops_items.finished_at ELSE excluded.finished_at END,
+ state=CASE WHEN media_ops_items.state IN ('moved','deleted','done','verified','superseded') THEN media_ops_items.state ELSE excluded.state END,
+ finished_at=CASE WHEN media_ops_items.state IN ('moved','deleted','done','verified','superseded') THEN media_ops_items.finished_at ELSE excluded.finished_at END,
 	 updated_at=excluded.updated_at`, runID, item.ID, item.Title, item.State, item.SourcePath, item.DestinationPath, item.DestinationScope, item.Category, item.SizeBytes, item.FileModifiedAt, payloadZlib, payloadSHA256, queueName, item.Activity, finishedAt, item.Reason, item.Error, now, now)
 	return err
 }
@@ -483,7 +487,7 @@ func decompressPlanItemPayload(compressed []byte, checksum string) ([]byte, erro
 
 func isTerminalItemState(state string) bool {
 	switch state {
-	case "moved", "deleted", "done", "verified", "held", "failed":
+	case "moved", "deleted", "done", "verified", "held", "failed", "superseded":
 		return true
 	default:
 		return false
@@ -545,7 +549,7 @@ func (s *Store) EnqueueRunUnique(run Run) (Run, bool, error) {
 		return Run{}, false, err
 	}
 	defer tx.Rollback()
-	existing, err := scanRun(tx.QueryRow(`SELECT id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at
+	existing, err := scanRun(tx.QueryRow(`SELECT `+runSelectColumns+`
 FROM media_ops_runs WHERE queue_name=? AND task=? AND status IN ('queued','running') ORDER BY started_at, id LIMIT 1`, run.QueueName, run.Task))
 	if err == nil {
 		if err := tx.Commit(); err != nil {
@@ -587,7 +591,7 @@ func (s *Store) EnqueueRunWithItemsUnique(run Run, items []PlanItem) (Run, bool,
 		return Run{}, false, err
 	}
 	defer tx.Rollback()
-	existing, err := scanRun(tx.QueryRow(`SELECT id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at
+	existing, err := scanRun(tx.QueryRow(`SELECT `+runSelectColumns+`
 FROM media_ops_runs WHERE queue_name=? AND task=? AND status IN ('queued','running') ORDER BY started_at, id LIMIT 1`, run.QueueName, run.Task))
 	if err == nil {
 		if err := tx.Commit(); err != nil {
@@ -628,7 +632,7 @@ func (s *Store) ResumeInterruptedRun(queueName, task string) (Run, bool, error) 
 		return Run{}, false, err
 	}
 	defer tx.Rollback()
-	active, err := scanRun(tx.QueryRow(`SELECT id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at
+	active, err := scanRun(tx.QueryRow(`SELECT `+runSelectColumns+`
 FROM media_ops_runs WHERE queue_name=? AND task=? AND status IN ('queued','running') ORDER BY started_at, id LIMIT 1`, queueName, task))
 	if err == nil {
 		if err := tx.Commit(); err != nil {
@@ -639,7 +643,7 @@ FROM media_ops_runs WHERE queue_name=? AND task=? AND status IN ('queued','runni
 	if !errors.Is(err, sql.ErrNoRows) {
 		return Run{}, false, err
 	}
-	interrupted, err := scanRun(tx.QueryRow(`SELECT id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at
+	interrupted, err := scanRun(tx.QueryRow(`SELECT `+runSelectColumns+`
 FROM media_ops_runs WHERE queue_name=? AND task=? AND status='interrupted' ORDER BY updated_at DESC, id LIMIT 1`, queueName, task))
 	if errors.Is(err, sql.ErrNoRows) {
 		if err := tx.Commit(); err != nil {
@@ -681,7 +685,7 @@ func (s *Store) RequeueInterruptedRun(queueName, task, runID string) (Run, bool,
 		return Run{}, false, err
 	}
 	defer tx.Rollback()
-	active, err := scanRun(tx.QueryRow(`SELECT id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at
+	active, err := scanRun(tx.QueryRow(`SELECT `+runSelectColumns+`
 FROM media_ops_runs WHERE queue_name=? AND task=? AND status IN ('queued','running') ORDER BY started_at, id LIMIT 1`, queueName, task))
 	if err == nil {
 		if err := tx.Commit(); err != nil {
@@ -756,7 +760,7 @@ ORDER BY priority DESC, started_at, id LIMIT 1`, queueName).Scan(&runID)
 	if changed != 1 {
 		return Run{}, false, nil
 	}
-	run, err := scanRun(tx.QueryRow(`SELECT id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at FROM media_ops_runs WHERE id=?`, runID))
+	run, err := scanRun(tx.QueryRow(`SELECT `+runSelectColumns+` FROM media_ops_runs WHERE id=?`, runID))
 	if err != nil {
 		return Run{}, false, err
 	}
@@ -778,7 +782,7 @@ func (s *Store) HasQueuedRuns(queueName string) (bool, error) {
 func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var run Run
 	var startedAt, claimedAt, finishedAt, updatedAt string
-	if err := row.Scan(&run.ID, &run.Task, &run.QueueName, &run.Priority, &run.Status, &run.Phase, &run.CurrentItem, &run.Activity, &run.LastError, &startedAt, &claimedAt, &finishedAt, &updatedAt); err != nil {
+	if err := row.Scan(&run.ID, &run.Task, &run.QueueName, &run.Priority, &run.Status, &run.Phase, &run.CurrentItem, &run.Activity, &run.LastError, &startedAt, &claimedAt, &finishedAt, &updatedAt, &run.ReplanRequested); err != nil {
 		return Run{}, err
 	}
 	run.StartedAt = mustParseTime(startedAt)
@@ -840,6 +844,118 @@ finished_at=CASE WHEN ?='' THEN finished_at ELSE ? END, updated_at=? WHERE id=?`
 		return err
 	}
 	return tx.Commit()
+}
+
+func (s *Store) RequestHnimeReplan(runID string) (bool, error) {
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return false, errors.New("Hnime run id is required")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var task, queueName, status string
+	var requested bool
+	if err := tx.QueryRow(`SELECT task, queue_name, status, replan_requested FROM media_ops_runs WHERE id=?`, runID).Scan(&task, &queueName, &status, &requested); err != nil {
+		return false, err
+	}
+	if task != "hnime-collection-sort" || normalizeQueueName(queueName) != "qbt-sort" {
+		return false, errors.New("run is not an Hnime qB sort run")
+	}
+	if status != "running" {
+		return false, fmt.Errorf("Hnime run is not applying: status=%s", status)
+	}
+	if requested {
+		if err := tx.Commit(); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	now := time.Now().UTC().Format(timeLayout)
+	result, err := tx.Exec(`UPDATE media_ops_runs SET replan_requested=1, updated_at=? WHERE id=? AND status='running'`, now, runID)
+	if err != nil {
+		return false, err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if changed != 1 {
+		return false, errors.New("Hnime run changed before replan request was recorded")
+	}
+	return true, tx.Commit()
+}
+
+func (s *Store) HnimeReplanRequested(runID string) (bool, error) {
+	var requested bool
+	err := s.db.QueryRow(`SELECT replan_requested FROM media_ops_runs WHERE id=? AND task='hnime-collection-sort' AND queue_name='qbt-sort'`, strings.TrimSpace(runID)).Scan(&requested)
+	return requested, err
+}
+
+func (s *Store) CompleteHnimeReplan(runID, nextRunID string) (bool, int, error) {
+	runID, nextRunID = strings.TrimSpace(runID), strings.TrimSpace(nextRunID)
+	if runID == "" || nextRunID == "" || runID == nextRunID {
+		return false, 0, errors.New("distinct current and next Hnime run ids are required")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, 0, err
+	}
+	defer tx.Rollback()
+	run, err := scanRun(tx.QueryRow(`SELECT `+runSelectColumns+` FROM media_ops_runs WHERE id=?`, runID))
+	if err != nil {
+		return false, 0, err
+	}
+	if run.Task != "hnime-collection-sort" || run.QueueName != "qbt-sort" || run.Status != "running" {
+		return false, 0, errors.New("Hnime run changed before replan could reach its safe boundary")
+	}
+	if !run.ReplanRequested {
+		if err := tx.Commit(); err != nil {
+			return false, 0, err
+		}
+		return false, 0, nil
+	}
+	var activeItems int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM media_ops_items WHERE run_id=? AND state='running'`, runID).Scan(&activeItems); err != nil {
+		return false, 0, err
+	}
+	if activeItems != 0 {
+		return false, 0, fmt.Errorf("cannot replan while %d Hnime item(s) are applying", activeItems)
+	}
+	now := time.Now().UTC().Format(timeLayout)
+	result, err := tx.Exec(`UPDATE media_ops_items SET state='superseded', activity='', finished_at=?, updated_at=?
+WHERE run_id=? AND state='pending'`, now, now, runID)
+	if err != nil {
+		return false, 0, err
+	}
+	superseded64, err := result.RowsAffected()
+	if err != nil {
+		return false, 0, err
+	}
+	superseded := int(superseded64)
+	activity := fmt.Sprintf("Replan requested; %d unapplied item(s) superseded and fresh qB/filesystem planning queued", superseded)
+	if _, err := tx.Exec(`UPDATE media_ops_runs SET status='partial', phase='replanned', current_item='', activity=?, last_error='', replan_requested=0, finished_at=?, updated_at=? WHERE id=? AND status='running'`, activity, now, now, runID); err != nil {
+		return false, 0, err
+	}
+	run.Status, run.Phase, run.CurrentItem, run.Activity = "partial", "replanned", "", activity
+	run.ReplanRequested, run.FinishedAt, run.UpdatedAt = false, mustParseTime(now), mustParseTime(now)
+	if err := recordRunStepTx(tx, run, now); err != nil {
+		return false, 0, err
+	}
+	fresh := Run{ID: nextRunID, Task: run.Task, QueueName: run.QueueName, Priority: run.Priority, Status: "queued", Phase: "queued", Activity: "Waiting to rebuild Hnime plan from current qB and filesystem state", StartedAt: mustParseTime(now), UpdatedAt: mustParseTime(now)}
+	if _, err := tx.Exec(`INSERT INTO media_ops_runs(id, task, queue_name, priority, status, phase, current_item, activity, last_error, replan_requested, started_at, claimed_at, finished_at, updated_at)
+VALUES(?, ?, ?, ?, 'queued', 'queued', '', ?, '', 0, ?, '', '', ?)`, fresh.ID, fresh.Task, fresh.QueueName, fresh.Priority, fresh.Activity, now, now); err != nil {
+		return false, 0, fmt.Errorf("enqueue fresh Hnime plan: %w", err)
+	}
+	if err := recordRunStepTx(tx, fresh, now); err != nil {
+		return false, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, 0, err
+	}
+	return true, superseded, nil
 }
 
 func (s *Store) UpdateItem(runID, itemID, state, reason, itemError string) error {
@@ -1156,11 +1272,11 @@ func (s *Store) Snapshot() (Snapshot, error) {
 
 func (s *Store) SnapshotForRun(runID string) (Snapshot, error) {
 	out := Snapshot{Items: []PlanItem{}, Runs: []Run{}, Queues: []QueueStatus{}, Steps: []RunStep{}}
-	query := `SELECT id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at
+	query := `SELECT ` + runSelectColumns + `
 FROM media_ops_runs ORDER BY updated_at DESC LIMIT 1`
 	args := []any{}
 	if strings.TrimSpace(runID) != "" {
-		query = `SELECT id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at
+		query = `SELECT ` + runSelectColumns + `
 FROM media_ops_runs WHERE id=?`
 		args = append(args, strings.TrimSpace(runID))
 	}
@@ -1172,7 +1288,7 @@ FROM media_ops_runs WHERE id=?`
 	} else {
 		out.Run = latest
 	}
-	rows, err := s.db.Query(`SELECT id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at
+	rows, err := s.db.Query(`SELECT ` + runSelectColumns + `
 FROM media_ops_runs ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, updated_at DESC LIMIT 50`)
 	if err != nil {
 		return out, err
@@ -1294,8 +1410,8 @@ func (s *Store) populateRunCounts(run *Run) error {
 	if run.ID == "" {
 		return nil
 	}
-	return s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(state='pending'),0), COALESCE(SUM(state='running'),0), COALESCE(SUM(state='moved'),0), COALESCE(SUM(state='deleted'),0), COALESCE(SUM(state='verified'),0), COALESCE(SUM(state='held'),0), COALESCE(SUM(state='failed'),0)
-FROM media_ops_items WHERE run_id=?`, run.ID).Scan(&run.Total, &run.Pending, &run.Running, &run.Moved, &run.Deleted, &run.Verified, &run.Held, &run.Failed)
+	return s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(state='pending'),0), COALESCE(SUM(state='running'),0), COALESCE(SUM(state='moved'),0), COALESCE(SUM(state='deleted'),0), COALESCE(SUM(state='verified'),0), COALESCE(SUM(state='held'),0), COALESCE(SUM(state='failed'),0), COALESCE(SUM(state='superseded'),0)
+FROM media_ops_items WHERE run_id=?`, run.ID).Scan(&run.Total, &run.Pending, &run.Running, &run.Moved, &run.Deleted, &run.Verified, &run.Held, &run.Failed, &run.Superseded)
 }
 
 func (s *Store) populateQueueStats(queue *QueueStatus) error {

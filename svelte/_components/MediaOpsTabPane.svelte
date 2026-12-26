@@ -12,6 +12,7 @@
   let refreshing = false;
   let starting = false;
   let hnimeStarting = false;
+  let hnimeReplanning = false;
   let integrityStarting = false;
   let selectedRunId = '';
   let runDetailsLoading = false;
@@ -99,6 +100,29 @@
     }
   }
 
+  async function replanHnime() {
+    if (hnimeReplanning || !activeHnimeRun || activeHnimeRun.replanRequested) return;
+    hnimeReplanning = true;
+    try {
+      const response = await fetch('/api/media-ops/hnime/replan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ runId: activeHnimeRun.id })
+      });
+      const body = await response.text();
+      const data = body ? JSON.parse(body) : {};
+      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+      snapshot = data;
+      selectedRunId = String(data.run?.id || activeHnimeRun.id);
+      error = '';
+    } catch (err) {
+      error = String(err?.message || err);
+    } finally {
+      hnimeReplanning = false;
+      if ($activeTab === 'mediaOps') refresh();
+    }
+  }
+
   async function startIntegrityCheck() {
     if (integrityStarting || integrityActiveRun) return;
     integrityStarting = true;
@@ -172,6 +196,7 @@
   $: steps = snapshot?.steps || [];
   $: activeRuns = runs.filter((recent) => recent.status === 'running' || recent.status === 'queued');
   $: activeSortRun = activeRuns.find((recent) => recent.queueName === 'qbt-sort');
+  $: activeHnimeRun = activeRuns.find((recent) => recent.task === 'hnime-collection-sort' && recent.status === 'running');
   $: integrityActiveRun = activeRuns.find((recent) => recent.queueName === 'integrity-check');
   $: qbtActive = Boolean(activeSortRun);
   $: run = activeSortRun || runs.find((recent) => recent.queueName === 'qbt-sort') || snapshot?.run || {};
@@ -180,7 +205,7 @@
   $: viewRun = selectedRun || run;
   $: items = snapshot?.items || [];
   $: verified = Number(viewRun.verified || 0);
-  $: processed = verified + Number(viewRun.moved || 0) + Number(viewRun.deleted || 0) + Number(viewRun.held || 0) + Number(viewRun.failed || 0);
+  $: processed = verified + Number(viewRun.moved || 0) + Number(viewRun.deleted || 0) + Number(viewRun.held || 0) + Number(viewRun.failed || 0) + Number(viewRun.superseded || 0);
   $: percent = Number(viewRun.total || 0) ? Math.min(100, processed * 100 / Number(viewRun.total)) : 0;
   $: phase = viewRun.phase || viewRun.status || 'idle';
   $: activeStep = steps.find((step) => !isFinishedStep(step)) || null;
@@ -264,6 +289,9 @@
     <div class="mediaOpsActions">
       <button class="startButton" onclick={startSort} disabled={starting || qbtActive}>{starting ? 'Starting…' : qbtActive ? activeSortRun.status === 'queued' ? 'Sort queued' : 'Sort running' : 'Start sort'}</button>
       <button class="startButton" onclick={startHnimeSort} disabled={hnimeStarting || qbtActive} title={qbtActive ? 'A qB sorting run is already queued or running' : 'Organize Hnime downloads'}>{hnimeStarting ? 'Starting Hnime organization…' : qbtActive ? activeSortRun.status === 'queued' ? 'qB sort queued' : 'qB sort running' : 'Organize Hnime'}</button>
+      {#if activeHnimeRun}
+        <button class="startButton" onclick={replanHnime} disabled={hnimeReplanning || activeHnimeRun.replanRequested} title="Finish the current qB item, then rebuild the unapplied Hnime plan from live state">{hnimeReplanning ? 'Requesting replan…' : activeHnimeRun.replanRequested ? 'Replan requested…' : 'Replan Hnime'}</button>
+      {/if}
       <button class="startButton" onclick={startIntegrityCheck} disabled={integrityStarting || Boolean(integrityActiveRun)}>{integrityStarting ? 'Queueing check…' : integrityActiveRun ? integrityActiveRun.status === 'queued' ? 'Video check queued' : 'Video check running' : 'Check videos'}</button>
       <button class="refreshButton" onclick={() => refresh()} disabled={refreshing} aria-label="Refresh progress" title="Refresh progress">↻</button>
     </div>
@@ -312,6 +340,7 @@
     <div><span>Pending</span><strong>{viewRun.pending || 0}</strong></div>
     <div><span>Held</span><strong>{viewRun.held || 0}</strong></div>
     <div><span>Failed</span><strong>{viewRun.failed || 0}</strong></div>
+    <div><span>Superseded</span><strong>{viewRun.superseded || 0}</strong></div>
     <div><span>Index sync</span><strong>{snapshot?.pendingIndexSync || 0}</strong></div>
   </section>
 
@@ -449,7 +478,7 @@
   .mediaOpsCurrent .muted { min-width:0; overflow-wrap:anywhere; }
   .mediaOpsActiveRun { display:flex; align-items:baseline; flex-wrap:wrap; gap:5px 12px; width:100%; }
   .currentTitle { font-weight:600; overflow-wrap:anywhere; }
-  .mediaOpsMetrics { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:8px; margin-top:12px; }
+  .mediaOpsMetrics { display:grid; grid-template-columns:repeat(9,minmax(0,1fr)); gap:8px; margin-top:12px; }
   .mediaOpsMetrics > div { min-width:0; border:1px solid var(--line); padding:10px 12px; display:flex; flex-direction:column; gap:4px; }
   .mediaOpsMetrics span { font-size:12px; }
   .mediaOpsMetrics strong { font-size:18px; font-variant-numeric:tabular-nums; }

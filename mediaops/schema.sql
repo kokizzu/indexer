@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS media_ops_runs (
   current_item TEXT NOT NULL DEFAULT '',
   activity TEXT NOT NULL DEFAULT '',
   last_error TEXT NOT NULL DEFAULT '',
+  replan_requested INTEGER NOT NULL DEFAULT 0,
   started_at TEXT NOT NULL,
   claimed_at TEXT NOT NULL DEFAULT '',
   finished_at TEXT NOT NULL DEFAULT '',

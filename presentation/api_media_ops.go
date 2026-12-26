@@ -28,6 +28,10 @@ type mediaOpsExternalDeleteRequest struct {
 	SourcePath string `json:"sourcePath"`
 }
 
+type mediaOpsHnimeReplanRequest struct {
+	RunID string `json:"runId"`
+}
+
 type mediaOpsMountCheckRequest struct {
 	Paths []string `json:"paths"`
 	Write bool     `json:"write"`
@@ -175,6 +179,23 @@ func mediaOpsHnimeStartHandler(d *domain.Domain) fiber.Handler {
 		out, err := d.StartMediaOpsHnimeSort()
 		if err != nil {
 			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.Status(http.StatusAccepted).JSON(out)
+	}
+}
+
+func mediaOpsHnimeReplanHandler(d *domain.Domain) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		if !mediaOpsLoopbackPeer(c) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "loopback access required"})
+		}
+		var request mediaOpsHnimeReplanRequest
+		if err := c.BodyParser(&request); err != nil || strings.TrimSpace(request.RunID) == "" {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "an active Hnime run id is required"})
+		}
+		out, err := d.RequestMediaOpsHnimeReplan(request.RunID)
+		if err != nil {
+			return c.Status(http.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 		}
 		return c.Status(http.StatusAccepted).JSON(out)
 	}

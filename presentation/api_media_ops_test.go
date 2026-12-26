@@ -121,6 +121,25 @@ func TestMediaOpsHnimeStartRouteRejectsNonLoopback(t *testing.T) {
 	}
 }
 
+func TestMediaOpsHnimeReplanRouteRequiresRunID(t *testing.T) {
+	dom := domain.New(conf.Config{MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite")})
+	server := httptest.NewServer((&WebServer{Domain: dom}).Handler())
+	defer server.Close()
+	request, err := http.NewRequest(http.MethodPost, server.URL+"/api/media-ops/hnime/replan", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status=%d, want %d", response.StatusCode, http.StatusBadRequest)
+	}
+}
+
 func TestMediaSortTitleAliasesRouteReadsArchivedClickHouseArtifact(t *testing.T) {
 	var query string
 	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

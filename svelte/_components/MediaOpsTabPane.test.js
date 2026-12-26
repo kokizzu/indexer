@@ -49,6 +49,17 @@ test('Hnime organization starts through its endpoint and labels the qB-sort run'
   assert.match(source, /taskLabel\(recent\.task\)/);
 });
 
+test('Hnime can request a safe-boundary replan while its run is active', () => {
+  const replanHandler = source.match(/async function replanHnime\(\)[\s\S]*?\n  async function startIntegrityCheck\(/)?.[0] || '';
+
+  assert.match(replanHandler, /fetch\('\/api\/media-ops\/hnime\/replan'/);
+  assert.match(replanHandler, /JSON\.stringify\(\{ runId: activeHnimeRun\.id \}\)/);
+  assert.match(source, /recent\.task === 'hnime-collection-sort' && recent\.status === 'running'/);
+  assert.match(source, /Finish the current qB item, then rebuild the unapplied Hnime plan from live state/);
+  assert.match(source, /activeHnimeRun\.replanRequested/);
+  assert.match(source, /viewRun\.superseded/);
+});
+
 test('verified items contribute to the selected run progress and polling remains focus gated', () => {
   assert.match(source, /\$: verified = Number\(viewRun\.verified \|\| 0\);/);
   assert.match(source, /\$: processed = verified \+/);

@@ -173,6 +173,100 @@ func TestProgressPlanUpdatePreservesAppliedState(t *testing.T) {
 	}
 }
 
+func TestHnimeReplanRequestSurvivesRestartAndQueuesFreshRunAtBoundary(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "progress.sqlite")
+	store, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := Run{ID: "hnime-old", Task: "hnime-collection-sort", QueueName: "qbt-sort", Priority: 5, Status: "running", Phase: "applying"}
+	items := []PlanItem{
+		{ID: "pending", Title: "Not applied", State: "pending"},
+		{ID: "failed", Title: "Failure evidence", State: "failed", Error: "preserve this failure"},
+	}
+	if err := store.UpsertPlan(run, items); err != nil {
+		t.Fatal(err)
+	}
+	requested, err := store.RequestHnimeReplan(run.ID)
+	if err != nil || !requested {
+		t.Fatalf("RequestHnimeReplan() = %v, %v", requested, err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err = Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if resumed, queued, err := store.ResumeInterruptedRun("qbt-sort", run.Task); err != nil || !queued || resumed.ID != run.ID {
+		t.Fatalf("ResumeInterruptedRun() = %+v, %v, %v", resumed, queued, err)
+	}
+	if claimed, ok, err := store.ClaimNextRun("qbt-sort"); err != nil || !ok || claimed.ID != run.ID {
+		t.Fatalf("ClaimNextRun() = %+v, %v, %v", claimed, ok, err)
+	}
+	snapshot, err := store.SnapshotForRun(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !snapshot.Run.ReplanRequested {
+		t.Fatal("durable replan request was lost on reopen")
+	}
+	requested, superseded, err := store.CompleteHnimeReplan(run.ID, "hnime-fresh")
+	if err != nil || !requested || superseded != 1 {
+		t.Fatalf("CompleteHnimeReplan() = %v, %d, %v", requested, superseded, err)
+	}
+	old, err := store.SnapshotForRun(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Run.Status != "partial" || old.Run.Superseded != 1 || old.Run.Failed != 1 || old.Run.Pending != 0 || old.Run.ReplanRequested {
+		t.Fatalf("old run did not preserve failures and supersede only pending items: %+v", old.Run)
+	}
+	states := map[string]PlanItem{}
+	for _, item := range old.Items {
+		states[item.ID] = item
+	}
+	if states["pending"].State != "superseded" || states["failed"].State != "failed" || states["failed"].Error != "preserve this failure" {
+		t.Fatalf("unexpected old run items: %+v", states)
+	}
+	fresh, err := store.SnapshotForRun("hnime-fresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.Run.Status != "queued" || fresh.Run.Task != run.Task || fresh.Run.QueueName != run.QueueName {
+		t.Fatalf("fresh run was not atomically queued: %+v", fresh.Run)
+	}
+}
+
+func TestCompleteHnimeReplanDoesNotCrossRunningItem(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.UpsertPlan(Run{ID: "hnime-busy", Task: "hnime-collection-sort", QueueName: "qbt-sort", Status: "running"}, []PlanItem{
+		{ID: "active", Title: "Active qB move", State: "running"},
+		{ID: "pending", Title: "Pending", State: "pending"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if requested, err := store.RequestHnimeReplan("hnime-busy"); err != nil || !requested {
+		t.Fatalf("RequestHnimeReplan() = %v, %v", requested, err)
+	}
+	if requested, _, err := store.CompleteHnimeReplan("hnime-busy", "hnime-next"); err == nil || requested {
+		t.Fatalf("replan crossed a running item: requested=%v err=%v", requested, err)
+	}
+	snapshot, err := store.SnapshotForRun("hnime-busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Run.Status != "running" || !snapshot.Run.ReplanRequested || snapshot.Run.Pending != 1 || snapshot.Run.Running != 1 {
+		t.Fatalf("running item changed during blocked replan: %+v", snapshot.Run)
+	}
+}
+
 func TestPlanItemPayloadRoundTripAndCompression(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
 	if err != nil {
