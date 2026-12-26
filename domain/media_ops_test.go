@@ -153,6 +153,63 @@ func TestRecordExternalMediaOpsMoveRefreshesOneScopeAndIsIdempotent(t *testing.T
 	}
 }
 
+func TestRecordExternalMediaOpsDeleteRefreshesIndexAndIsIdempotent(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "deleted-duplicate.mkv")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	var requests []string
+	var requestsMu sync.Mutex
+	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			http.Error(w, "bad request", http.StatusInternalServerError)
+			return
+		}
+		requestsMu.Lock()
+		requests = append(requests, string(query))
+		requestsMu.Unlock()
+		if strings.HasPrefix(string(query), "SELECT ancestor,") {
+			_, _ = io.WriteString(w, `{"ancestor":"`+root+`","subtreeSize":0,"subtreeFiles":0,"subtreeDirs":0}`)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer clickhouse.Close()
+
+	d := New(conf.Config{
+		MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite"), ClickHouseURL: clickhouse.URL,
+		SortedRoots: []string{root}, MoviesExts: []string{"mkv"},
+	})
+	d.Store = model.NewStore(conf.Config{ClickHouseURL: clickhouse.URL, ClickHouseDB: "indexer"}, clickhouse.Client())
+	for attempt := 0; attempt < 2; attempt++ {
+		if _, err := d.RecordExternalMediaOpsDelete(source); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			snapshot, err := d.MediaOpsStatus()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snapshot.PendingSync == 0 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	requestsMu.Lock()
+	defer requestsMu.Unlock()
+	if len(requests) != 3 {
+		t.Fatalf("same external deletion should remove one indexed path and refresh its parent once; requests=%d", len(requests))
+	}
+	if !strings.HasPrefix(requests[0], "ALTER TABLE entries DELETE WHERE") || !strings.Contains(requests[0], modelSQLQuote(source)) {
+		t.Fatalf("deleted source was not removed from ClickHouse: %s", requests[0])
+	}
+}
+
 func TestMediaLibrarySnapshotCachesOnePlanSnapshotUntilInvalidated(t *testing.T) {
 	queries := 0
 	var queryBodies []string

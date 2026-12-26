@@ -275,6 +275,22 @@ func TestMediaOpsExternalMoveRouteRejectsNonLoopback(t *testing.T) {
 	}
 }
 
+func TestMediaOpsExternalDeleteRouteRejectsNonLoopback(t *testing.T) {
+	dom := domain.New(conf.Config{MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite")})
+	app := (&WebServer{Domain: dom}).App()
+	request := httptest.NewRequest(http.MethodPost, "/api/media-ops/record-external-delete", strings.NewReader(`{"sourcePath":"/library/old.mkv"}`))
+	request.RemoteAddr = "192.0.2.10:4567"
+	request.Header.Set("Content-Type", "application/json")
+	res, err := app.Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("status=%d, want %d", res.StatusCode, http.StatusForbidden)
+	}
+}
+
 func TestMediaLibrarySnapshotRouteReturnsIndexedPathsToLoopback(t *testing.T) {
 	var query string
 	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -24,6 +24,10 @@ type mediaOpsExternalMoveRequest struct {
 	DestinationScope string `json:"destinationScope"`
 }
 
+type mediaOpsExternalDeleteRequest struct {
+	SourcePath string `json:"sourcePath"`
+}
+
 type mediaOpsMountCheckRequest struct {
 	Paths []string `json:"paths"`
 	Write bool     `json:"write"`
@@ -106,6 +110,23 @@ func mediaOpsExternalMoveHandler(d *domain.Domain) fiber.Handler {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid external path-change request"})
 		}
 		out, err := d.RecordExternalMediaOpsMove(request.SourcePath, request.DestinationPath, request.DestinationScope)
+		if err != nil {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.Status(http.StatusAccepted).JSON(out)
+	}
+}
+
+func mediaOpsExternalDeleteHandler(d *domain.Domain) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		if !mediaOpsLoopbackPeer(c) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "loopback access required"})
+		}
+		var request mediaOpsExternalDeleteRequest
+		if err := c.BodyParser(&request); err != nil {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid external deletion request"})
+		}
+		out, err := d.RecordExternalMediaOpsDelete(request.SourcePath)
 		if err != nil {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 		}

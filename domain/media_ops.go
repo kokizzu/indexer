@@ -230,6 +230,62 @@ func (d *Domain) RecordExternalMediaOpsMove(sourcePath, destinationPath, destina
 	return d.StartMediaOpsIndexSync()
 }
 
+func (d *Domain) RecordExternalMediaOpsDelete(sourcePath string) (mediaops.Snapshot, error) {
+	sourcePath = filepath.Clean(strings.TrimSpace(sourcePath))
+	if !filepath.IsAbs(sourcePath) || sourcePath == string(os.PathSeparator) {
+		return mediaops.Snapshot{}, fmt.Errorf("source path must be a non-root absolute path")
+	}
+	if _, ok := d.mediaIndexRootFor(sourcePath); !ok {
+		return mediaops.Snapshot{}, fmt.Errorf("source path is outside configured index roots: %s", sourcePath)
+	}
+	if _, err := os.Lstat(sourcePath); err == nil {
+		return mediaops.Snapshot{}, fmt.Errorf("source path still exists; refusing to record deletion: %s", sourcePath)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return mediaops.Snapshot{}, err
+	}
+	if _, err := d.CheckMediaMounts([]string{sourcePath}, true); err != nil {
+		return mediaops.Snapshot{}, fmt.Errorf("media mount preflight: %w", err)
+	}
+	if d.Store == nil || strings.TrimSpace(d.Cfg.ClickHouseURL) == "" {
+		return mediaops.Snapshot{}, fmt.Errorf("ClickHouse index store is unavailable")
+	}
+	if _, err := d.CheckMediaMounts([]string{sourcePath}, true); err != nil {
+		return mediaops.Snapshot{}, fmt.Errorf("media mount changed before inventory update: %w", err)
+	}
+
+	digest := sha256.Sum256([]byte(sourcePath + "\x00delete"))
+	runID, itemID := "external-delete-"+hex.EncodeToString(digest[:16]), "delete"
+	store, err := d.mediaOpsStore()
+	if err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	found, indexed, err := store.DeleteStatus(runID, itemID)
+	if err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	if found {
+		if indexed {
+			return d.MediaOpsStatus()
+		}
+		return d.StartMediaOpsIndexSync()
+	}
+	run := mediaops.Run{
+		ID: runID, Task: "external-path-delete", QueueName: "index-sync", Status: "completed",
+		Phase: "completed", Activity: "Recorded an external filesystem deletion",
+	}
+	item := mediaops.PlanItem{
+		ID: itemID, Title: filepath.Base(sourcePath), State: "pending", SourcePath: sourcePath,
+		Category: "path-delete", Reason: "External filesystem reconciliation",
+	}
+	if err := store.UpsertPlan(run, []mediaops.PlanItem{item}); err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	if err := store.RecordDelete(runID, itemID, sourcePath); err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	return d.StartMediaOpsIndexSync()
+}
+
 func (d *Domain) syncMediaOpsMoves(store *mediaops.Store) error {
 	d.mediaOpsSyncMu.Lock()
 	defer d.mediaOpsSyncMu.Unlock()
