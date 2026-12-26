@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,18 @@ import (
 	"indexer/mediaops"
 	"indexer/model"
 )
+
+func TestMediaOpsMountPreflightBatchesMoreThanLimit(t *testing.T) {
+	d := New(conf.Config{})
+	root := t.TempDir()
+	paths := make([]string, 257)
+	for i := range paths {
+		paths[i] = filepath.Join(root, strconv.Itoa(i), "video.mkv")
+	}
+	if err := d.checkMediaOpsMounts(paths, true); err != nil {
+		t.Fatalf("checkMediaOpsMounts(257 paths) error = %v", err)
+	}
+}
 
 func TestMediaOpsMoveRefreshesDestinationSubtreeIncrementally(t *testing.T) {
 	root := t.TempDir()

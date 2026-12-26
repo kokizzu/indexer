@@ -286,6 +286,21 @@ func (d *Domain) RecordExternalMediaOpsDelete(sourcePath string) (mediaops.Snaps
 	return d.StartMediaOpsIndexSync()
 }
 
+const mediaOpsMountPreflightLimit = 128
+
+func (d *Domain) checkMediaOpsMounts(paths []string, write bool) error {
+	for start := 0; start < len(paths); start += mediaOpsMountPreflightLimit {
+		end := start + mediaOpsMountPreflightLimit
+		if end > len(paths) {
+			end = len(paths)
+		}
+		if _, err := d.CheckMediaMounts(paths[start:end], write); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (d *Domain) syncMediaOpsMoves(store *mediaops.Store) error {
 	d.mediaOpsSyncMu.Lock()
 	defer d.mediaOpsSyncMu.Unlock()
@@ -308,7 +323,7 @@ func (d *Domain) syncMediaOpsMoves(store *mediaops.Store) error {
 	for _, item := range deletes {
 		mountPaths = append(mountPaths, item.SourcePath)
 	}
-	if _, err := d.CheckMediaMounts(mountPaths, true); err != nil {
+	if err := d.checkMediaOpsMounts(mountPaths, true); err != nil {
 		return fmt.Errorf("media mount preflight before inventory sync: %w", err)
 	}
 	if d.Store == nil {
@@ -326,7 +341,7 @@ func (d *Domain) syncMediaOpsMoves(store *mediaops.Store) error {
 			sourcePaths = append(sourcePaths, move.SourcePath)
 			scopes[scope] = struct{}{}
 		}
-		if _, err := d.CheckMediaMounts(mountPaths, true); err != nil {
+		if err := d.checkMediaOpsMounts(mountPaths, true); err != nil {
 			return fmt.Errorf("media mount changed before move inventory update: %w", err)
 		}
 		if err := d.Store.RemoveEntries(sourcePaths); err != nil {
@@ -342,7 +357,7 @@ func (d *Domain) syncMediaOpsMoves(store *mediaops.Store) error {
 				return fmt.Errorf("refresh ClickHouse destination scope %s: %w", scope, err)
 			}
 		}
-		if _, err := d.CheckMediaMounts(mountPaths, true); err != nil {
+		if err := d.checkMediaOpsMounts(mountPaths, true); err != nil {
 			return fmt.Errorf("media mount changed before move receipt update: %w", err)
 		}
 		changedPaths := make([]string, 0, len(moves)*2)
