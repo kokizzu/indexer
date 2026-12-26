@@ -162,6 +162,17 @@ class HnimeQueueWorkerTests(unittest.TestCase):
                 self.assertGreater(index, 0)
                 self.assertEqual(self.events[index - 1], ("preflight", True))
 
+    def test_confirmation_timeout_scales_for_network_move_size(self) -> None:
+        plan = {"members": {"episode.mkv": {"size": 259 * 1024 * 1024}}}
+
+        self.assertEqual(MODULE._confirmation_timeout(plan), 189.5)
+
+    def test_confirmation_timeout_has_floor_and_cap(self) -> None:
+        self.assertEqual(MODULE._confirmation_timeout({"members": {}}), 120)
+        plan = {"members": {"large.mkv": {"size": 4 * 1024 * 1024 * 1024}}}
+
+        self.assertEqual(MODULE._confirmation_timeout(plan), 1800)
+
     def test_move_rename_and_keep_non_sukebei_record(self) -> None:
         result = self.apply()
 
@@ -224,6 +235,26 @@ class HnimeQueueWorkerTests(unittest.TestCase):
 
     def test_active_record_is_held_before_any_mutating_qb_call(self) -> None:
         self.client.rows[0].update(state="downloading", progress=0.5, amount_left=10)
+
+        with self.assertRaisesRegex(ValueError, "active, incomplete, or uncertain"):
+            self.apply()
+
+        self.assertEqual(self.client.location_calls, [])
+        self.assertEqual(self.client.rename_calls, [])
+        self.assertEqual(self.client.delete_calls, [])
+        self.assertEqual(self.source.read_bytes(), b"verified fixture bytes")
+
+    def test_stopped_uploading_record_is_accepted_only_when_complete(self) -> None:
+        self.client.rows[0].update(state="stoppedUP", progress=1.0, amount_left=0)
+
+        result = self.apply()
+
+        self.assertEqual(result["status"], "organized_qbt_retained")
+        self.assertEqual(self.client.location_calls, [str(self.canonical)])
+        self.assertEqual(self.destination.read_bytes(), b"verified fixture bytes")
+
+    def test_incomplete_stopped_uploading_record_is_held(self) -> None:
+        self.client.rows[0].update(state="stoppedUP", progress=0.5, amount_left=10)
 
         with self.assertRaisesRegex(ValueError, "active, incomplete, or uncertain"):
             self.apply()

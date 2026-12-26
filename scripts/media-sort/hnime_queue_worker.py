@@ -25,8 +25,12 @@ LEGACY_ROOTS = (Path("/media/kyz/sshhlashtor/_hnime"),)
 HASH_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$", re.IGNORECASE)
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
 COMPLETED_STATES = {
-    "forcedup", "pausedup", "queuedup", "stalledup", "uploading",
+    "forcedup", "pausedup", "queuedup", "stalledup", "stoppedup", "uploading",
 }
+CONFIRMATION_TIMEOUT_MIN_SECONDS = 120
+CONFIRMATION_TIMEOUT_MAX_SECONDS = 1800
+CONFIRMATION_TIMEOUT_HEADROOM_SECONDS = 60
+CONFIRMATION_TRANSFER_BYTES_PER_SECOND = 2 * 1024 * 1024
 
 MountPreflight = Callable[[Iterable[str | Path], bool], Any]
 
@@ -440,6 +444,20 @@ def _delete_keep_files(client: Any, digest: str) -> None:
     client.delete(digest, delete_files=False)
 
 
+def _confirmation_timeout(plan: dict[str, Any]) -> float:
+    total_bytes = sum(
+        max(0, int(member.get("size") or 0))
+        for member in plan.get("members", {}).values()
+    )
+    estimate = CONFIRMATION_TIMEOUT_HEADROOM_SECONDS + (
+        total_bytes / CONFIRMATION_TRANSFER_BYTES_PER_SECOND
+    )
+    return float(max(
+        CONFIRMATION_TIMEOUT_MIN_SECONDS,
+        min(CONFIRMATION_TIMEOUT_MAX_SECONDS, estimate),
+    ))
+
+
 def apply_plan(
     payload: Any,
     *,
@@ -447,7 +465,7 @@ def apply_plan(
     mount_preflight: MountPreflight = default_mount_preflight,
     expected_canonical_root: str | Path = CANONICAL_ROOT,
     allowed_source_roots: Iterable[str | Path] | None = None,
-    timeout: float = 30,
+    timeout: float | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     plan = validate_payload(
@@ -456,6 +474,9 @@ def apply_plan(
         allowed_source_roots=allowed_source_roots,
     )
     digest = plan["qbt_hash"]
+    if timeout is None:
+        timeout = _confirmation_timeout(plan)
+        _progress("confirmation-timeout", seconds=f"{timeout:.1f}")
     _progress("validated", hash=digest)
     row = _torrent_row(client, plan)
     if row is None:
