@@ -151,10 +151,15 @@ func (d *Domain) BackupRunResult() (model.ActionResponse, ResponseCommon) {
 	return out, rc
 }
 
-func (d *Domain) StartBackupScheduler() {
+func (d *Domain) StartBackupScheduler() bool {
+	if !d.Cfg.BackupSchedulerEnabled {
+		log.Printf("backup scheduler disabled by BACKUP_SCHEDULER_ENABLED")
+		return false
+	}
 	next := nextDailyBackupTime(time.Now())
 	log.Printf("backup scheduler started: automatic incremental backup enabled at 05:00 local time; next run at %s", next.Format(time.RFC3339))
 	go d.backupSchedulerLoop()
+	return true
 }
 
 func (d *Domain) backupSchedulerLoop() {

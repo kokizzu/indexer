@@ -91,6 +91,62 @@ BACKUP_TARGET=/backup/indexer
 	}
 }
 
+func TestLoadConfigBackupSchedulerDefaultsEnabled(t *testing.T) {
+	t.Setenv("BACKUP_SCHEDULER_ENABLED", "")
+	dir := t.TempDir()
+	envPath := filepath.Join(dir, ".env")
+	overridePath := filepath.Join(dir, ".env.override")
+	if err := os.WriteFile(envPath, []byte("PASSWORD=test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(overridePath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfigFiles(envPath, overridePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.BackupSchedulerEnabled {
+		t.Fatal("backup scheduler must remain enabled by default")
+	}
+}
+
+func TestLoadConfigBackupSchedulerCanBeDisabledByOverride(t *testing.T) {
+	t.Setenv("BACKUP_SCHEDULER_ENABLED", "")
+	dir := t.TempDir()
+	envPath := filepath.Join(dir, ".env")
+	overridePath := filepath.Join(dir, ".env.override")
+	if err := os.WriteFile(envPath, []byte("PASSWORD=test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(overridePath, []byte("BACKUP_SCHEDULER_ENABLED=false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfigFiles(envPath, overridePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BackupSchedulerEnabled {
+		t.Fatal("backup scheduler override false was ignored")
+	}
+}
+
+func TestLoadConfigBackupSchedulerRejectsInvalidBoolean(t *testing.T) {
+	t.Setenv("BACKUP_SCHEDULER_ENABLED", "")
+	dir := t.TempDir()
+	envPath := filepath.Join(dir, ".env")
+	overridePath := filepath.Join(dir, ".env.override")
+	if err := os.WriteFile(envPath, []byte("PASSWORD=test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(overridePath, []byte("BACKUP_SCHEDULER_ENABLED=maybe\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadConfigFiles(envPath, overridePath); err == nil {
+		t.Fatal("invalid scheduler boolean was accepted")
+	}
+}
+
 func TestLoadConfigMediaOpsDBDefault(t *testing.T) {
 	dir := t.TempDir()
 	envPath := filepath.Join(dir, ".env")

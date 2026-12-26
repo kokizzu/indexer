@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -27,6 +29,7 @@ type Config struct {
 	BackupSources              []string
 	ExcludeSources             []string
 	BackupTarget               string
+	BackupSchedulerEnabled     bool
 	ClickHouseURL              string
 	ClickHouseDB               string
 	ClickHouseUser             string
@@ -39,7 +42,11 @@ type Config struct {
 }
 
 func LoadConfig(envPath string) (Config, error) {
-	values, err := ParseEnvFiles(envPath, ".env.override")
+	return loadConfigFiles(envPath, ".env.override")
+}
+
+func loadConfigFiles(paths ...string) (Config, error) {
+	values, err := ParseEnvFiles(paths...)
 	if err != nil {
 		return Config{}, err
 	}
@@ -54,6 +61,11 @@ func LoadConfig(envPath string) (Config, error) {
 		return fallback
 	}
 
+	backupSchedulerEnabled, err := strconv.ParseBool(get("BACKUP_SCHEDULER_ENABLED", "true"))
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid BACKUP_SCHEDULER_ENABLED: %w", err)
+	}
+
 	cfg := Config{
 		Addr:                       get("WEB_ADDR", DefaultAddr),
 		Password:                   get("PASSWORD", ""),
@@ -62,6 +74,7 @@ func LoadConfig(envPath string) (Config, error) {
 		BackupSources:              ParseMultilineList(get("BACKUP_SOURCES", "")),
 		ExcludeSources:             ParseMultilineList(get("EXCLUDE_SOURCES", "")),
 		BackupTarget:               cleanOptionalPath(get("BACKUP_TARGET", "")),
+		BackupSchedulerEnabled:     backupSchedulerEnabled,
 		ClickHouseURL:              get("CLICKHOUSE_URL", DefaultClickHouseURL),
 		ClickHouseDB:               get("CLICKHOUSE_DB", DefaultClickHouseDB),
 		ClickHouseUser:             get("CLICKHOUSE_USER", DefaultClickHouseUser),

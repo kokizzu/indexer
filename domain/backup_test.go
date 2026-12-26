@@ -438,6 +438,45 @@ func TestBackupRunPreservesOriginalDirectoryStructure(t *testing.T) {
 	}
 }
 
+func TestStartBackupSchedulerHonorsDisabledConfig(t *testing.T) {
+	dom := New(conf.Config{BackupSchedulerEnabled: false})
+	if dom.StartBackupScheduler() {
+		t.Fatal("disabled backup scheduler started")
+	}
+}
+
+func TestBackupRunResultWorksWithSchedulerDisabled(t *testing.T) {
+	if _, err := exec.LookPath("rsync"); err != nil {
+		t.Skip("rsync not installed")
+	}
+	t.Setenv("INDEXER_BACKUP_HELPER_CHILD", "1")
+	root := t.TempDir()
+	source := filepath.Join(root, "source")
+	target := filepath.Join(root, "target")
+	if err := os.MkdirAll(source, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "file.txt"), []byte("backup me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dom := New(conf.Config{
+		Password:               "test",
+		BackupSchedulerEnabled: false,
+		BackupSources:          []string{source},
+		BackupTarget:           target,
+	})
+	out, rc := dom.BackupRunResult()
+	if rc.HasError() {
+		t.Fatal(rc.Error)
+	}
+	if out.Message == "" {
+		t.Fatalf("manual backup returned no result: %#v", out)
+	}
+	if raw, err := os.ReadFile(backupTargetPath(target, filepath.Join(source, "file.txt"))); err != nil || string(raw) != "backup me" {
+		t.Fatalf("manual backup output = %q, err=%v", raw, err)
+	}
+}
+
 func TestBackupRunReplacesConflictingTargetDirectoryWithSymlink(t *testing.T) {
 	if _, err := exec.LookPath("rsync"); err != nil {
 		t.Skip("rsync not installed")

@@ -17,15 +17,22 @@ func main() {
 	if err != nil {
 		log.Fatalf("load config: %v", err)
 	}
+	mode := "web"
+	if len(os.Args) > 1 {
+		mode = os.Args[1]
+	}
+	if mode == "backup-scheduler-status" {
+		status := "disabled"
+		if cfg.BackupSchedulerEnabled {
+			status = "enabled"
+		}
+		log.Printf("automatic backup schedule: %s", status)
+		return
+	}
 
 	dom := domain.New(cfg)
 	if err := dom.EnsureProjectDirs(); err != nil {
 		log.Fatalf("prepare project dirs: %v", err)
-	}
-
-	mode := "web"
-	if len(os.Args) > 1 {
-		mode = os.Args[1]
 	}
 
 	switch mode {
@@ -117,6 +124,6 @@ func main() {
 		cli := &presentation.CLI{Domain: dom}
 		os.Exit(cli.Run(args))
 	default:
-		log.Fatalf("unsupported mode %q, use web|migrate|config|backup|restore|cli|backup-helper", mode)
+		log.Fatalf("unsupported mode %q, use web|migrate|config|backup|restore|cli|backup-helper|backup-scheduler-status", mode)
 	}
 }
