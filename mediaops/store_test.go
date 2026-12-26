@@ -7,6 +7,30 @@ import (
 	"testing"
 )
 
+func TestOpenUsesPowerLossDurableWALSettings(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	var journalMode string
+	if err := store.db.QueryRow(`PRAGMA journal_mode`).Scan(&journalMode); err != nil {
+		t.Fatal(err)
+	}
+	if journalMode != "wal" {
+		t.Fatalf("journal_mode = %q, want wal", journalMode)
+	}
+
+	var synchronous int
+	if err := store.db.QueryRow(`PRAGMA synchronous`).Scan(&synchronous); err != nil {
+		t.Fatal(err)
+	}
+	if synchronous != 2 {
+		t.Fatalf("synchronous = %d, want FULL (2)", synchronous)
+	}
+}
+
 func TestProgressSnapshotTracksMovedPendingAndHeld(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
 	if err != nil {
