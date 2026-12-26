@@ -3,7 +3,7 @@
 import json, os, pathlib, stat, subprocess, sys, hashlib, time, re
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 REL=['hatrie_cache/recovery-artifacts','tacticduar/.artifacts','music-yt-ops/auto']
-MOUNT=pathlib.Path('/media/kyz/sshglashtor')
+MOUNT=pathlib.Path('/media/kyz/sshflashtor')
 BACKUP=MOUNT/'popos-backup'
 BASE=BACKUP/'home/kyz/go/src'
 PLAN=ROOT/'tmp/artifact-backup-cleanup.json'

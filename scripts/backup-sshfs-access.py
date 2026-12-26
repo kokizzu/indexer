@@ -13,13 +13,13 @@ import sys
 import tempfile
 
 
-MOUNT = Path("/media/kyz/sshglashtor")
+MOUNT = Path("/media/kyz/sshflashtor")
 BACKUP = MOUNT / "popos-backup"
 FSTAB = Path("/etc/fstab")
 FUSE_CONF = Path("/etc/fuse.conf")
 ROLLBACK_ROOT = Path("/var/lib/indexer/backup-sshfs-access")
-AUTOMOUNT_UNIT = "media-kyz-sshglashtor.automount"
-MOUNT_UNIT = "media-kyz-sshglashtor.mount"
+AUTOMOUNT_UNIT = "media-kyz-sshflashtor.automount"
+MOUNT_UNIT = "media-kyz-sshflashtor.mount"
 
 
 def active_fstab_entry(text: str) -> tuple[list[str], int]:
