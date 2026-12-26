@@ -121,6 +121,19 @@ class HnimeQueueTests(unittest.TestCase):
             mount_preflight=self.preflight,
         )
 
+    def test_detached_siblings_preserve_episode_coverage(self) -> None:
+        folder = self.canonical / "Lemon Hakusho [7Ew0]=unc"
+        row = self.torrent_with_filenames(
+            name="Lemon Hakusho", digest="6" * 40, folder=folder,
+            filenames=("Lemon Hakusho - S01E01.mkv",),
+        )
+        for i in range(2, 8):
+            (folder / f"Lemon Hakusho - S01E{i:02}.mkv").write_bytes(b"video")
+        (folder / "Lemon Hakusho - S01E08.mkv").touch()
+        item = self.json_plan([row])["items"][0]
+        self.assertEqual(item["destinationPath"], str(folder))
+        self.assertEqual(len(item["payload"]["destinations"][0]["members"]), 1)
+
     def test_resume_split_title_members(self) -> None:
         for name in ("Example [2Ew0]", "Example"):
             (self.canonical / name).mkdir()

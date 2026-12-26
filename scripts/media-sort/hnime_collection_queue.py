@@ -851,6 +851,26 @@ def plan_json_snapshot(
                 "source_root": None, "present": [], "error": str(exc),
             })
 
+    # Detached episodes still contribute to the label, never to the qB move manifest.
+    coverage_errors = {}
+    for key, paths in group_paths.items():
+        for folder in {Path(path).parent for path in paths}:
+            if folder.parent != canonical or not EPISODE_SUFFIX_RE.search(folder.name):
+                continue
+            try:
+                mount_preflight([folder], False)
+                if folder.is_symlink() or _group_key(_hnime_title(folder.name)) != key:
+                    raise ValueError("ambiguous canonical title folder")
+                for sibling in folder.iterdir():
+                    if sibling.suffix.casefold() != ".mkv" or str(sibling) in paths:
+                        continue
+                    if str(sibling) in active_paths or sibling.is_symlink():
+                        raise ValueError("active or linked episode in title folder")
+                    if sibling.is_file() and sibling.stat().st_size > 0:
+                        paths.add(str(sibling))
+            except (OSError, RuntimeError, ValueError) as exc:
+                coverage_errors[key] = str(exc)
+
     group_counts = {key: len(paths) for key, paths in group_paths.items()}
     group_episode_numbers = {
         key: {number for path in paths if (number := _episode_number(path)) is not None}
@@ -876,6 +896,11 @@ def plan_json_snapshot(
         try:
             if candidate["error"]:
                 raise ValueError(candidate["error"])
+            for _, source in candidate["present"]:
+                title, _ = _group_title(row, source, candidate["source_root"])
+                error = coverage_errors.get(_group_key(title))
+                if error:
+                    raise ValueError(f"cannot verify retained episodes: {error}")
             plan, manifest_sha256, reason = _build_item(
                 row, candidate["files"], canonical, legacy, mount_preflight,
                 group_counts, group_labels, group_episode_numbers, group_uncensored,
