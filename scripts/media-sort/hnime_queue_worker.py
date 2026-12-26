@@ -374,6 +374,9 @@ def _wait_for_member_rename(
             if observed_path != plan["canonical_root"]:
                 last_reason = "qB canonical save path changed during rename"
             else:
+                # qB file-list propagation can lag the rename request. Do not
+                # let the client cache pin this poll loop to the first stale view.
+                client.invalidate_files(plan["qbt_hash"])
                 files = _read_qbt_files(client, plan)
                 mapping = _qbt_name_map(plan, files)
                 current = mapping[original]

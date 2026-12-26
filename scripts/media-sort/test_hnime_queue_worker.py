@@ -28,6 +28,9 @@ class FakeQbt:
         self.delete_calls: list[tuple[str, bool]] = []
         self.rename_confirmation_delay = 0
         self.pending_rename: tuple[str, str, int] | None = None
+        self.files_calls = 0
+        self.files_fetches = 0
+        self._files_cache: list[dict] | None = None
 
     def info(self, torrent_hash: str | None = None) -> list[dict]:
         if torrent_hash is None:
@@ -36,6 +39,10 @@ class FakeQbt:
                 if row["hash"].lower() == torrent_hash.lower()]
 
     def files(self, torrent_hash: str) -> list[dict]:
+        self.files_calls += 1
+        if self._files_cache is not None:
+            return [dict(row) for row in self._files_cache]
+        self.files_fetches += 1
         if self.pending_rename is not None:
             old_path, new_path, remaining = self.pending_rename
             if remaining:
@@ -46,7 +53,11 @@ class FakeQbt:
                         member["name"] = new_path
                         break
                 self.pending_rename = None
-        return [dict(row) for row in self.file_rows]
+        self._files_cache = [dict(row) for row in self.file_rows]
+        return [dict(row) for row in self._files_cache]
+
+    def invalidate_files(self, torrent_hash: str) -> None:
+        self._files_cache = None
 
     def set_location(self, torrent_hash: str, location: Path) -> None:
         self.events.append(("qbt", "set_location", str(location)))
@@ -72,6 +83,7 @@ class FakeQbt:
         if not any(member["name"] == old_path for member in self.file_rows):
             raise AssertionError(f"no qB member named {old_path}")
         self.pending_rename = (old_path, new_path, self.rename_confirmation_delay)
+        self.invalidate_files(torrent_hash)
         self.rename_calls.append((old_path, new_path))
 
     def delete(self, torrent_hash: str, delete_files: bool) -> None:
@@ -194,6 +206,7 @@ class HnimeQueueWorkerTests(unittest.TestCase):
         self.assertEqual(result["status"], "organized_qbt_retained")
         self.assertEqual(self.client.rename_calls,
                          [(self.name, "Canonical Title [1Ew0]/episode 01.mkv")])
+        self.assertGreaterEqual(self.client.files_fetches, 4)
         self.assertEqual(self.destination.read_bytes(), b"verified fixture bytes")
 
     def test_detach_keeps_files_and_absent_hash_restart_is_idempotent(self) -> None:
