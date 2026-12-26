@@ -487,7 +487,8 @@ def _destination_layout(row: dict[str, Any], entries: list[dict[str, Any]],
             raise ValueError("collection has no verified title directories")
         layouts = []
         for group_name in sorted(groups, key=lambda value: (value.casefold(), value)):
-            source_folder = Path(groups[group_name][0]["_source_folder"])
+            source_folders = {Path(item["_source_folder"]) for item in groups[group_name]}
+            source_folder = next(iter(source_folders)) if len(source_folders) == 1 else root_resolved
             key = str(groups[group_name][0]["_group_key"])
             destination_name = group_labels.get(key, group_name)
             mkv_count = group_counts.get(key, sum(
@@ -502,7 +503,8 @@ def _destination_layout(row: dict[str, Any], entries: list[dict[str, Any]],
             )
             members = []
             for item in groups[group_name]:
-                relative = Path(item["source"]).resolve(strict=True).relative_to(source_folder)
+                # A resumed qB rename can leave siblings under both old and new labels.
+                relative = Path(item["source"]).resolve(strict=True).relative_to(item["_source_folder"])
                 members.append({key_name: value for key_name, value in item.items()
                                 if not key_name.startswith("_")} | {"destination": str(target_folder / relative)})
             layouts.append({"source_folder": str(source_folder), "folder": str(target_folder),
@@ -549,6 +551,7 @@ def _destination_layout(row: dict[str, Any], entries: list[dict[str, Any]],
 def _check_destination_collisions(layouts: list[dict[str, Any]], canonical: Path,
                                   preflight: MountPreflight) -> None:
     canonical_resolved = canonical.resolve(strict=True)
+    seen: set[Path] = set()
     for layout in layouts:
         folder = Path(layout["folder"])
         if not folder.is_absolute() or not _is_under(folder, canonical):
@@ -564,6 +567,9 @@ def _check_destination_collisions(layouts: list[dict[str, Any]], canonical: Path
             raise ValueError("destination folder path collides with a file")
         for member in layout["members"]:
             destination = Path(member["destination"])
+            if destination in seen:
+                raise ValueError(f"destination member collision: {destination}")
+            seen.add(destination)
             if not _is_under(destination, folder):
                 raise ValueError("planned member escapes destination folder")
             if _path_has_symlink(destination.parent, canonical) or destination.is_symlink():

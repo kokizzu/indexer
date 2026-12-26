@@ -121,6 +121,21 @@ class HnimeQueueTests(unittest.TestCase):
             mount_preflight=self.preflight,
         )
 
+    def test_resume_split_title_members(self) -> None:
+        for name in ("Example [2Ew0]", "Example"):
+            (self.canonical / name).mkdir()
+        row = self.torrent_with_filenames(
+            name="Example", digest="4" * 40, folder=self.canonical,
+            filenames=("Example [2Ew0]/Example - 01.mkv", "Example/Example - 02.mkv"),
+        )
+        row["save_path"] = str(self.canonical)
+        item = self.json_plan([row])["items"][0]
+        self.assertEqual(item["state"], "pending", item["reason"])
+        members = item["payload"]["destinations"][0]["members"]
+        self.assertEqual([m["destination"] for m in members], [
+            str(self.canonical / "Example [2Ew0]" / f"Example - {i:02}.mkv") for i in (1, 2)
+        ])
+
     def test_json_entry_point_emits_exact_completed_item_without_database(self) -> None:
         torrent = self.torrent(
             name="1+2=Paradise", digest="a" * 40,
