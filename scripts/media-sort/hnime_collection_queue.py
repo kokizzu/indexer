@@ -342,10 +342,13 @@ def _resolve_member(row: dict[str, Any], entry: dict[str, Any],
 
 def _episode_number(name: str) -> int | None:
     stem = Path(name).stem
-    for pattern in EPISODE_NUMBER_PATTERNS:
+    for pattern in EPISODE_NUMBER_PATTERNS[:2]:
         match = pattern.search(stem)
         if match:
             return int(match.group(1))
+    generic_matches = list(EPISODE_NUMBER_PATTERNS[2].finditer(stem))
+    if generic_matches:
+        return int(generic_matches[-1].group(1))
     return None
 
 
@@ -368,7 +371,7 @@ def _episode_range(numbers: Iterable[int]) -> str:
 
 
 def _with_count(name: str, count: int, episode_numbers: Iterable[int] = (),
-                uncensored: bool = False) -> str:
+                uncensored: bool = False, episode_file_count: int | None = None) -> str:
     clean = name.strip()
     if not clean or clean in {".", ".."} or "/" in clean or "\\" in clean:
         raise ValueError("unsafe Hnime folder title")
@@ -377,7 +380,10 @@ def _with_count(name: str, count: int, episode_numbers: Iterable[int] = (),
     uncensored = uncensored or bool(UNCENSORED_RE.search(clean))
     clean = re.sub(r"=unc$", "", clean, flags=re.IGNORECASE).rstrip()
     clean = EPISODE_SUFFIX_RE.sub("", clean)
-    suffix = _episode_range(episode_numbers) or f"{count}Ew0"
+    numbers = set(episode_numbers)
+    if numbers and episode_file_count is not None and episode_file_count < count:
+        raise ValueError("could not derive an episode number for every MKV file")
+    suffix = _episode_range(numbers) or f"{count}Ew0"
     return f"{clean} [{suffix}]" + ("=unc" if uncensored else "")
 
 
@@ -400,7 +406,8 @@ def _destination_layout(row: dict[str, Any], entries: list[dict[str, Any]],
                         canonical: Path, group_counts: dict[str, int],
                         group_labels: dict[str, str],
                         group_episode_numbers: dict[str, set[int]],
-                        group_uncensored: set[str]) -> list[dict[str, Any]]:
+                        group_uncensored: set[str],
+                        group_episode_file_counts: dict[str, int]) -> list[dict[str, Any]]:
     content = Path(str(row.get("content_path") or ""))
     content_is_dir = content.is_dir() and not content.is_symlink()
     container = content if content_is_dir else Path(present[0]["source"]).parent
@@ -435,6 +442,7 @@ def _destination_layout(row: dict[str, Any], entries: list[dict[str, Any]],
                 mkv_count,
                 group_episode_numbers.get(key, set()),
                 key in group_uncensored,
+                group_episode_file_counts.get(key, 0),
             )
             members = []
             for item in groups[group_name]:
@@ -467,6 +475,7 @@ def _destination_layout(row: dict[str, Any], entries: list[dict[str, Any]],
         mkv_count,
         group_episode_numbers.get(key, set()),
         key in group_uncensored,
+        group_episode_file_counts.get(key, 0),
     )
     target_folder = target_parent / folder_name
     members = []
@@ -529,7 +538,8 @@ def _build_item(row: dict[str, Any], files: list[dict[str, Any]],
                 preflight: MountPreflight, group_counts: dict[str, int],
                 group_labels: dict[str, str],
                 group_episode_numbers: dict[str, set[int]],
-                group_uncensored: set[str]) -> tuple[dict[str, Any], str, str]:
+                group_uncensored: set[str],
+                group_episode_file_counts: dict[str, int]) -> tuple[dict[str, Any], str, str]:
     qbt_hash = str(row.get("hash") or "").casefold()
     if not HASH_RE.fullmatch(qbt_hash):
         raise ValueError("qB hash is not a supported exact 40/64-character hex hash")
@@ -558,7 +568,7 @@ def _build_item(row: dict[str, Any], files: list[dict[str, Any]],
 
     layouts = _destination_layout(
         row, files, present, source_root, canonical, group_counts, group_labels,
-        group_episode_numbers, group_uncensored,
+        group_episode_numbers, group_uncensored, group_episode_file_counts,
     )
     _check_destination_collisions(layouts, canonical, preflight)
     operation = (
@@ -784,6 +794,10 @@ def plan_json_snapshot(
         key: {number for path in paths if (number := _episode_number(path)) is not None}
         for key, paths in group_paths.items()
     }
+    group_episode_file_counts = {
+        key: sum(_episode_number(path) is not None for path in paths)
+        for key, paths in group_paths.items()
+    }
     group_uncensored = {
         key for key, paths in group_paths.items()
         if any(UNCENSORED_RE.search(path) for path in paths)
@@ -803,6 +817,7 @@ def plan_json_snapshot(
             plan, manifest_sha256, reason = _build_item(
                 row, candidate["files"], canonical, legacy, mount_preflight,
                 group_counts, group_labels, group_episode_numbers, group_uncensored,
+                group_episode_file_counts,
             )
             state = "pending"
         except (OSError, RuntimeError, ValueError) as exc:
@@ -1019,6 +1034,10 @@ def plan_snapshot(
         key: {number for path in paths if (number := _episode_number(path)) is not None}
         for key, paths in group_paths.items()
     }
+    group_episode_file_counts = {
+        key: sum(_episode_number(path) is not None for path in paths)
+        for key, paths in group_paths.items()
+    }
     group_uncensored = {
         key for key, paths in group_paths.items()
         if any(UNCENSORED_RE.search(path) for path in paths)
@@ -1067,7 +1086,7 @@ def plan_snapshot(
             try:
                 plan, manifest_sha256, reason = _build_item(
                     row, files, canonical, legacy, mount_preflight, group_counts, group_labels,
-                    group_episode_numbers, group_uncensored,
+                    group_episode_numbers, group_uncensored, group_episode_file_counts,
                 )
                 status = "ready"
             except (OSError, RuntimeError, ValueError) as exc:

@@ -445,6 +445,34 @@ class HnimeQueueTests(unittest.TestCase):
             str(self.canonical / f"{title} [8-8Ew0]=unc"),
         )
 
+    def test_episode_number_after_numbered_title_is_selected(self) -> None:
+        torrent = self.torrent_with_filenames(
+            name="The 100 Girlfriends Who Really, Really, Really, Really, Really Love You",
+            digest="c" * 40,
+            folder=self.legacy / "The 100 Girlfriends",
+            filenames=("The 100 Girlfriends - 08.mkv",),
+        )
+
+        item = self.plan([torrent])["new_items"][0]
+
+        self.assertEqual(
+            item["destinations"][0]["folder"],
+            str(self.canonical / "The 100 Girlfriends [8-8Ew0]"),
+        )
+
+    def test_partial_episode_number_parsing_is_held(self) -> None:
+        torrent = self.torrent_with_filenames(
+            name="Numbering Needs Review",
+            digest="d" * 40,
+            folder=self.legacy / "Numbering Needs Review",
+            filenames=("Numbering Needs Review - 07.mkv", "Unnumbered extra.mkv"),
+        )
+
+        item = self.plan([torrent])["new_items"][0]
+
+        self.assertEqual(item["status"], "held")
+        self.assertIn("episode number for every MKV", item["reason"])
+
 
     def test_destination_file_collision_holds_without_overwrite(self) -> None:
         source = self.legacy / "Collision"
