@@ -821,7 +821,11 @@ def display_title(name: str) -> str:
     if episode_match:
         text = text[: episode_match.start()]
     else:
-        season_match = re.search(r"\bS\d{1,3}\b", text, flags=re.IGNORECASE)
+        season_match = re.search(
+            r"\b(?:S\s*0*\d{1,3}|Season\s*0*\d{1,3})\b",
+            text,
+            flags=re.IGNORECASE,
+        )
         if season_match:
             text = text[: season_match.start()]
         else:
@@ -832,19 +836,47 @@ def display_title(name: str) -> str:
                 loose_match = re.search(r"\s[-–—]\s*0*\d{1,3}(?:\s|$)", text)
                 if loose_match:
                     text = text[: loose_match.start()]
+    metadata_match = re.search(
+        r"\s*\[(?=[^\]]*(?:\b(?:2160p|1080p|720p|480p|HEVC|x265|x264|H\.?264|"
+        r"WEB(?:-DL|Rip)?|BluRay|BD|AAC|DDP|10bit|Hi10P|Dual-Audio|Multi-Subs)\b))"
+        r"[^]]*\].*$",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if metadata_match:
+        text = text[: metadata_match.start()]
     text = re.sub(
         r"\s+(?:1080p|720p|480p|2160p|WEB|HEVC|x264|x265|DVDrip|HDTS|CAM|AAC|DDP).*$",
         "",
         text,
         flags=re.IGNORECASE,
     )
-    text = re.sub(r"\s*\([^)]*\)\s*$", "", text).strip(" -–—")
+    text = re.sub(
+        r"\s+\([^)]*\b(?:BD|BluRay|WEBRip|WEB-DL|DVDRip|1080p|720p|480p)\b[^)]*\)\s*$",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(r"\s+", " ", text).strip(" -–—[(")
+    text = re.sub(r"[\s,]+$", "", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
 def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     lower = title.casefold()
     normalized = norm(title)
+    if "paripi koumei" in lower or "ya boy kongming" in lower:
+        aliases = ("Paripi Koumei", "Ya Boy Kongming!")
+        return ", ".join(aliases), aliases
+    if "yuusha ga shinda" in lower or "the legendary hero is dead" in lower:
+        aliases = ("Yuusha ga Shinda!", "The Legendary Hero Is Dead!")
+        return ", ".join(aliases), aliases
+    if "yoku wakaru gendai mahou" in lower or "modern magic made simple" in lower:
+        aliases = ("Yoku Wakaru Gendai Mahou", "Modern Magic Made Simple")
+        return ", ".join(aliases), aliases
+    if "kinsou no vermeil" in lower or "vermeil in gold" in lower:
+        aliases = ("Kinsou no Vermeil", "Vermeil in Gold")
+        return ", ".join(aliases), aliases
     if "beerus" in lower:
         aliases = ("Dragon Ball Super: Beerus", "Beerus")
         return aliases[0], aliases
@@ -2706,8 +2738,15 @@ def matching_dirs(root: Path, aliases: tuple[str, ...], season: int | None) -> l
             return []
     for child in children:
         title_text = folder_base(child.name)
-        season_match = re.search(r"\bS\s*0*\d{1,3}\b", title_text, flags=re.IGNORECASE)
+        season_match = re.search(
+            r"\b(?:S\s*0*\d{1,3}|Season\s*0*\d{1,3})\b",
+            title_text,
+            flags=re.IGNORECASE,
+        )
         if season_match:
+            season_number = int(re.search(r"\d+", season_match.group(0)).group(0))
+            if season is not None and season_number != season:
+                continue
             prefix = title_text[:season_match.start()]
             suffix = title_text[season_match.end():]
             suffix = re.sub(r"\([^)]*(?:19|20)\d{2}[^)]*\)", " ", suffix)
@@ -2717,6 +2756,13 @@ def matching_dirs(root: Path, aliases: tuple[str, ...], season: int | None) -> l
             if suffix.strip() and not suffix.lstrip().startswith(","):
                 continue
             title_text = f"{prefix} {suffix}"
+        elif season is not None:
+            if season != 1 or re.search(
+                r"\b(?:OVA|OAD|Specials?|Movie|Film|Shorts?)\b",
+                title_text,
+                re.IGNORECASE,
+            ):
+                continue
         title_segments = [part.strip() for part in title_text.split(",")]
         title_keys = {
             key
@@ -2728,8 +2774,6 @@ def matching_dirs(root: Path, aliases: tuple[str, ...], season: int | None) -> l
             if key
         }
         if not alias_keys.intersection(title_keys):
-            continue
-        if season is not None and not re.search(rf"s0*{season}(?:\D|$)", child.name, flags=re.IGNORECASE):
             continue
         matches.append(child)
     return sorted(matches, key=lambda path: path.name)
@@ -5320,20 +5364,17 @@ def apply_qbt_batch_move(
         if destination.exists() and destination != source:
             raise ValueError(f"qB batch destination is occupied: {destination}")
 
-    source_hashes: dict[str, str] = {}
+    decoded_members: set[str] = set()
     for index, member in enumerate(planned, 1):
         source = Path(str(member["source"]))
         name = str(member["name"])
-        print(f"BATCH HASH VERIFY [{index}/{len(planned)}] {source}", flush=True)
-        try:
-            source_hashes[name] = sha256_file(source)
-            if verify_names is not None and name in verify_names:
-                print(f"FULL BATCH DECODE [{index}/{len(planned)}] {source}", flush=True)
-                decoded_hash = verify_media_integrity(source)
-                if decoded_hash != source_hashes[name]:
-                    raise ValueError("full-decode receipt hash did not match the source hash")
-        except Exception as exc:
-            raise ValueError(f"qB batch source integrity check failed; torrent and files retained: {exc}") from exc
+        if verify_names is not None and name in verify_names:
+            print(f"FULL BATCH DECODE [{index}/{len(planned)}] {source}", flush=True)
+            try:
+                verify_media_integrity(source)
+                decoded_members.add(name)
+            except Exception as exc:
+                raise ValueError(f"qB batch source integrity check failed; torrent and files retained: {exc}") from exc
 
     destination_dir.mkdir(parents=True, exist_ok=True)
     print(
@@ -5369,20 +5410,13 @@ def apply_qbt_batch_move(
         destination = Path(str(member["destination"]))
         if not destination.is_file() or destination.stat().st_size != int(member["size"]):
             raise OSError(f"qB batch destination size verification failed: {destination}")
-        installed_hash = ""
-        if str(member["name"]) in source_hashes:
-            try:
-                installed_hash = sha256_file(destination)
-            except Exception as exc:
-                raise ValueError(f"qB batch destination hash check failed; record retained: {exc}") from exc
-            if installed_hash != source_hashes[str(member["name"])]:
-                raise OSError(f"qB batch content hash changed during move: {destination}")
         receipts.append({
             "name": member["name"],
             "source": member["source"],
             "destination": str(destination),
             "size": int(member["size"]),
-            "sha256": installed_hash,
+            "decode_verified": str(member["name"]) in decoded_members,
+            "sha256": "",
         })
 
     client.delete(torrent_hash, False)
@@ -5453,7 +5487,10 @@ def flatten_mixed_qbt_keepers(
             if not current.exists() and target.is_file():
                 if (
                     target.stat().st_size != int(receipt["size"])
-                    or sha256_file(target) != receipt.get("sha256")
+                    or (
+                        receipt.get("sha256")
+                        and sha256_file(target) != receipt.get("sha256")
+                    )
                 ):
                     raise ValueError(f"mixed qB flat keeper failed recovery verification: {target}")
                 receipt["path"] = str(target)
@@ -5463,7 +5500,7 @@ def flatten_mixed_qbt_keepers(
         if current.exists():
             if current.is_symlink() or not current.is_file() or current.stat().st_size != int(receipt["size"]):
                 raise ValueError(f"mixed qB keeper changed before flattening: {current}")
-            if sha256_file(current) != receipt.get("sha256"):
+            if receipt.get("sha256") and sha256_file(current) != receipt.get("sha256"):
                 raise ValueError(f"mixed qB keeper failed pre-flatten verification: {current}")
             if target.exists():
                 raise FileExistsError(f"mixed qB flat destination is occupied: {target}")
@@ -5473,7 +5510,10 @@ def flatten_mixed_qbt_keepers(
 
         if (
             target.stat().st_size != int(receipt["size"])
-            or sha256_file(target) != receipt.get("sha256")
+            or (
+                receipt.get("sha256")
+                and sha256_file(target) != receipt.get("sha256")
+            )
         ):
             raise OSError(f"mixed qB keeper verification failed after flattening: {target}")
         if wrapper.exists() and not any(wrapper.iterdir()):
@@ -5822,7 +5862,7 @@ def apply_qbt_batch_mixed(
     flattened = flatten_mixed_qbt_keepers(client, destination_dir, final_receipts, row["hash"])
     for receipt in final_receipts:
         path = Path(str(receipt["path"]))
-        if sha256_file(path) != receipt["sha256"]:
+        if receipt.get("sha256") and sha256_file(path) != receipt["sha256"]:
             raise OSError(f"final mixed keeper playback/hash verification failed: {path}")
     removed_partfile = 0
     if rule.key == "robot_girls_z_s01_grouped_batch":
@@ -6037,7 +6077,6 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                     and destination.stat().st_size == planned_size
                     and qbt_single_video_matches(client, torrent_hash, destination, planned_size)
                 ):
-                    integrity_hash = sha256_file(destination)
                     client.delete(torrent_hash, False)
                     removed = False
                     for _ in range(30):
@@ -6049,13 +6088,11 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                         removed
                         and destination.is_file()
                         and destination.stat().st_size == planned_size
-                        and sha256_file(destination) == integrity_hash
                     ):
                         result["result"] = "moved_and_qbt_removed"
-                        result["source_sha256"] = integrity_hash
                         result["detail"] = (
                             "recognized the exact planned file after its parent directory rename; "
-                            "removed stale qB record with deleteFiles=false and byte-hash verified the retained file"
+                            "removed stale qB record with deleteFiles=false; qB path and size match the completed torrent"
                         )
                     else:
                         result["detail"] = (
@@ -6203,20 +6240,13 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                     raise OSError("planned batch alias directories were not emptied after duplicate removal")
                 result["result"] = "moved_and_qbt_removed"
                 result["detail"] = (
-                    f"qB native batch move hash-verified for {len(member_receipts)} videos; "
-                    "full decode is reserved for actual episode-collision decisions; "
+                    f"qB native batch move path/size-verified for {len(member_receipts)} videos; "
+                    "qB's completed-torrent piece verification is trusted; "
+                    "full decode is reserved for actual episode collisions; "
                     f"removed {len(deleted_extras)} hash-frozen duplicate(s) and empty alias directories"
                 )
                 results.append(result)
                 continue
-
-            try:
-                integrity_hash = sha256_file(current_source)
-            except Exception as exc:
-                result["detail"] = f"source byte-hash check failed; torrent and files left in place: {exc}"
-                results.append(result)
-                continue
-            result["source_sha256"] = integrity_hash
 
             destination_dir = Path(row["destination_dir"])
             destination = Path(row["destination"])
@@ -6298,21 +6328,6 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                             )
                             results.append(result)
                             continue
-                    try:
-                        moved_hash = sha256_file(destination)
-                    except Exception as exc:
-                        result["detail"] = (
-                            f"flattened destination byte-hash check failed; "
-                            f"torrent record retained at destination: {exc}"
-                        )
-                        results.append(result)
-                        continue
-                    if moved_hash != integrity_hash:
-                        result["detail"] = (
-                            "qB renameFile destination content hash changed; torrent record retained"
-                        )
-                        results.append(result)
-                        continue
                     client.delete(torrent_hash, False)
                     removed = False
                     for _ in range(30):
@@ -6334,16 +6349,15 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                     if (
                         not destination.is_file()
                         or destination.stat().st_size != planned_size
-                        or sha256_file(destination) != integrity_hash
                     ):
                         result["detail"] = (
-                            "qB record removed, but the retained flattened file failed final verification"
+                            "qB record removed, but the retained flattened file failed path/size verification"
                         )
                         results.append(result)
                         continue
                     result["result"] = "moved_and_qbt_removed"
                     result["detail"] = (
-                        "qB renameFile flattened the exact single video, byte-hash verified, "
+                        "qB renameFile flattened the exact single video and verified its path/size, "
                         "qB setLocation routed it if needed, then removed the record with deleteFiles=false; "
                         f"removed {len(deleted_extras)} frozen auxiliary file(s) and empty source dirs"
                     )
@@ -6362,16 +6376,6 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                     break
             if not moved:
                 result["detail"] = "qB move did not verify; torrent record retained"
-                results.append(result)
-                continue
-            try:
-                moved_hash = sha256_file(destination)
-            except Exception as exc:
-                result["detail"] = f"destination byte-hash check failed; torrent record retained at destination: {exc}"
-                results.append(result)
-                continue
-            if moved_hash != integrity_hash:
-                result["detail"] = "destination content hash changed; torrent record retained"
                 results.append(result)
                 continue
             if row.get("cleanup_extras") and rename_from and not qbt_source_in_primary:
@@ -6428,7 +6432,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                 continue
             result["result"] = "moved_and_qbt_removed"
             result["detail"] = (
-                "qB setLocation and byte hash verified, then torrent removed with deleteFiles=false; "
+                "qB setLocation path/size verified, then torrent removed with deleteFiles=false; "
                 f"{len(deleted_extras)} planned duplicate/unneeded file(s) removed"
             )
         except (OSError, QbtError, ValueError) as exc:
@@ -6602,7 +6606,10 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
                         if (
                             not path.is_file()
                             or path.stat().st_size != int(receipt["size"])
-                            or sha256_file(path) != receipt.get("sha256")
+                            or (
+                                receipt.get("sha256")
+                                and sha256_file(path) != receipt.get("sha256")
+                            )
                         ):
                             ok = False
                     except Exception:
@@ -6670,7 +6677,10 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
                         not valid_path
                         or not path.is_file()
                         or path.stat().st_size != int(keeper.get("size") or -1)
-                        or sha256_file(path) != receipt.get("sha256")
+                        or (
+                            receipt.get("sha256")
+                            and sha256_file(path) != receipt.get("sha256")
+                        )
                     ):
                         ok = False
                     if (
@@ -6690,8 +6700,10 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
                         or not path.is_file()
                         or path.stat().st_size != int(item.get("size") or -1)
                         or int(receipt.get("size") or -1) != int(item.get("size") or -1)
-                        or not receipt.get("sha256")
-                        or sha256_file(path) != receipt.get("sha256")
+                        or (
+                            receipt.get("sha256")
+                            and sha256_file(path) != receipt.get("sha256")
+                        )
                     ):
                         ok = False
                 ok = ok and all(
@@ -6771,7 +6783,10 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
                     ):
                         ok = False
                         continue
-                    if sha256_file(target_path) != receipt.get("sha256"):
+                    if (
+                        receipt.get("sha256")
+                        and sha256_file(target_path) != receipt.get("sha256")
+                    ):
                         ok = False
                 if result.get("result") != "moved_and_qbt_removed":
                     ok = False
@@ -6794,11 +6809,8 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
             if ok:
                 try:
                     expected_hash = str(result.get("source_sha256") or "")
-                    if expected_hash:
-                        ok = sha256_file(destination) == expected_hash
-                    else:
-                        # Older durable apply receipts recorded no byte hash.
-                        verify_media_integrity(destination)
+                    if expected_hash and sha256_file(destination) != expected_hash:
+                        ok = False
                 except Exception:
                     ok = False
             cleanup = Path(row["cleanup_path"]) if row.get("cleanup_path") else None

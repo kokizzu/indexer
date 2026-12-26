@@ -1134,6 +1134,71 @@ def main() -> None:
         display, aliases = MODULE.known_anime_aliases(query)
         assert expected_alias in aliases, (query, display, aliases)
 
+    canonical_batch_titles = (
+        (
+            "[Judas] Paripi Koumei (Ya Boy Kongming!) (Season 01) [BD 1080p][HEVC x265 10bit]",
+            "Paripi Koumei, Ya Boy Kongming!",
+        ),
+        (
+            "[Judas] Yuusha ga Shinda! (The Legendary Hero Is Dead!) (Season 01) [1080p][HEVC x265]",
+            "Yuusha ga Shinda!, The Legendary Hero Is Dead!",
+        ),
+        (
+            "[Judas] Yoku Wakaru Gendai Mahou (Modern Magic Made Simple) (Season 01) [BD 1080p][HEVC x265]",
+            "Yoku Wakaru Gendai Mahou, Modern Magic Made Simple",
+        ),
+        (
+            "[Judas] Kinsou no Vermeil Gakeppuchi Majutsushi wa Saikyou no Yakusai to Mahou Sekai o Tsukisusumu "
+            "(Vermeil in Gold) (Season 01) [1080p][HEVC x265 10bit]",
+            "Kinsou no Vermeil, Vermeil in Gold",
+        ),
+    )
+    for query, expected_display in canonical_batch_titles:
+        title = MODULE.display_title(query)
+        display, aliases = MODULE.known_anime_aliases(title)
+        assert display == expected_display, (query, title, display, aliases)
+
+    with tempfile.TemporaryDirectory() as temp:
+        anime_final = Path(temp) / "_as"
+        anime_staging = Path(temp) / "_as-new"
+        anime_final.mkdir()
+        anime_staging.mkdir()
+        original_final, original_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = anime_final, anime_staging
+        try:
+            legacy_cases = (
+                (
+                    "Paripi Koumei, Ya Boy Kongming! S01 2022 [12Ew0]",
+                    ("Paripi Koumei", "Ya Boy Kongming!"),
+                ),
+                (
+                    "Yuusha ga Shinda!, The Legendary Hero is Dead! [12Ew1]=next2watchX",
+                    ("Yuusha ga Shinda!", "The Legendary Hero Is Dead!"),
+                ),
+                (
+                    "Yoku Wakaru Gendai Mahou, Modern Magic Made Simple [12Ew0]",
+                    ("Yoku Wakaru Gendai Mahou", "Modern Magic Made Simple"),
+                ),
+                (
+                    "Kinsou no Vermeil, Vermeil in Gold [12Ew0]",
+                    ("Kinsou no Vermeil", "Vermeil in Gold"),
+                ),
+            )
+            for old_name, aliases in legacy_cases:
+                legacy = anime_final / old_name
+                legacy.mkdir()
+                assert MODULE.matching_dirs(anime_final, aliases, 1) == [legacy]
+                rule = MODULE.Rule(
+                    "canonical_anime_s01", "anime_batch", anime_final,
+                    ", ".join(aliases), aliases, 1, 12, total=12,
+                )
+                destination, _, rename_from, _, merge_sources = MODULE.destination_for(rule)
+                assert destination == anime_final / f"{', '.join(aliases)} S01 [12Ew0]"
+                assert rename_from == legacy and merge_sources == []
+                legacy.rmdir()
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = original_final, original_staging
+
     robot_plus_display, robot_plus_aliases = MODULE.known_anime_aliases(
         MODULE.display_title("[HorribleSubs] Robot Girls Z Plus (01-06) [1080p] (Batch)")
     )
@@ -2715,13 +2780,16 @@ def main() -> None:
         )
 
         old_verify = MODULE.verify_media_integrity
+        old_sha256 = MODULE.sha256_file
         integrity_calls: list[Path] = []
+        hash_calls: list[Path] = []
 
         def fake_integrity_check(path: Path) -> str:
             integrity_calls.append(Path(path))
             return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
         MODULE.verify_media_integrity = fake_integrity_check
+        MODULE.sha256_file = lambda path: hash_calls.append(Path(path)) or old_sha256(Path(path))
 
         class MovingOcculticQbt:
             def __init__(self) -> None:
@@ -2765,7 +2833,8 @@ def main() -> None:
             )
             assert len(receipts) == 12
             assert integrity_calls == [], "routine qB batch moves must not full-decode videos"
-            assert all(receipt["sha256"] for receipt in receipts)
+            assert hash_calls == [], "qB-verified routine batch moves must not rehash every media file"
+            assert all(not receipt["sha256"] for receipt in receipts)
             assert not moving_qbt.info()
             assert not save.exists()
             assert all(Path(str(member["destination"])).is_file() for member in manifest)
@@ -2784,6 +2853,7 @@ def main() -> None:
             assert MODULE.verify_rows(moving_qbt, [verify_row], [result_row]) == 0
         finally:
             MODULE.verify_media_integrity = old_verify
+            MODULE.sha256_file = old_sha256
 
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
