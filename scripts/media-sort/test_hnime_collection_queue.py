@@ -225,6 +225,24 @@ class HnimeQueueTests(unittest.TestCase):
         self.assertEqual(item["state"], "pending")
         self.assertFalse(item["payload"]["detach_after_move"])
 
+    def test_sukebei_tracker_wf_is_detached_but_nyaa_tracker_is_not(self) -> None:
+        sukebei = self.torrent(
+            name="Sukebei mirror", digest="8" * 40,
+            folder=self.legacy / "Sukebei mirror",
+            tracker="http://sukebei.tracker.wf:8888/announce",
+        )
+        nyaa = self.torrent(
+            name="Nyaa mirror", digest="7" * 40,
+            folder=self.legacy / "Nyaa mirror",
+            tracker="http://nyaa.tracker.wf:7777/announce",
+        )
+
+        items = self.plan([sukebei, nyaa])["new_items"]
+        by_hash = {item["qbt_hash"]: item for item in items}
+
+        self.assertEqual(by_hash["8" * 40]["operation"], "detach_keep_then_organize")
+        self.assertEqual(by_hash["7" * 40]["operation"], "organize_then_qbt_remove_keep")
+
     def test_json_cli_accepts_stdin_and_snapshot_file(self) -> None:
         torrent = self.torrent(
             name="CLI input", digest="8" * 40,

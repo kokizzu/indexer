@@ -41,7 +41,7 @@ EPISODE_NUMBER_PATTERNS = (
     re.compile(r"(?:^|[\s._-])0*(\d{1,3})(?:v\d+)?(?=$|[\s._[(])", re.IGNORECASE),
 )
 UNCENSORED_RE = re.compile(r"(?:^|[^A-Za-z0-9])(?:uncensored|uncen|unc)(?:$|[^A-Za-z0-9])", re.IGNORECASE)
-SUKEBEI_HOSTS = {"sukebei.nyaa.si"}
+SUKEBEI_HOSTS = {"sukebei.nyaa.si", "sukebei.tracker.wf"}
 HNIME_TITLE_ALIASES = {"harem": "Harem Camp", "haremcamp": "Harem Camp"}
 
 MountPreflight = Callable[[Iterable[str | Path], bool], Any]
