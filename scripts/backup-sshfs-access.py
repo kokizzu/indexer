@@ -15,6 +15,7 @@ import tempfile
 
 MOUNT = Path("/media/kyz/sshflashtor")
 BACKUP = MOUNT / "popos-backup"
+MIGRATION_SOURCE_MOUNT = Path("/media/kyz/sshglashtor")
 FSTAB = Path("/etc/fstab")
 FUSE_CONF = Path("/etc/fuse.conf")
 ROLLBACK_ROOT = Path("/var/lib/indexer/backup-sshfs-access")
@@ -158,9 +159,10 @@ def configure() -> None:
     print(f"Updated system configuration. Root-only rollback copies: {rollback}")
 
 
-def process_users() -> list[tuple[str, str]]:
+def process_users(mount: Path = MOUNT, proc_root: Path = Path("/proc")) -> list[tuple[str, str]]:
     users = set()
-    for process in Path("/proc").iterdir():
+    mount_text = str(mount)
+    for process in proc_root.iterdir():
         if not process.name.isdecimal():
             continue
         try:
@@ -177,10 +179,21 @@ def process_users() -> list[tuple[str, str]]:
                 path = str(descriptor.readlink()).removesuffix(" (deleted)")
             except OSError:
                 continue
-            if path == str(MOUNT) or path.startswith(str(MOUNT) + "/"):
+            if path == mount_text or path.startswith(mount_text + "/"):
                 users.add((process.name, command))
                 break
     return sorted(users)
+
+
+def report_mount_users() -> None:
+    for mount in (MOUNT, MIGRATION_SOURCE_MOUNT):
+        users = process_users(mount)
+        if not users:
+            print(f"{mount}: no open-file users")
+            continue
+        print(f"{mount}: {len(users)} open-file user(s)")
+        for pid, command in users:
+            print(f"  PID {pid}: {command}")
 
 
 def run_quietly(args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -289,7 +302,7 @@ def verify_user() -> None:
 
 def main() -> None:
     if len(sys.argv) != 2:
-        raise SystemExit("usage: backup-sshfs-access.py plan|configure|remount|verify-root|verify-user|diagnose")
+        raise SystemExit("usage: backup-sshfs-access.py plan|configure|remount|verify-root|verify-user|diagnose|users")
     mode = sys.argv[1]
     if mode == "plan":
         plan()
@@ -303,6 +316,8 @@ def main() -> None:
         verify_user()
     elif mode == "diagnose":
         diagnose()
+    elif mode == "users":
+        report_mount_users()
     else:
         raise SystemExit("unknown mode")
 
