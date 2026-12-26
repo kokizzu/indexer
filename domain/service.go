@@ -2092,6 +2092,16 @@ func (d *Domain) Roots(priority string) []RootInfo {
 			if root == "" {
 				continue
 			}
+			duplicate := false
+			for _, existing := range roots {
+				if filepath.Clean(existing.Path) == filepath.Clean(root) {
+					duplicate = true
+					break
+				}
+			}
+			if duplicate {
+				continue
+			}
 			if d.mediaMountGuard.Enabled() {
 				if _, err := d.CheckMediaMounts([]string{root}, false); err != nil {
 					continue
@@ -2104,6 +2114,9 @@ func (d *Domain) Roots(priority string) []RootInfo {
 	}
 	addRoot(d.Cfg.UnsortedRoots, "unsorted")
 	addRoot(d.Cfg.SortedRoots, "sorted")
+	if d.Cfg.HnimeRoot != "" {
+		addRoot([]string{d.Cfg.HnimeRoot}, "hnime")
+	}
 	sort.SliceStable(roots, func(i, j int) bool {
 		if len(priorityRoots) == 0 {
 			return roots[i].Path < roots[j].Path

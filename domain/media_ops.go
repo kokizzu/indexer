@@ -392,7 +392,7 @@ func (d *Domain) mediaIndexRootFor(path string) (RootInfo, bool) {
 	for _, candidate := range []struct {
 		paths []string
 		kind  string
-	}{{d.Cfg.UnsortedRoots, "unsorted"}, {d.Cfg.SortedRoots, "sorted"}} {
+	}{{d.Cfg.UnsortedRoots, "unsorted"}, {d.Cfg.SortedRoots, "sorted"}, {[]string{d.Cfg.HnimeRoot}, "hnime"}} {
 		for _, rawRoot := range candidate.paths {
 			root := filepath.Clean(rawRoot)
 			if root == "." || (path != root && !strings.HasPrefix(path, root+string(os.PathSeparator))) {

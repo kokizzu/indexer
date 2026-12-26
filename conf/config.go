@@ -19,6 +19,7 @@ const (
 	DefaultClickHousePass = "passC"
 	DefaultMoviesExts     = "mkv avi mpg mpeg mp4 m4v mov webm wmv"
 	DefaultSubtitleExts   = "sub idx srt"
+	DefaultHnimeRoot      = "/media/kyz/sshflashtor/_hnime"
 )
 
 type Config struct {
@@ -37,6 +38,7 @@ type Config struct {
 	MediaOpsDB                 string
 	MediaOpsWorkflowDir        string
 	MediaMountExpectationsPath string
+	HnimeRoot                  string
 	MoviesExts                 []string
 	SubtitleExts               []string
 }
@@ -82,6 +84,7 @@ func loadConfigFiles(paths ...string) (Config, error) {
 		MediaOpsDB:                 cleanOptionalPath(get("MEDIA_OPS_DB", filepath.Join("state", "media-sort", "progress.sqlite"))),
 		MediaOpsWorkflowDir:        cleanOptionalPath(get("MEDIA_OPS_WORKFLOW_DIR", ".")),
 		MediaMountExpectationsPath: cleanOptionalPath(get("MEDIA_MOUNT_EXPECTATIONS", filepath.Join("state", "media-sort", "mount-expectations.json"))),
+		HnimeRoot:                  cleanOptionalPath(get("HNIME_ROOT", DefaultHnimeRoot)),
 		MoviesExts:                 ParseSpaceList(get("MOVIES_EXTS", DefaultMoviesExts)),
 		SubtitleExts:               ParseSpaceList(get("SUBTITLE_EXTS", DefaultSubtitleExts)),
 	}
@@ -196,5 +199,17 @@ func cleanOptionalPath(raw string) string {
 func (c Config) AllRoots() []string {
 	out := append([]string{}, c.SortedRoots...)
 	out = append(out, c.UnsortedRoots...)
+	if root := cleanOptionalPath(c.HnimeRoot); root != "" {
+		found := false
+		for _, existing := range out {
+			if filepath.Clean(existing) == root {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, root)
+		}
+	}
 	return out
 }

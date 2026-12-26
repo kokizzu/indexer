@@ -64,7 +64,7 @@ func TestMediaOpsMoveRefreshesDestinationSubtreeIncrementally(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	d := New(conf.Config{SortedRoots: []string{root}, MoviesExts: []string{"mkv"}})
+	d := New(conf.Config{HnimeRoot: root, MoviesExts: []string{"mkv"}})
 	d.Store = model.NewStore(conf.Config{ClickHouseURL: clickhouse.URL, ClickHouseDB: "indexer"}, clickhouse.Client())
 	if err := d.syncMediaOpsMoves(ops); err != nil {
 		t.Fatal(err)
@@ -85,11 +85,21 @@ func TestMediaOpsMoveRefreshesDestinationSubtreeIncrementally(t *testing.T) {
 	if !strings.Contains(requests[2], "ALTER TABLE entries DELETE WHERE") || !strings.Contains(requests[2], modelSQLQuote(scope)) {
 		t.Fatalf("replacement delete was not scoped: %s", requests[2])
 	}
-	if !strings.Contains(requests[3], `"path":"`+video+`"`) || !strings.Contains(requests[3], `"rootKind":"sorted"`) {
+	if !strings.Contains(requests[3], `"path":"`+video+`"`) || !strings.Contains(requests[3], `"rootKind":"hnime"`) {
 		t.Fatalf("moved video was not reinserted under its final root: %s", requests[3])
 	}
 	if !strings.HasPrefix(requests[4], "SELECT ancestor,") || !strings.Contains(requests[5], "UPDATE subtree_size") {
 		t.Fatalf("ancestor directory summaries not refreshed: %#v", requests[4:])
+	}
+}
+
+func TestRootsIncludesCanonicalHnimeRoot(t *testing.T) {
+	root := t.TempDir()
+	d := New(conf.Config{HnimeRoot: root})
+
+	got := d.Roots("")
+	if len(got) != 1 || got[0] != (RootInfo{Path: root, Kind: "hnime"}) {
+		t.Fatalf("Roots()=%#v, want only the Hnime root %q", got, root)
 	}
 }
 
