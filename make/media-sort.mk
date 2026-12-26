@@ -359,6 +359,19 @@ media-sort-movie-ops-service-install:
 	install -D -m 0644 deploy/movie-ops-wd12-hourly.service "$(HOME)/.config/systemd/user/movie-ops-wd12-hourly.service"
 	systemctl --user daemon-reload
 
+.PHONY: media-sort-movie-ops-notifier-plan media-sort-movie-ops-notifier-retire media-sort-movie-ops-notifier-verify media-sort-movie-ops-notifier-test
+media-sort-movie-ops-notifier-plan:
+	python3 -B scripts/media-sort/retire_wd12_hourly_notifier.py plan
+
+media-sort-movie-ops-notifier-retire:
+	python3 -B scripts/media-sort/retire_wd12_hourly_notifier.py retire
+
+media-sort-movie-ops-notifier-verify:
+	python3 -B scripts/media-sort/retire_wd12_hourly_notifier.py verify
+
+media-sort-movie-ops-notifier-test:
+	python3 -B scripts/media-sort/test_retire_wd12_hourly_notifier.py
+
 media-sort-sorter-canonicalize:
 	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" PLAN_MODE="$(PLAN_MODE)" python3 -u scripts/media-sort/canonicalize_sort_finished_qbt_plan.py
 
