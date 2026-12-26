@@ -296,7 +296,8 @@
   <section class="mediaOpsSection">
     <h2>Queue lanes</h2>
     <div class="mediaOpsTableWrap mediaOpsQueueWrap">
-      <table class="mediaOpsTable">
+      <table class="mediaOpsTable mediaOpsQueueTable">
+        <colgroup><col style="width:25%"><col style="width:10%"><col style="width:10%"><col style="width:14%"><col style="width:13%"><col style="width:13%"><col style="width:15%"></colgroup>
         <thead><tr><th>Lane</th><th>Queued</th><th>Running</th><th>Completed</th><th>Partial</th><th>Failed</th><th>Interrupted</th></tr></thead>
         <tbody>
           {#if !queues.length}
@@ -324,7 +325,8 @@
       <div class="mediaOpsEmpty">No phase timing recorded for this run</div>
     {:else}
       <div class="mediaOpsTableWrap mediaOpsTimelineWrap">
-        <table class="mediaOpsTable">
+        <table class="mediaOpsTable mediaOpsTimelineTable">
+          <colgroup><col style="width:4%"><col style="width:11%"><col style="width:9%"><col style="width:8%"><col style="width:24%"><col style="width:32%"><col style="width:12%"></colgroup>
           <thead><tr><th>#</th><th>Phase</th><th>Status</th><th>Duration</th><th>Item</th><th>Activity / error</th><th>Last update</th></tr></thead>
           <tbody>
             {#each steps as step (step.id)}
@@ -344,7 +346,8 @@
   <section class="mediaOpsSection">
     <h2>Recent runs</h2>
     <div class="mediaOpsTableWrap mediaOpsRunsWrap">
-      <table class="mediaOpsTable">
+      <table class="mediaOpsTable mediaOpsRunsTable">
+        <colgroup><col style="width:22%"><col style="width:12%"><col style="width:10%"><col style="width:10%"><col style="width:34%"><col style="width:12%"></colgroup>
         <thead><tr><th>Task</th><th>Lane</th><th>Status</th><th>Elapsed</th><th>Activity / error</th><th>Items</th></tr></thead>
         <tbody>
           {#if !runs.length}
@@ -370,7 +373,8 @@
       {#if selectedRunId}<button class="detailsButton" type="button" onclick={followLiveQueue}>Follow active queue</button>{/if}
     </div>
     <div class="mediaOpsTableWrap">
-      <table class="mediaOpsTable">
+      <table class="mediaOpsTable mediaOpsItemsTable">
+        <colgroup><col style="width:25%"><col style="width:9%"><col style="width:10%"><col style="width:10%"><col style="width:28%"><col style="width:18%"></colgroup>
         <thead>
           <tr><th>Title</th><th>State</th><th>Category</th><th>Size</th><th>Source → Destination</th><th>Details</th></tr>
         </thead>
@@ -427,10 +431,11 @@
   .mediaOpsQueueWrap, .mediaOpsRunsWrap, .mediaOpsTimelineWrap { max-height:260px; }
   .mediaOpsDiagnosis { display:flex; flex-wrap:wrap; gap:6px 18px; padding:8px 0; font-size:12px; border-bottom:1px solid var(--line); }
   .mediaOpsTableWrap { overflow:auto; max-height:calc(100vh - 310px); border-top:1px solid var(--line); }
-  .mediaOpsTable { width:100%; border-collapse:collapse; font-size:13px; }
-  .mediaOpsTable th, .mediaOpsTable td { padding:9px 10px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+  .mediaOpsTable { width:100%; min-width:760px; table-layout:fixed; border-collapse:collapse; font-size:13px; }
+  .mediaOpsTimelineTable, .mediaOpsRunsTable, .mediaOpsItemsTable { min-width:1080px; }
+  .mediaOpsTable th, .mediaOpsTable td { padding:9px 10px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; overflow-wrap:anywhere; }
   .mediaOpsTable th { position:sticky; top:0; background:var(--panel); z-index:1; }
-  .pathCell { min-width:260px; max-width:420px; overflow-wrap:anywhere; color:var(--muted); font-size:12px; }
+  .pathCell { color:var(--muted); font-size:12px; }
   .pathCell div + div { margin-top:3px; color:var(--ink); }
   .nowrap { white-space:nowrap; }
   .state { display:inline-block; min-width:52px; text-transform:uppercase; font-size:11px; }

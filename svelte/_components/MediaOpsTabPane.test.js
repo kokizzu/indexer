@@ -13,6 +13,10 @@ test('Media Ops pane compiles with queue controls and a phase timeline', () => {
   assert.match(source, /queueName === 'integrity-check'/);
   assert.match(source, /full-video-decode': 'Full video decode'/);
   assert.match(source, /mediaOpsTimelineWrap/);
+  assert.match(source, /mediaOpsTimelineTable/);
+  assert.match(source, /<colgroup>[\s\S]*?<\/colgroup>/);
+  assert.match(source, /table-layout:\s*fixed/);
+  assert.match(source, /mediaOpsTimelineTable[\s\S]*?Activity \/ error/);
   assert.match(source, /Longest completed phase/);
   assert.match(source, /steps\s*=\s*snapshot\?\.steps/);
   assert.match(source, /<th>Interrupted<\/th>/);
