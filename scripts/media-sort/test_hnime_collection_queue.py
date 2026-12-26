@@ -243,6 +243,24 @@ class HnimeQueueTests(unittest.TestCase):
         self.assertEqual(by_hash["8" * 40]["operation"], "detach_keep_then_organize")
         self.assertEqual(by_hash["7" * 40]["operation"], "organize_then_qbt_remove_keep")
 
+    def test_live_tracker_rotation(self) -> None:
+        row = {"hash": "a" * 40, "tracker": "udp://general.invalid/announce"}
+        snapshot = {"completed_torrents": [row]}
+        with patch("builtins.print") as log:
+            def fetch(endpoint, params):
+                self.assertEqual(endpoint, "/api/v2/torrents/trackers")
+                self.assertEqual(params, {"hash": row["hash"]})
+                return [{"url": row["tracker"]}, {"url": "http://sukebei.tracker.wf:8888/announce"}]
+
+            MODULE.resolve_live_trackers(snapshot, fetch)
+            self.assertTrue(MODULE.is_sukebei_tracker(row["tracker"]))
+            MODULE.resolve_live_trackers(snapshot, lambda *_: [
+                {"url": "http://nyaa.tracker.wf/announce"},
+                {"url": "http://sukebei.tracker.wf/announce"},
+            ])
+            self.assertFalse(MODULE.is_sukebei_tracker(row["tracker"]))
+            log.assert_not_called()
+
     def test_json_cli_accepts_stdin_and_snapshot_file(self) -> None:
         torrent = self.torrent(
             name="CLI input", digest="8" * 40,

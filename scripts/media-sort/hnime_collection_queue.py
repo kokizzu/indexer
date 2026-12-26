@@ -260,6 +260,21 @@ def _tracker_urls(value: Any) -> list[str]:
     return []
 
 
+def resolve_live_trackers(snapshot: dict[str, Any], fetch: Callable) -> None:
+    # qB's summary tracker rotates. Never persist full announce URLs or passkeys.
+    for row in snapshot["completed_torrents"]:
+        row["tracker"] = ""
+        try:
+            trackers = fetch("/api/v2/torrents/trackers", {"hash": row["hash"]})
+            hosts = {(urlparse(url).hostname or "").casefold().rstrip(".")
+                     for url in _tracker_urls(trackers)}
+        except (ValueError, OSError, RuntimeError):
+            continue  # Keep the record if the tracker list cannot be verified.
+        matches = hosts & SUKEBEI_HOSTS
+        if matches and not hosts.intersection({"nyaa.si", "nyaa.tracker.wf"}):
+            row["tracker"] = "https://" + min(matches)
+
+
 def is_sukebei_tracker(value: Any) -> bool:
     for tracker in _tracker_urls(value):
         host = (urlparse(tracker).hostname or "").casefold().rstrip(".")
@@ -1611,9 +1626,9 @@ def _main(argv: list[str] | None = None) -> int:
             roots = [args.canonical_root, *legacy]
             if len(roots) != 2:
                 raise ValueError("live HCollection planner requires exactly one legacy source root")
-            snapshot = qbt_search_queue.inspect_hnime_collection(
-                sorter.QbtClient(), "HCollection", roots,
-            )
+            client = sorter.QbtClient()
+            snapshot = qbt_search_queue.inspect_hnime_collection(client, "HCollection", roots)
+            resolve_live_trackers(snapshot, client.json)
             result = plan_json_snapshot(
                 snapshot, canonical_root=args.canonical_root, legacy_roots=legacy,
                 mount_preflight=default_mount_preflight,
