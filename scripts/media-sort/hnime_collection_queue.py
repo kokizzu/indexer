@@ -389,6 +389,7 @@ def _episode_range(numbers: Iterable[int]) -> str:
 def _hnime_title(name: str) -> str:
     clean = EPISODE_SUFFIX_RE.sub("", name).strip()
     clean = display_title(clean)
+    clean = re.sub(r"\s+\d{2,3}-\d{2,3}(?:\s*\[HS\])?(?:\s*\[DVDRip [^]]+\])?$", "", clean, flags=re.I)
     clean = re.sub(
         r"\s*\((?=[^)]*\b(?:DVD|DVDRip|BluRay|BD|WEBRip|WEB-DL|1080p|720p|480p|H\.264|x264|x265)\b)[^)]*\)\s*$",
         "",
@@ -823,6 +824,7 @@ def plan_json_snapshot(
             unresolved_active.add("*")
 
     prepared: list[dict[str, Any]] = []
+    mp4_groups: dict[str, set[str]] = {}
     for size, digest, row in candidates:
         try:
             files = _row_files(row)
@@ -840,6 +842,8 @@ def plan_json_snapshot(
                 group_labels_seen.setdefault(key, set()).add(title)
                 if source.suffix.casefold() == ".mkv":
                     group_paths.setdefault(key, set()).add(str(source))
+                elif source.suffix.casefold() == ".mp4":
+                    mp4_groups.setdefault(key, set()).add(str(source))
             prepared.append({
                 "size": size, "hash": digest, "row": row, "files": files,
                 "source_root": source_root, "present": present, "error": "",
@@ -851,6 +855,16 @@ def plan_json_snapshot(
                 "source_root": None, "present": [], "error": str(exc),
             })
 
+    # Only use MP4 episode numbers when there is no MKV coverage for this title.
+    mp4_only = set()
+    for key, paths in mp4_groups.items():
+        if key not in group_paths and all(
+            re.search(r"(?: - |S\d{1,2}E)\d{1,3}\b", Path(path).stem, re.I)
+            for path in paths
+        ):
+            group_paths[key] = paths
+            mp4_only.add(key)
+
     # Detached episodes still contribute to the label, never to the qB move manifest.
     coverage_errors = {}
     for key, paths in group_paths.items():
@@ -861,8 +875,9 @@ def plan_json_snapshot(
                 mount_preflight([folder], False)
                 if folder.is_symlink() or _group_key(_hnime_title(folder.name)) != key:
                     raise ValueError("ambiguous canonical title folder")
+                extension = ".mp4" if key in mp4_only else ".mkv"
                 for sibling in folder.iterdir():
-                    if sibling.suffix.casefold() != ".mkv" or str(sibling) in paths:
+                    if sibling.suffix.casefold() != extension or str(sibling) in paths:
                         continue
                     if str(sibling) in active_paths or sibling.is_symlink():
                         raise ValueError("active or linked episode in title folder")

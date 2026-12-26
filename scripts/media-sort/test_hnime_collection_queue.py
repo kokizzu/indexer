@@ -121,6 +121,17 @@ class HnimeQueueTests(unittest.TestCase):
             mount_preflight=self.preflight,
         )
 
+    def test_numbered_mp4_batch_without_mkv(self) -> None:
+        row = self.torrent_with_filenames(
+            name="Show", digest="8" * 40,
+            folder=self.legacy / "[Group] Show 01-02 [HS] [DVDRip 576p AVC AC3]",
+            filenames=("Show - 01 [HS].mp4", "Show - 02 [HS].mp4"),
+        )
+        item = self.json_plan([row])["items"][0]
+        self.assertEqual(item["state"], "pending", item["reason"])
+        self.assertEqual(item["destinationPath"], str(self.canonical / "Show [2Ew0]"))
+        self.assertEqual(MODULE._hnime_title("[Group] Show 01-02 [DVDRip 480p AVC AC3]"), "Show")
+
     def test_detached_siblings_preserve_episode_coverage(self) -> None:
         folder = self.canonical / "Lemon Hakusho [7Ew0]=unc"
         row = self.torrent_with_filenames(
