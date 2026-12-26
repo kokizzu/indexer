@@ -2764,7 +2764,8 @@ def main() -> None:
                 moving_qbt, batch_row, dict(moving_qbt.info_row)
             )
             assert len(receipts) == 12
-            assert integrity_calls == [Path(str(member["source"])) for member in manifest]
+            assert integrity_calls == [], "routine qB batch moves must not full-decode videos"
+            assert all(receipt["sha256"] for receipt in receipts)
             assert not moving_qbt.info()
             assert not save.exists()
             assert all(Path(str(member["destination"])).is_file() for member in manifest)
@@ -4332,9 +4333,13 @@ def main() -> None:
                 applied = MODULE.apply_rows(qbt, planned)
                 assert applied[0]["result"] == "merged_qbt_batch_and_qbt_removed", applied[0]
                 assert qbt.removed
+                assert verified_names == [], (
+                    "folder consolidation must hash-check existing keepers and unique qB episodes, "
+                    "not full-decode them"
+                )
                 assert source_paths[0].name not in verified_names
                 assert source_paths[1].name not in verified_names
-                assert source_paths[2].name in verified_names
+                assert source_paths[2].name not in verified_names, "unique batch episode must not full-decode"
                 destination_dir = Path(planned[0]["destination_dir"])
                 assert len(list(destination_dir.glob("*.mkv"))) == 3
                 assert (destination_dir / source_paths[2].name).is_file()
