@@ -42,6 +42,7 @@ EPISODE_NUMBER_PATTERNS = (
 )
 UNCENSORED_RE = re.compile(r"(?:^|[^A-Za-z0-9])(?:uncensored|uncen|unc)(?:$|[^A-Za-z0-9])", re.IGNORECASE)
 SUKEBEI_HOSTS = {"sukebei.nyaa.si"}
+HNIME_TITLE_ALIASES = {"harem": "Harem Camp", "haremcamp": "Harem Camp"}
 
 MountPreflight = Callable[[Iterable[str | Path], bool], Any]
 
@@ -370,9 +371,28 @@ def _episode_range(numbers: Iterable[int]) -> str:
     return f"{','.join(spans)}Ew0"
 
 
+def _hnime_title(name: str) -> str:
+    clean = EPISODE_SUFFIX_RE.sub("", name).strip()
+    clean = display_title(clean)
+    clean = re.sub(
+        r"\s*\((?=[^)]*\b(?:DVD|DVDRip|BluRay|BD|WEBRip|WEB-DL|1080p|720p|480p|H\.264|x264|x265)\b)[^)]*\)\s*$",
+        "",
+        clean,
+        flags=re.IGNORECASE,
+    )
+    clean = re.sub(
+        r"\s+[-–—]\s*\d{1,3}(?:\s*[-–—]\s*\d{1,3})?(?:v\d+)?(?=\s|$|[\[(])",
+        "",
+        clean,
+    )
+    clean = re.sub(r"\s+", " ", clean).strip(" -–—")
+    key = re.sub(r"[\W_]+", "", clean.casefold())
+    return HNIME_TITLE_ALIASES.get(key, clean)
+
+
 def _with_count(name: str, count: int, episode_numbers: Iterable[int] = (),
                 uncensored: bool = False, episode_file_count: int | None = None) -> str:
-    clean = name.strip()
+    clean = _hnime_title(name)
     if not clean or clean in {".", ".."} or "/" in clean or "\\" in clean:
         raise ValueError("unsafe Hnime folder title")
     if count < 1:
@@ -390,8 +410,11 @@ def _with_count(name: str, count: int, episode_numbers: Iterable[int] = (),
 def _group_title(row: dict[str, Any], source: Path, source_root: Path) -> tuple[str, Path]:
     relative = source.relative_to(source_root)
     if len(relative.parts) > 1:
-        return EPISODE_SUFFIX_RE.sub("", relative.parts[0]).strip(), source_root / relative.parts[0]
-    title = display_title(Path(str(row.get("name") or source.name)).stem)
+        return _hnime_title(relative.parts[0]), source_root / relative.parts[0]
+    row_title = _hnime_title(display_title(Path(str(row.get("name") or "")).stem))
+    source_title = _member_title(source.name)
+    row_key, source_key = _group_key(row_title), _group_key(source_title)
+    title = source_title if source_title and (not row_title or row_key in source_key) else row_title
     if not title:
         raise ValueError("flat qB member has no safe title")
     return title, source_root
@@ -399,6 +422,24 @@ def _group_title(row: dict[str, Any], source: Path, source_root: Path) -> tuple[
 
 def _group_key(name: str) -> str:
     return re.sub(r"[\W_]+", "", EPISODE_SUFFIX_RE.sub("", name).casefold())
+
+
+def _member_title(name: str) -> str:
+    clean = re.sub(r"^\s*(?:\[[^]]*\]\s*)+", "", Path(name).stem)
+    clean = clean.replace(".", " ").replace("_", " ")
+    episode = re.search(
+        r"(?:\s+[-–—]\s*0*\d{1,3}(?:v\d+)?|\s+S\d{1,2}E\d{1,3}(?:v\d+)?)"
+        r"(?=\s|$|[\[(])",
+        clean,
+        flags=re.IGNORECASE,
+    )
+    if episode:
+        clean = clean[:episode.start()]
+    else:
+        clean = display_title(clean)
+    clean = re.sub(r"\s+", " ", clean).strip(" -–—")
+    key = re.sub(r"[\W_]+", "", clean.casefold())
+    return HNIME_TITLE_ALIASES.get(key, clean)
 
 
 def _destination_layout(row: dict[str, Any], entries: list[dict[str, Any]],
@@ -458,7 +499,7 @@ def _destination_layout(row: dict[str, Any], entries: list[dict[str, Any]],
         source_folder = root_resolved
         target_parent = canonical
     else:
-        base_name = EPISODE_SUFFIX_RE.sub("", container.name).strip()
+        base_name = _hnime_title(container.name)
         try:
             relative_container = container_resolved.relative_to(root_resolved)
         except ValueError as exc:

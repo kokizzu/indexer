@@ -445,6 +445,66 @@ class HnimeQueueTests(unittest.TestCase):
             str(self.canonical / f"{title} [8-8Ew0]=unc"),
         )
 
+    def test_hnime_folder_title_strips_release_group_batch_and_quality(self) -> None:
+        torrent = self.torrent_with_filenames(
+            name="[Emotion] Otonari no Nie - 01-02 (DVD 720x480 h264 AC3)",
+            digest="d" * 40,
+            folder=self.legacy / "[Emotion] Otonari no Nie - 01-02 (DVD 720x480 h264 AC3) [2Ew0]",
+            filenames=(
+                "[Emotion] Otonari no Nie - 01 (DVD 720x480 h264 AC3) [EFE6E7F1].mkv",
+                "[Emotion] Otonari no Nie - 02 (DVD 720x480 h264 AC3) [A85AD332].mkv",
+            ),
+        )
+
+        item = self.plan([torrent])["new_items"][0]
+
+        self.assertEqual(
+            item["destinations"][0]["folder"],
+            str(self.canonical / "Otonari no Nie [2Ew0]"),
+        )
+
+    def test_generic_qbt_title_uses_specific_filename_and_unique_episode_range(self) -> None:
+        doomdos = self.torrent_with_filenames(
+            name="Harem",
+            digest="e" * 40,
+            folder=self.legacy,
+            filenames=tuple(
+                f"[Doomdos] - Harem Camp! - {episode:02d} [Uncensored] [Dub] [1080p OV WEB-DL].mkv"
+                for episode in range(1, 9)
+            ),
+        )
+        toonshub = self.torrent_with_filenames(
+            name="Harem Camp",
+            digest="f" * 40,
+            folder=self.canonical,
+            filenames=tuple(
+                f"Harem.Camp.S01E{episode:02d}.UNCENSORED.OV.WEB-DL.ENG-ToonsHub.mkv"
+                for episode in (1, 5, 7)
+            ),
+        )
+
+        source = self.legacy / doomdos["files"][0]["name"]
+        self.assertEqual(
+            MODULE._group_title(doomdos, source, self.legacy)[0],
+            "Harem Camp",
+            (source.name, MODULE.display_title(source.stem), MODULE._member_title(source.name)),
+        )
+        source = self.canonical / toonshub["files"][0]["name"]
+        self.assertEqual(
+            MODULE._group_title(toonshub, source, self.canonical)[0],
+            "Harem Camp",
+            (source.name, MODULE._member_title(source.name)),
+        )
+
+        items = self.plan([doomdos, toonshub])["new_items"]
+
+        self.assertEqual(len(items), 2)
+        self.assertEqual(
+            {item["destinations"][0]["folder"] for item in items},
+            {str(self.canonical / "Harem Camp [8Ew0]=unc")},
+            items,
+        )
+
     def test_episode_number_after_numbered_title_is_selected(self) -> None:
         torrent = self.torrent_with_filenames(
             name="The 100 Girlfriends Who Really, Really, Really, Really, Really Love You",
