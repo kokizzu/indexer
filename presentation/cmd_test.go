@@ -71,3 +71,42 @@ func TestRunManageRemoteQueueUsesConfiguredPassword(t *testing.T) {
 		t.Fatal("password was printed")
 	}
 }
+
+func TestRunManageRemoteQueueQueuesDelete(t *testing.T) {
+	t.Setenv("MEDIA_OPS_MANAGE_ACTION", "delete")
+	t.Setenv("MEDIA_OPS_MANAGE_SOURCE", "/media/library/duplicate-season")
+	t.Setenv("MEDIA_OPS_MANAGE_DESTINATION", "")
+	t.Setenv("MEDIA_OPS_MANAGE_NEW_PATH", "")
+	var received domain.ManageQueueIn
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/manage/queue" {
+			t.Errorf("request = %s %s, want POST /api/manage/queue", r.Method, r.URL.Path)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true,"message":"queued delete task-1"}`)
+	}))
+	defer server.Close()
+	t.Setenv("MEDIA_OPS_URL", server.URL)
+
+	var stdout, stderr bytes.Buffer
+	cli := &CLI{
+		Domain: &domain.Domain{Cfg: conf.Config{Password: "configured-secret"}},
+		Stdout: &stdout,
+		Stderr: &stderr,
+	}
+	if code := cli.runManageRemoteQueue(); code != 0 {
+		t.Fatalf("runManageRemoteQueue() = %d, stderr = %q", code, stderr.String())
+	}
+	if received.Action != "delete" || received.SrcPath != "/media/library/duplicate-season" {
+		t.Fatalf("request fields = %#v", received)
+	}
+	if received.Password != "configured-secret" {
+		t.Fatal("request did not use configured password")
+	}
+	if strings.Contains(stdout.String(), "configured-secret") || strings.Contains(stderr.String(), "configured-secret") {
+		t.Fatal("password was printed")
+	}
+}

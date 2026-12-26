@@ -414,7 +414,7 @@ media-ops-inventory-review-test:
 media-ops-sort-sync:
 	curl --fail --silent --show-error --request POST "$(MEDIA_OPS_URL)/api/media-ops/sync"
 
-.PHONY: media-ops-manage-status media-ops-rename-preview media-ops-rename-queue media-ops-move-preview media-ops-move-queue
+.PHONY: media-ops-manage-status media-ops-rename-preview media-ops-rename-queue media-ops-move-preview media-ops-move-queue media-ops-delete-queue
 MEDIA_OPS_SOURCE ?=
 MEDIA_OPS_NEW_PATH ?=
 MEDIA_OPS_DESTINATION ?=
@@ -440,6 +440,9 @@ media-ops-move-queue:
 	@test -n "$(MEDIA_OPS_DESTINATION)" || { printf '%s\n' 'Set MEDIA_OPS_DESTINATION to the reviewed destination directory'; exit 2; }
 	MEDIA_OPS_MANAGE_ACTION=move MEDIA_OPS_MANAGE_SOURCE="$(MEDIA_OPS_SOURCE)" MEDIA_OPS_MANAGE_DESTINATION="$(MEDIA_OPS_DESTINATION)" MEDIA_OPS_URL="$(MEDIA_OPS_URL)" go run main.go cli manage remote-queue
 
+media-ops-delete-queue:
+	@test -n "$(MEDIA_OPS_SOURCE)" || { printf '%s\n' 'Set MEDIA_OPS_SOURCE to the exact reviewed duplicate path'; exit 2; }
+	MEDIA_OPS_MANAGE_ACTION=delete MEDIA_OPS_MANAGE_SOURCE="$(MEDIA_OPS_SOURCE)" MEDIA_OPS_URL="$(MEDIA_OPS_URL)" go run main.go cli manage remote-queue
 .PHONY: media-ops-integrity-check
 media-ops-integrity-check:
 	@test -n "$$MEDIA_AUDIT_FILE" || { printf '%s\n' 'Set MEDIA_AUDIT_FILE to an absolute media path'; exit 2; }

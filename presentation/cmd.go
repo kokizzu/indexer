@@ -227,8 +227,13 @@ func (c *CLI) runManageRemoteQueue() int {
 			fmt.Fprintln(c.Stderr, "rename requires MEDIA_OPS_MANAGE_SOURCE and MEDIA_OPS_MANAGE_NEW_PATH")
 			return 2
 		}
+	case "delete":
+		if srcPath == "" {
+			fmt.Fprintln(c.Stderr, "delete requires MEDIA_OPS_MANAGE_SOURCE")
+			return 2
+		}
 	default:
-		fmt.Fprintln(c.Stderr, "MEDIA_OPS_MANAGE_ACTION must be move or rename")
+		fmt.Fprintln(c.Stderr, "MEDIA_OPS_MANAGE_ACTION must be move, rename, or delete")
 		return 2
 	}
 
