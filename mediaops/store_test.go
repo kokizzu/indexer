@@ -1,7 +1,10 @@
 package mediaops
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -28,6 +31,81 @@ func TestOpenUsesPowerLossDurableWALSettings(t *testing.T) {
 	}
 	if synchronous != 2 {
 		t.Fatalf("synchronous = %d, want FULL (2)", synchronous)
+	}
+}
+
+func TestQueueItemStatsReportCountsDurationsAndFFmpegSpeed(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	items := []PlanItem{
+		{ID: "item-100", Title: "Item 100", State: "pending", SizeBytes: 1 << 20},
+		{ID: "item-200", Title: "Item 200", State: "pending", SizeBytes: 1 << 20},
+		{ID: "item-300", Title: "Item 300", State: "pending", SizeBytes: 1 << 20},
+		{ID: "item-live", Title: "Live decode", State: "pending", SizeBytes: 1 << 20},
+		{ID: "item-held", Title: "Held item", State: "held", SizeBytes: 1 << 20},
+	}
+	if err := store.UpsertPlan(Run{ID: "sort-metrics", Task: "completed-qbt-sort", QueueName: "qbt-sort", Status: "running"}, items); err != nil {
+		t.Fatal(err)
+	}
+	for index, item := range items[:3] {
+		if err := store.UpdateItem("sort-metrics", item.ID, "running", "", ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.UpdateItem("sort-metrics", item.ID, "moved", "", ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.Exec(`UPDATE media_ops_items SET elapsed_ms=? WHERE run_id=? AND item_id=?`, int64((index+1)*100), "sort-metrics", item.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.UpdateItem("sort-metrics", "item-live", "running", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateItemProgress("sort-metrics", "item-live",
+		"FULL DECODE PROGRESS 50% time=60s speed=2.4x /library/live.mkv", 60, 2.4); err != nil {
+		t.Fatal(err)
+	}
+
+	snapshot, err := store.SnapshotForRun("sort-metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Queues) != 1 {
+		t.Fatalf("queues = %+v, want one queue", snapshot.Queues)
+	}
+	queue := snapshot.Queues[0]
+	if queue.CurrentItems != 1 || queue.LifetimeItems != 5 || queue.FinishedItems != 4 || queue.Past24Items != 4 {
+		t.Fatalf("queue item counts = %+v", queue)
+	}
+	if queue.TimingSamples != 3 || queue.MinElapsedMS != 100 || queue.MedianElapsedMS != 200 || queue.AverageElapsedMS != 200 || queue.MaxElapsedMS != 300 {
+		t.Fatalf("queue duration summary = %+v", queue)
+	}
+	if queue.CurrentItem != "Live decode" || queue.CurrentFFmpegSpeedX != 2.4 || queue.CurrentMediaSeconds != 60 {
+		t.Fatalf("queue live throughput = %+v", queue)
+	}
+}
+
+func TestQueueStatsWithoutRunningItemsStillReturnsSnapshot(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.UpsertPlan(Run{ID: "finished-only", Task: "completed-qbt-sort", QueueName: "qbt-sort", Status: "completed"}, []PlanItem{
+		{ID: "held", Title: "Held item", State: "held"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := store.SnapshotForRun("finished-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Queues) != 1 || snapshot.Queues[0].CurrentItems != 0 || snapshot.Queues[0].CurrentItem != "" {
+		t.Fatalf("queue stats with no running item = %+v", snapshot.Queues)
 	}
 }
 
@@ -92,6 +170,159 @@ func TestProgressPlanUpdatePreservesAppliedState(t *testing.T) {
 	}
 	if snapshot.Run.Moved != 1 || snapshot.Run.Pending != 0 {
 		t.Fatalf("plan refresh regressed applied state: %+v", snapshot.Run)
+	}
+}
+
+func TestPlanItemPayloadRoundTripAndCompression(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	payload := bytes.Repeat([]byte("opaque manifest entry\n"), 256)
+	if err := store.UpsertPlan(Run{ID: "payload-run", Task: "payload-test", QueueName: "payload-test", Status: "running"}, []PlanItem{
+		{ID: "payload-item", Title: "Payload item", State: "pending", Payload: payload},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var compressed []byte
+	var checksum string
+	if err := store.db.QueryRow(`SELECT payload_zlib, payload_sha256 FROM media_ops_items WHERE run_id=? AND item_id=?`, "payload-run", "payload-item").Scan(&compressed, &checksum); err != nil {
+		t.Fatal(err)
+	}
+	if len(compressed) == 0 || len(compressed) >= len(payload) {
+		t.Fatalf("compressed payload size = %d, original size = %d", len(compressed), len(payload))
+	}
+	digest := sha256.Sum256(payload)
+	if checksum != hex.EncodeToString(digest[:]) {
+		t.Fatalf("payload checksum = %q, want %q", checksum, hex.EncodeToString(digest[:]))
+	}
+
+	snapshot, err := store.SnapshotForRun("payload-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Items) != 1 {
+		t.Fatalf("snapshot item count = %d, want 1", len(snapshot.Items))
+	}
+	if !bytes.Equal(snapshot.Items[0].Payload, payload) {
+		t.Fatalf("snapshot payload bytes = %d, want %d", len(snapshot.Items[0].Payload), len(payload))
+	}
+
+	pending, err := store.PendingItems("payload-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 {
+		t.Fatalf("pending item count = %d, want 1", len(pending))
+	}
+	if !bytes.Equal(pending[0].Payload, payload) {
+		t.Fatalf("pending payload bytes = %d, want %d", len(pending[0].Payload), len(payload))
+	}
+}
+
+func TestPlanItemEmptyPayloadUpsertPreservesExistingPayload(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	want := []byte(`{"torrent":"exact-hash","files":["episode.mkv"]}`)
+	run := Run{ID: "payload-preserve-run", Task: "payload-test", QueueName: "payload-test", Status: "running"}
+	item := PlanItem{ID: "payload-item", Title: "Payload item", State: "pending", Payload: want}
+	if err := store.UpsertPlan(run, []PlanItem{item}); err != nil {
+		t.Fatal(err)
+	}
+	item.Payload = nil
+	item.Title = "Updated title"
+	if err := store.UpsertPlan(run, []PlanItem{item}); err != nil {
+		t.Fatal(err)
+	}
+
+	snapshot, err := store.SnapshotForRun(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Items) != 1 {
+		t.Fatalf("snapshot item count = %d, want 1", len(snapshot.Items))
+	}
+	if snapshot.Items[0].Title != item.Title || !bytes.Equal(snapshot.Items[0].Payload, want) {
+		t.Fatalf("empty-payload upsert did not preserve existing payload: %+v", snapshot.Items)
+	}
+}
+
+func TestPlanItemPayloadChecksumFailureIsReported(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	if err := store.UpsertPlan(Run{ID: "payload-corrupt-run", Task: "payload-test", Status: "running"}, []PlanItem{
+		{ID: "payload-item", Title: "Payload item", State: "pending", Payload: []byte("original payload")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wrongDigest := sha256.Sum256([]byte("different payload"))
+	if _, err := store.db.Exec(`UPDATE media_ops_items SET payload_sha256=? WHERE run_id=? AND item_id=?`, hex.EncodeToString(wrongDigest[:]), "payload-corrupt-run", "payload-item"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.SnapshotForRun("payload-corrupt-run"); err == nil {
+		t.Fatal("SnapshotForRun accepted a payload with a mismatched checksum")
+	}
+	if _, err := store.PendingItems("payload-corrupt-run"); err == nil {
+		t.Fatal("PendingItems accepted a payload with a mismatched checksum")
+	}
+}
+
+func TestOpenMigratesLegacyPlanItemPayloadColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE media_ops_items (
+		run_id TEXT NOT NULL,
+		item_id TEXT NOT NULL,
+		title TEXT NOT NULL,
+		state TEXT NOT NULL,
+		source_path TEXT NOT NULL DEFAULT '',
+		destination_path TEXT NOT NULL DEFAULT '',
+		category TEXT NOT NULL DEFAULT '',
+		size_bytes INTEGER NOT NULL DEFAULT 0,
+		reason TEXT NOT NULL DEFAULT '',
+		error TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		PRIMARY KEY (run_id, item_id)
+	)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO media_ops_items(run_id, item_id, title, state, created_at, updated_at) VALUES('legacy-run', 'legacy-item', 'Legacy item', 'pending', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	var compressed []byte
+	var checksum string
+	if err := store.db.QueryRow(`SELECT payload_zlib, payload_sha256 FROM media_ops_items WHERE run_id=? AND item_id=?`, "legacy-run", "legacy-item").Scan(&compressed, &checksum); err != nil {
+		t.Fatal(err)
+	}
+	if len(compressed) != 0 || checksum != "" {
+		t.Fatalf("legacy row payload after migration = (%d bytes, %q), want empty", len(compressed), checksum)
 	}
 }
 

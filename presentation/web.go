@@ -41,6 +41,7 @@ func (w *WebServer) App() *fiber.App {
 	ApiRoutes(app, w.Domain)
 	app.Get("/api/media-ops/progress", mediaOpsProgressHandler(w.Domain))
 	app.Post("/api/media-ops/integrity/start", mediaOpsIntegrityStartHandler(w.Domain))
+	app.Post("/api/media-ops/hnime/start", mediaOpsHnimeStartHandler(w.Domain))
 	app.Get("/api/media-ops/title-aliases", mediaSortTitleAliasesHandler(w.Domain))
 	app.Post("/api/media-ops/start", mediaOpsStartHandler(w.Domain))
 	app.Post("/api/media-ops/sync", mediaOpsSyncHandler(w.Domain))

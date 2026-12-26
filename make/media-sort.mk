@@ -106,6 +106,24 @@ media-sort-index-benchmark:
 media-sort-anime-alias-test:
 	python3 -B scripts/media-sort/test_reconcile_anime_alias_folders.py
 
+MEDIA_SORT_FOLDER_RENAME_SOURCE ?=
+MEDIA_SORT_FOLDER_RENAME_DESTINATION ?=
+MEDIA_SORT_FOLDER_RENAME_PLAN ?= state/media-sort/folder-renames/plan.json
+.PHONY: media-sort-folder-rename-plan media-sort-folder-rename-apply media-sort-folder-rename-verify media-sort-folder-rename-test
+media-sort-folder-rename-plan:
+	@test -n "$(MEDIA_SORT_FOLDER_RENAME_SOURCE)" || { printf '%s\n' 'Set MEDIA_SORT_FOLDER_RENAME_SOURCE to the exact current directory'; exit 2; }
+	@test -n "$(MEDIA_SORT_FOLDER_RENAME_DESTINATION)" || { printf '%s\n' 'Set MEDIA_SORT_FOLDER_RENAME_DESTINATION to the exact sibling directory'; exit 2; }
+	python3 -u scripts/media-sort/rename_media_folder.py plan "$(MEDIA_SORT_FOLDER_RENAME_SOURCE)" "$(MEDIA_SORT_FOLDER_RENAME_DESTINATION)" "$(MEDIA_SORT_FOLDER_RENAME_PLAN)"
+
+media-sort-folder-rename-apply:
+	python3 -u scripts/media-sort/rename_media_folder.py apply "$(MEDIA_SORT_FOLDER_RENAME_PLAN)"
+
+media-sort-folder-rename-verify:
+	python3 -u scripts/media-sort/rename_media_folder.py verify "$(MEDIA_SORT_FOLDER_RENAME_PLAN)"
+
+media-sort-folder-rename-test:
+	python3 -B scripts/media-sort/test_rename_media_folder.py
+
 MEDIA_SORT_ALIAS_RECONCILE_STATE ?= state/media-sort/anime-alias-reconcile
 MEDIA_SORT_MARKER_FOLDER ?= /media/kyz/sshflashtor/_as-new/Uchi no Otouto-domo ga Sumimasen, Please Excuse My Younger Brothers S01 2026 [24of_w0]=check
 MEDIA_SORT_MARKER_SEASON ?= 1
@@ -295,6 +313,19 @@ media-sort-qbt-search-release-metadata-limit:
 media-sort-qbt-search-test:
 	python3 -B scripts/media-sort/test_qbt_search_queue.py
 
+.PHONY: media-sort-hnime-plan media-sort-hnime-apply-item media-sort-hnime-collection-test media-sort-hnime-worker-test
+media-sort-hnime-plan:
+	python3 -u scripts/media-sort/hnime_collection_queue.py live-plan
+
+media-sort-hnime-apply-item:
+	python3 -u scripts/media-sort/hnime_queue_worker.py
+
+media-sort-hnime-collection-test:
+	python3 -B scripts/media-sort/test_hnime_collection_queue.py
+
+media-sort-hnime-worker-test:
+	python3 -B scripts/media-sort/test_hnime_queue_worker.py
+
 MEDIA_HGAME_PRIORITY_PLAN ?= state/media-sort/hgame-priority-plan.json
 media-sort-hgame-priority-plan:
 	python3 -u scripts/media-sort/manage_hgame_priority.py plan --plan "$(MEDIA_HGAME_PRIORITY_PLAN)"
@@ -401,8 +432,12 @@ media-ops-polling-test:
 media-ops-sort-start:
 	curl --fail --silent --show-error --request POST "$(MEDIA_OPS_URL)/api/media-ops/start"
 
+.PHONY: media-ops-hnime-sort-start
+media-ops-hnime-sort-start:
+	curl --fail --silent --show-error --request POST "$(MEDIA_OPS_URL)/api/media-ops/hnime/start"
+
 media-ops-sort-status:
-	curl --fail --silent --show-error "$(MEDIA_OPS_URL)/api/media-ops/progress"
+	curl --fail --silent --show-error "$(MEDIA_OPS_URL)/api/media-ops/progress$(if $(strip $(MEDIA_OPS_RUN_ID)),?runId=$(MEDIA_OPS_RUN_ID))"
 
 MEDIA_OPS_DB ?= state/media-sort/progress.sqlite
 .PHONY: media-ops-inventory-review media-ops-inventory-review-test
@@ -444,6 +479,7 @@ media-ops-move-queue:
 media-ops-delete-queue:
 	@test -n "$(MEDIA_OPS_SOURCE)" || { printf '%s\n' 'Set MEDIA_OPS_SOURCE to the exact reviewed duplicate path'; exit 2; }
 	MEDIA_OPS_MANAGE_ACTION=delete MEDIA_OPS_MANAGE_SOURCE="$(MEDIA_OPS_SOURCE)" MEDIA_OPS_URL="$(MEDIA_OPS_URL)" go run main.go cli manage remote-queue
+
 .PHONY: media-ops-integrity-check
 media-ops-integrity-check:
 	@test -n "$$MEDIA_AUDIT_FILE" || { printf '%s\n' 'Set MEDIA_AUDIT_FILE to an absolute media path'; exit 2; }

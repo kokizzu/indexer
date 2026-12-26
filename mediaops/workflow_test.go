@@ -148,6 +148,76 @@ func TestWorkflowStreamsActualMakeTargetOutput(t *testing.T) {
 	}
 }
 
+func TestWorkflowPlanHnimeLoadsDurableQueueEnvelope(t *testing.T) {
+	itemID := "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+	payload := `{"qbt_hash":"0123456789abcdef0123456789abcdef01234567","canonical_root":"/media/kyz/sshflashtor/_hnime"}`
+	item := map[string]any{
+		"id": itemID, "title": "Example [2Ew0]",
+		"state": "pending", "reason": "verified completed manifest", "sourcePath": "/media/kyz/sshhlashtor/_hnime/Example",
+		"destinationPath":  "/media/kyz/sshflashtor/_hnime/Example [2Ew0]",
+		"destinationScope": "/media/kyz/sshflashtor/_hnime", "category": "Hnime", "sizeBytes": 123,
+		"payload": json.RawMessage(payload),
+	}
+	envelope, err := json.Marshal(map[string]any{"items": []any{item}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	makefile := "media-sort-hnime-plan:\n\t@printf '%s\\n' " + testShellQuote(string(envelope)) + "\n"
+	workflow := testWorkflow(t, makefile)
+	items, err := workflow.PlanHnime(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != itemID || items[0].State != "pending" || items[0].SizeBytes != 123 {
+		t.Fatalf("unexpected Hnime items: %+v", items)
+	}
+	if string(items[0].Payload) != payload || items[0].DestinationScope != "/media/kyz/sshflashtor/_hnime" {
+		t.Fatalf("Hnime payload/scope not preserved: payload=%s item=%+v", items[0].Payload, items[0])
+	}
+}
+
+func TestWorkflowApplyHnimeItemPassesPayloadAndStreamsReceipt(t *testing.T) {
+	hash := "0123456789abcdef0123456789abcdef01234567"
+	payload := `{"qbt_hash":"0123456789abcdef0123456789abcdef01234567"}`
+	receipt, err := json.Marshal(HnimeApplyResult{
+		Hash: hash, SourcePath: "/media/kyz/sshhlashtor/_hnime/Example",
+		DestinationScope: "/media/kyz/sshflashtor/_hnime", Changed: true,
+		QBTRemoved: true, Detail: "manifest verified; files retained",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	makefile := "media-sort-hnime-apply-item:\n" +
+		"\t@IFS= read -r payload; test \"$$payload\" = " + testShellQuote(payload) + " || exit 8; printf '%s\\n' 'verified move' >&2; printf '%s\\n' " + testShellQuote(string(receipt)) + "\n"
+	workflow := testWorkflow(t, makefile)
+	var lines []string
+	got, err := workflow.ApplyHnimeItem(t.Context(), []byte(payload), func(line string) { lines = append(lines, line) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Hash != hash || !got.Changed || !got.QBTRemoved || got.DestinationScope != "/media/kyz/sshflashtor/_hnime" {
+		t.Fatalf("unexpected Hnime apply receipt: %+v", got)
+	}
+	if !reflect.DeepEqual(lines, []string{"verified move"}) {
+		t.Fatalf("streamed apply activity = %#v", lines)
+	}
+}
+
+func TestWorkflowApplyHnimeItemPreservesWorkerError(t *testing.T) {
+	workerError := "destination is occupied: /media/kyz/sshflashtor/_hnime/Example [2Ew0]"
+	workerJSON, err := json.Marshal(map[string]any{"ok": false, "error": workerError})
+	if err != nil {
+		t.Fatal(err)
+	}
+	makefile := "media-sort-hnime-apply-item:\n" +
+		"\t@printf '%s\\n' " + testShellQuote(string(workerJSON)) + "; exit 1\n"
+	workflow := testWorkflow(t, makefile)
+	_, err = workflow.ApplyHnimeItem(t.Context(), []byte(`{"qbt_hash":"0123456789abcdef0123456789abcdef01234567"}`), nil)
+	if err == nil || !strings.Contains(err.Error(), workerError) {
+		t.Fatalf("ApplyHnimeItem error = %v, want worker detail %q", err, workerError)
+	}
+}
+
 func TestWorkflowPlanGroupsMatchesReadPlanConversion(t *testing.T) {
 	rows := []map[string]string{
 		{

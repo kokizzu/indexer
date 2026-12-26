@@ -1,10 +1,15 @@
 package mediaops
 
 import (
+	"bytes"
+	"compress/zlib"
+	"crypto/sha256"
 	"database/sql"
 	_ "embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,8 +65,15 @@ type PlanItem struct {
 	Error            string       `json:"error,omitempty"`
 	CleanupPaths     []string     `json:"-"`
 	PathChanges      []PathChange `json:"-"`
+	Payload          []byte       `json:"-"`
 	MergeCount       int          `json:"-"`
 	UpdatedAt        time.Time    `json:"updatedAt"`
+	Activity         string       `json:"activity,omitempty"`
+	ElapsedMS        int64        `json:"elapsedMs"`
+	MediaSeconds     float64      `json:"mediaSeconds"`
+	FFmpegSpeedX     float64      `json:"ffmpegSpeedX"`
+	StartedAt        time.Time    `json:"startedAt,omitempty"`
+	FinishedAt       time.Time    `json:"finishedAt,omitempty"`
 }
 
 type RunStep struct {
@@ -111,13 +123,27 @@ type Snapshot struct {
 }
 
 type QueueStatus struct {
-	Name        string `json:"name"`
-	Queued      int    `json:"queued"`
-	Running     int    `json:"running"`
-	Completed   int    `json:"completed"`
-	Partial     int    `json:"partial"`
-	Failed      int    `json:"failed"`
-	Interrupted int    `json:"interrupted"`
+	Name                    string  `json:"name"`
+	Queued                  int     `json:"queued"`
+	Running                 int     `json:"running"`
+	Completed               int     `json:"completed"`
+	Partial                 int     `json:"partial"`
+	Failed                  int     `json:"failed"`
+	Interrupted             int     `json:"interrupted"`
+	CurrentItems            int     `json:"currentItems"`
+	LifetimeItems           int64   `json:"lifetimeItems"`
+	FinishedItems           int64   `json:"finishedItems"`
+	Past24Items             int64   `json:"past24Items"`
+	TimingSamples           int64   `json:"timingSamples"`
+	MinElapsedMS            int64   `json:"minElapsedMs"`
+	MedianElapsedMS         int64   `json:"medianElapsedMs"`
+	AverageElapsedMS        float64 `json:"averageElapsedMs"`
+	MaxElapsedMS            int64   `json:"maxElapsedMs"`
+	CurrentItem             string  `json:"currentItem"`
+	CurrentActivity         string  `json:"currentActivity"`
+	CurrentFFmpegSpeedX     float64 `json:"currentFFmpegSpeedX"`
+	CurrentMediaSeconds     float64 `json:"currentMediaSeconds"`
+	CurrentMoveMiBPerSecond float64 `json:"currentMoveMiBPerSecond"`
 }
 
 func Open(path string) (*Store, error) {
@@ -173,7 +199,7 @@ func ensureItemColumns(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	found := false
+	columns := map[string]bool{}
 	for rows.Next() {
 		var cid, notNull, primaryKey int
 		var name, dataType string
@@ -182,16 +208,42 @@ func ensureItemColumns(db *sql.DB) error {
 			_ = rows.Close()
 			return err
 		}
-		found = found || name == "file_modified_at"
+		columns[name] = true
 	}
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	if found {
-		return nil
+	for name, declaration := range map[string]string{
+		"file_modified_at":  "INTEGER NOT NULL DEFAULT 0",
+		"payload_zlib":      "BLOB NOT NULL DEFAULT X''",
+		"payload_sha256":    "TEXT NOT NULL DEFAULT ''",
+		"queue_name":        "TEXT NOT NULL DEFAULT ''",
+		"activity":          "TEXT NOT NULL DEFAULT ''",
+		"active_started_at": "TEXT NOT NULL DEFAULT ''",
+		"finished_at":       "TEXT NOT NULL DEFAULT ''",
+		"elapsed_ms":        "INTEGER NOT NULL DEFAULT 0",
+		"media_seconds":     "REAL NOT NULL DEFAULT 0",
+		"speed_x":           "REAL NOT NULL DEFAULT 0",
+	} {
+		if columns[name] {
+			continue
+		}
+		if _, err := db.Exec(`ALTER TABLE media_ops_items ADD COLUMN ` + name + ` ` + declaration); err != nil {
+			return err
+		}
 	}
-	_, err = db.Exec(`ALTER TABLE media_ops_items ADD COLUMN file_modified_at INTEGER NOT NULL DEFAULT 0`)
-	return err
+	for _, statement := range []string{
+		`UPDATE media_ops_items SET queue_name=COALESCE((SELECT queue_name FROM media_ops_runs WHERE id=media_ops_items.run_id), 'default') WHERE queue_name=''`,
+		`UPDATE media_ops_items SET finished_at=updated_at WHERE finished_at='' AND state IN ('moved','deleted','done','verified','held','failed')`,
+		`CREATE INDEX IF NOT EXISTS media_ops_items_queue_state ON media_ops_items(queue_name, state)`,
+		`CREATE INDEX IF NOT EXISTS media_ops_items_queue_finished ON media_ops_items(queue_name, finished_at)`,
+		`CREATE INDEX IF NOT EXISTS media_ops_items_queue_elapsed ON media_ops_items(queue_name, elapsed_ms)`,
+	} {
+		if _, err := db.Exec(statement); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func ensureDestinationScopeColumns(db *sql.DB) error {
@@ -344,7 +396,7 @@ ON CONFLICT(id) DO UPDATE SET task=excluded.task, status=excluded.status, phase=
 		if item.ID == "" || item.State == "" {
 			return errors.New("plan item id and state are required")
 		}
-		if err := insertPlanItem(tx, run.ID, item, now); err != nil {
+		if err := insertPlanItem(tx, run.ID, run.QueueName, item, now); err != nil {
 			return err
 		}
 	}
@@ -354,19 +406,88 @@ ON CONFLICT(id) DO UPDATE SET task=excluded.task, status=excluded.status, phase=
 	return tx.Commit()
 }
 
-func insertPlanItem(tx *sql.Tx, runID string, item PlanItem, now string) error {
+func insertPlanItem(tx *sql.Tx, runID, queueName string, item PlanItem, now string) error {
 	if item.ID == "" || item.State == "" {
 		return errors.New("plan item id and state are required")
 	}
-	_, err := tx.Exec(`INSERT INTO media_ops_items(run_id, item_id, title, state, source_path, destination_path, destination_scope, category, size_bytes, file_modified_at, reason, error, created_at, updated_at)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	payloadZlib, payloadSHA256, err := compressPlanItemPayload(item.Payload)
+	if err != nil {
+		return fmt.Errorf("compress payload for media ops item %s/%s: %w", runID, item.ID, err)
+	}
+	finishedAt := ""
+	if isTerminalItemState(item.State) {
+		finishedAt = now
+	}
+	_, err = tx.Exec(`INSERT INTO media_ops_items(run_id, item_id, title, state, source_path, destination_path, destination_scope, category, size_bytes, file_modified_at, payload_zlib, payload_sha256, queue_name, activity, finished_at, reason, error, created_at, updated_at)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, X''), ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(run_id, item_id) DO UPDATE SET
  title=excluded.title, source_path=excluded.source_path, destination_path=excluded.destination_path,
  destination_scope=excluded.destination_scope,
  category=excluded.category, size_bytes=excluded.size_bytes, file_modified_at=excluded.file_modified_at, reason=excluded.reason,
+ payload_zlib=CASE WHEN length(excluded.payload_zlib)>0 THEN excluded.payload_zlib ELSE media_ops_items.payload_zlib END,
+ payload_sha256=CASE WHEN length(excluded.payload_zlib)>0 THEN excluded.payload_sha256 ELSE media_ops_items.payload_sha256 END,
+ queue_name=excluded.queue_name,
+ activity=CASE WHEN media_ops_items.state='running' THEN media_ops_items.activity ELSE excluded.activity END,
  state=CASE WHEN media_ops_items.state IN ('moved','deleted','done','verified') THEN media_ops_items.state ELSE excluded.state END,
- updated_at=excluded.updated_at`, runID, item.ID, item.Title, item.State, item.SourcePath, item.DestinationPath, item.DestinationScope, item.Category, item.SizeBytes, item.FileModifiedAt, item.Reason, item.Error, now, now)
+ finished_at=CASE WHEN media_ops_items.state IN ('moved','deleted','done','verified') THEN media_ops_items.finished_at ELSE excluded.finished_at END,
+	 updated_at=excluded.updated_at`, runID, item.ID, item.Title, item.State, item.SourcePath, item.DestinationPath, item.DestinationScope, item.Category, item.SizeBytes, item.FileModifiedAt, payloadZlib, payloadSHA256, queueName, item.Activity, finishedAt, item.Reason, item.Error, now, now)
 	return err
+}
+
+func compressPlanItemPayload(payload []byte) ([]byte, string, error) {
+	if len(payload) == 0 {
+		return nil, "", nil
+	}
+	var compressed bytes.Buffer
+	writer := zlib.NewWriter(&compressed)
+	if _, err := writer.Write(payload); err != nil {
+		_ = writer.Close()
+		return nil, "", err
+	}
+	if err := writer.Close(); err != nil {
+		return nil, "", err
+	}
+	digest := sha256.Sum256(payload)
+	return compressed.Bytes(), hex.EncodeToString(digest[:]), nil
+}
+
+func decompressPlanItemPayload(compressed []byte, checksum string) ([]byte, error) {
+	if len(compressed) == 0 {
+		if checksum != "" {
+			return nil, errors.New("checksum exists without compressed payload")
+		}
+		return nil, nil
+	}
+	want, err := hex.DecodeString(checksum)
+	if err != nil || len(want) != sha256.Size {
+		return nil, errors.New("payload checksum is missing or malformed")
+	}
+	reader, err := zlib.NewReader(bytes.NewReader(compressed))
+	if err != nil {
+		return nil, fmt.Errorf("open compressed payload: %w", err)
+	}
+	payload, readErr := io.ReadAll(reader)
+	closeErr := reader.Close()
+	if readErr != nil {
+		return nil, fmt.Errorf("read compressed payload: %w", readErr)
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("close compressed payload: %w", closeErr)
+	}
+	got := sha256.Sum256(payload)
+	if !bytes.Equal(got[:], want) {
+		return nil, errors.New("payload SHA-256 checksum mismatch")
+	}
+	return payload, nil
+}
+
+func isTerminalItemState(state string) bool {
+	switch state {
+	case "moved", "deleted", "done", "verified", "held", "failed":
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Store) StartRun(run Run) error {
@@ -482,7 +603,7 @@ VALUES(?, ?, ?, ?, 'queued', 'queued', '', ?, '', ?, '', '', ?)`, run.ID, run.Ta
 		return Run{}, false, err
 	}
 	for _, item := range items {
-		if err := insertPlanItem(tx, run.ID, item, now); err != nil {
+		if err := insertPlanItem(tx, run.ID, run.QueueName, item, now); err != nil {
 			return Run{}, false, err
 		}
 	}
@@ -723,8 +844,17 @@ finished_at=CASE WHEN ?='' THEN finished_at ELSE ? END, updated_at=? WHERE id=?`
 
 func (s *Store) UpdateItem(runID, itemID, state, reason, itemError string) error {
 	now := time.Now().UTC().Format(timeLayout)
+	finishedAt := ""
+	if isTerminalItemState(state) {
+		finishedAt = now
+	}
 	result, err := s.db.Exec(`UPDATE media_ops_items SET state=?, reason=CASE WHEN ?='' THEN reason ELSE ? END,
-error=?, updated_at=? WHERE run_id=? AND item_id=?`, state, reason, reason, itemError, now, runID, itemID)
+error=?, activity=CASE WHEN ?='running' THEN activity ELSE '' END,
+active_started_at=CASE WHEN ?='running' AND active_started_at='' THEN ? ELSE active_started_at END,
+finished_at=CASE WHEN ?='' THEN '' ELSE ? END,
+elapsed_ms=CASE WHEN ?<>'' AND active_started_at<>'' THEN MAX(0, CAST((julianday(?) - julianday(active_started_at)) * 86400000 AS INTEGER)) ELSE elapsed_ms END,
+updated_at=? WHERE run_id=? AND item_id=?`, state, reason, reason, itemError, state,
+		state, now, finishedAt, finishedAt, finishedAt, now, now, runID, itemID)
 	if err != nil {
 		return err
 	}
@@ -734,6 +864,24 @@ error=?, updated_at=? WHERE run_id=? AND item_id=?`, state, reason, reason, item
 	}
 	if count == 0 {
 		return fmt.Errorf("media ops item not found: %s/%s", runID, itemID)
+	}
+	_, err = s.db.Exec(`UPDATE media_ops_runs SET updated_at=? WHERE id=?`, now, runID)
+	return err
+}
+
+func (s *Store) UpdateItemProgress(runID, itemID, activity string, mediaSeconds, speedX float64) error {
+	now := time.Now().UTC().Format(timeLayout)
+	result, err := s.db.Exec(`UPDATE media_ops_items SET activity=?, media_seconds=?, speed_x=?, updated_at=?
+WHERE run_id=? AND item_id=? AND state='running'`, activity, mediaSeconds, speedX, now, runID, itemID)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return fmt.Errorf("running media ops item not found: %s/%s", runID, itemID)
 	}
 	_, err = s.db.Exec(`UPDATE media_ops_runs SET updated_at=? WHERE id=?`, now, runID)
 	return err
@@ -783,7 +931,9 @@ func (s *Store) RecordMoveScoped(runID, itemID, source, destination, destination
 			return err
 		}
 	}
-	result, err := tx.Exec(`UPDATE media_ops_items SET state='moved', source_path=?, destination_path=?, error='', updated_at=? WHERE run_id=? AND item_id=?`, source, destination, now, runID, itemID)
+	result, err := tx.Exec(`UPDATE media_ops_items SET state='moved', source_path=?, destination_path=?, error='', activity='',
+finished_at=?, elapsed_ms=CASE WHEN active_started_at<>'' THEN MAX(0, CAST((julianday(?) - julianday(active_started_at)) * 86400000 AS INTEGER)) ELSE elapsed_ms END,
+updated_at=? WHERE run_id=? AND item_id=?`, source, destination, now, now, now, runID, itemID)
 	if err != nil {
 		return err
 	}
@@ -849,7 +999,9 @@ func (s *Store) RecordDeleteAndPathChanges(runID, itemID, source string, changes
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec(`UPDATE media_ops_items SET state='deleted', source_path=?, error='', updated_at=? WHERE run_id=? AND item_id=?`, source, now, runID, itemID)
+	result, err := tx.Exec(`UPDATE media_ops_items SET state='deleted', source_path=?, error='', activity='', finished_at=?,
+elapsed_ms=CASE WHEN active_started_at<>'' THEN MAX(0, CAST((julianday(?) - julianday(active_started_at)) * 86400000 AS INTEGER)) ELSE elapsed_ms END,
+updated_at=? WHERE run_id=? AND item_id=?`, source, now, now, now, runID, itemID)
 	if err != nil {
 		return err
 	}
@@ -1068,6 +1220,11 @@ FROM media_ops_runs GROUP BY queue_name ORDER BY queue_name`)
 	if err := queueRows.Close(); err != nil {
 		return out, err
 	}
+	for index := range out.Queues {
+		if err := s.populateQueueStats(&out.Queues[index]); err != nil {
+			return out, err
+		}
+	}
 	if out.PendingSync, err = s.PendingSyncCount(); err != nil {
 		return out, err
 	}
@@ -1106,8 +1263,9 @@ FROM media_ops_run_steps WHERE run_id=? ORDER BY sequence DESC LIMIT 100`, time.
 	for left, right := 0, len(out.Steps)-1; left < right; left, right = left+1, right-1 {
 		out.Steps[left], out.Steps[right] = out.Steps[right], out.Steps[left]
 	}
-	rows, err = s.db.Query(`SELECT item_id, title, state, source_path, destination_path, destination_scope, category, size_bytes, file_modified_at, reason, error, updated_at
-FROM media_ops_items WHERE run_id=? ORDER BY CASE state WHEN 'running' THEN 0 WHEN 'pending' THEN 1 WHEN 'failed' THEN 2 WHEN 'held' THEN 3 ELSE 4 END, updated_at DESC LIMIT 250`, out.Run.ID)
+	rows, err = s.db.Query(`SELECT item_id, title, state, source_path, destination_path, destination_scope, category, size_bytes, file_modified_at, payload_zlib, payload_sha256, reason, error, updated_at,
+activity, elapsed_ms, media_seconds, speed_x, active_started_at, finished_at
+FROM media_ops_items WHERE run_id=? ORDER BY CASE state WHEN 'running' THEN 0 WHEN 'pending' THEN 1 WHEN 'failed' THEN 2 WHEN 'held' THEN 3 ELSE 4 END, updated_at DESC LIMIT 1000`, out.Run.ID)
 	if err != nil {
 		return out, err
 	}
@@ -1115,11 +1273,18 @@ FROM media_ops_items WHERE run_id=? ORDER BY CASE state WHEN 'running' THEN 0 WH
 	out.Items = make([]PlanItem, 0)
 	for rows.Next() {
 		var item PlanItem
-		var itemUpdated string
-		if err := rows.Scan(&item.ID, &item.Title, &item.State, &item.SourcePath, &item.DestinationPath, &item.DestinationScope, &item.Category, &item.SizeBytes, &item.FileModifiedAt, &item.Reason, &item.Error, &itemUpdated); err != nil {
+		var itemUpdated, startedAt, finishedAt, payloadSHA256 string
+		var payloadZlib []byte
+		if err := rows.Scan(&item.ID, &item.Title, &item.State, &item.SourcePath, &item.DestinationPath, &item.DestinationScope, &item.Category, &item.SizeBytes, &item.FileModifiedAt, &payloadZlib, &payloadSHA256, &item.Reason, &item.Error, &itemUpdated, &item.Activity, &item.ElapsedMS, &item.MediaSeconds, &item.FFmpegSpeedX, &startedAt, &finishedAt); err != nil {
 			return out, err
 		}
+		item.Payload, err = decompressPlanItemPayload(payloadZlib, payloadSHA256)
+		if err != nil {
+			return out, fmt.Errorf("load payload for media ops item %s/%s: %w", out.Run.ID, item.ID, err)
+		}
 		item.UpdatedAt = mustParseTime(itemUpdated)
+		item.StartedAt = mustParseTime(startedAt)
+		item.FinishedAt = mustParseTime(finishedAt)
 		out.Items = append(out.Items, item)
 	}
 	return out, rows.Err()
@@ -1133,8 +1298,85 @@ func (s *Store) populateRunCounts(run *Run) error {
 FROM media_ops_items WHERE run_id=?`, run.ID).Scan(&run.Total, &run.Pending, &run.Running, &run.Moved, &run.Deleted, &run.Verified, &run.Held, &run.Failed)
 }
 
+func (s *Store) populateQueueStats(queue *QueueStatus) error {
+	if queue == nil || strings.TrimSpace(queue.Name) == "" {
+		return nil
+	}
+	cutoff := time.Now().UTC().Add(-24 * time.Hour).Format(timeLayout)
+	var timingSamples int64
+	err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(state='running'),0),
+COALESCE(SUM(finished_at<>''),0), COALESCE(SUM(finished_at>=?),0),
+COUNT(CASE WHEN finished_at<>'' AND elapsed_ms>0 THEN 1 END),
+COALESCE(MIN(CASE WHEN finished_at<>'' AND elapsed_ms>0 THEN elapsed_ms END),0),
+COALESCE(AVG(CASE WHEN finished_at<>'' AND elapsed_ms>0 THEN elapsed_ms END),0),
+COALESCE(MAX(CASE WHEN finished_at<>'' AND elapsed_ms>0 THEN elapsed_ms END),0)
+FROM media_ops_items WHERE queue_name=?`, cutoff, queue.Name).Scan(
+		&queue.LifetimeItems, &queue.CurrentItems, &queue.FinishedItems, &queue.Past24Items,
+		&timingSamples, &queue.MinElapsedMS, &queue.AverageElapsedMS, &queue.MaxElapsedMS)
+	if err != nil {
+		return err
+	}
+	queue.TimingSamples = timingSamples
+	if timingSamples > 0 {
+		limit := int64(1)
+		offset := timingSamples / 2
+		if timingSamples%2 == 0 {
+			limit = 2
+			offset--
+		}
+		rows, err := s.db.Query(`SELECT elapsed_ms FROM media_ops_items
+WHERE queue_name=? AND finished_at<>'' AND elapsed_ms>0 ORDER BY elapsed_ms LIMIT ? OFFSET ?`, queue.Name, limit, offset)
+		if err != nil {
+			return err
+		}
+		values := make([]int64, 0, 2)
+		for rows.Next() {
+			var value int64
+			if err := rows.Scan(&value); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			values = append(values, value)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if len(values) == 1 {
+			queue.MedianElapsedMS = values[0]
+		} else if len(values) == 2 {
+			queue.MedianElapsedMS = (values[0] + values[1]) / 2
+		}
+	}
+	err = s.db.QueryRow(`SELECT title, activity, media_seconds, speed_x FROM media_ops_items
+WHERE queue_name=? AND state='running' ORDER BY updated_at DESC, item_id LIMIT 1`, queue.Name).Scan(
+		&queue.CurrentItem, &queue.CurrentActivity, &queue.CurrentMediaSeconds, &queue.CurrentFFmpegSpeedX)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var sizeBytes, elapsedMS int64
+	err = s.db.QueryRow(`SELECT size_bytes, elapsed_ms FROM media_ops_items
+WHERE queue_name=? AND state='moved' AND elapsed_ms>0 ORDER BY updated_at DESC, item_id LIMIT 1`, queue.Name).Scan(&sizeBytes, &elapsedMS)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if sizeBytes > 0 {
+		queue.CurrentMoveMiBPerSecond = float64(sizeBytes) / (float64(elapsedMS) / 1000) / (1024 * 1024)
+	}
+	return nil
+}
+
 func (s *Store) PendingItems(runID string) ([]PlanItem, error) {
-	rows, err := s.db.Query(`SELECT item_id, title, state, source_path, destination_path, destination_scope, category, size_bytes, file_modified_at, reason, error, updated_at
+	rows, err := s.db.Query(`SELECT item_id, title, state, source_path, destination_path, destination_scope, category, size_bytes, file_modified_at, payload_zlib, payload_sha256, reason, error, updated_at
 FROM media_ops_items WHERE run_id=? AND state='pending' ORDER BY source_path, item_id`, strings.TrimSpace(runID))
 	if err != nil {
 		return nil, err
@@ -1143,9 +1385,14 @@ FROM media_ops_items WHERE run_id=? AND state='pending' ORDER BY source_path, it
 	items := make([]PlanItem, 0)
 	for rows.Next() {
 		var item PlanItem
-		var updated string
-		if err := rows.Scan(&item.ID, &item.Title, &item.State, &item.SourcePath, &item.DestinationPath, &item.DestinationScope, &item.Category, &item.SizeBytes, &item.FileModifiedAt, &item.Reason, &item.Error, &updated); err != nil {
+		var updated, payloadSHA256 string
+		var payloadZlib []byte
+		if err := rows.Scan(&item.ID, &item.Title, &item.State, &item.SourcePath, &item.DestinationPath, &item.DestinationScope, &item.Category, &item.SizeBytes, &item.FileModifiedAt, &payloadZlib, &payloadSHA256, &item.Reason, &item.Error, &updated); err != nil {
 			return nil, err
+		}
+		item.Payload, err = decompressPlanItemPayload(payloadZlib, payloadSHA256)
+		if err != nil {
+			return nil, fmt.Errorf("load payload for media ops item %s/%s: %w", runID, item.ID, err)
 		}
 		item.UpdatedAt = mustParseTime(updated)
 		items = append(items, item)

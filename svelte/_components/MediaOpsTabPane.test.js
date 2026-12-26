@@ -38,6 +38,17 @@ test('run details fetch any selected queue and prefer the active qB run', () => 
   assert.match(source, /Follow active queue/);
 });
 
+test('Hnime organization starts through its endpoint and labels the qB-sort run', () => {
+  const startHandler = source.match(/async function startHnimeSort\(\)[\s\S]*?\n  async function startIntegrityCheck\(/)?.[0] || '';
+
+  assert.match(startHandler, /fetch\('\/api\/media-ops\/hnime\/start',\s*\{\s*method:\s*'POST'\s*\}\)/);
+  assert.match(startHandler, /if\s*\(hnimeStarting\s*\|\|\s*qbtActive\)\s*return/);
+  assert.match(source, /disabled=\{hnimeStarting\s*\|\|\s*qbtActive\}/);
+  assert.match(source, /'hnime-collection-sort': 'Hnime organization'/);
+  assert.match(source, /currentRunLabel\(active\)/);
+  assert.match(source, /taskLabel\(recent\.task\)/);
+});
+
 test('verified items contribute to the selected run progress and polling remains focus gated', () => {
   assert.match(source, /\$: verified = Number\(viewRun\.verified \|\| 0\);/);
   assert.match(source, /\$: processed = verified \+/);

@@ -11,6 +11,7 @@
   let mounted = false;
   let refreshing = false;
   let starting = false;
+  let hnimeStarting = false;
   let integrityStarting = false;
   let selectedRunId = '';
   let runDetailsLoading = false;
@@ -73,6 +74,27 @@
       error = String(err?.message || err);
     } finally {
       starting = false;
+      if ($activeTab === 'mediaOps') refresh();
+    }
+  }
+
+  async function startHnimeSort() {
+    if (hnimeStarting || qbtActive) return;
+    hnimeStarting = true;
+    try {
+      const response = await fetch('/api/media-ops/hnime/start', { method: 'POST' });
+      const body = await response.text();
+      const data = body ? JSON.parse(body) : {};
+      if (!response.ok && response.status !== 409) throw new Error(data.error || `HTTP ${response.status}`);
+      if (data.run) {
+        snapshot = data;
+        if (data.run.id) selectedRunId = String(data.run.id);
+      }
+      error = '';
+    } catch (err) {
+      error = String(err?.message || err);
+    } finally {
+      hnimeStarting = false;
       if ($activeTab === 'mediaOps') refresh();
     }
   }
@@ -206,7 +228,15 @@
   }
 
   function taskLabel(name) {
-    return ({ 'full-video-decode': 'Full video decode' })[name] || name;
+    return ({ 'full-video-decode': 'Full video decode', 'hnime-collection-sort': 'Hnime organization' })[name] || name;
+  }
+
+  function currentRunLabel(value) {
+    const parts = [];
+    if (value?.task === 'hnime-collection-sort') parts.push(taskLabel(value.task));
+    parts.push(queueLabel(value?.queueName || ''));
+    parts.push(value?.phase || value?.status || '');
+    return parts.filter(Boolean).join(' · ');
   }
 
   onMount(() => {
@@ -233,6 +263,7 @@
     </div>
     <div class="mediaOpsActions">
       <button class="startButton" onclick={startSort} disabled={starting || qbtActive}>{starting ? 'Starting…' : qbtActive ? activeSortRun.status === 'queued' ? 'Sort queued' : 'Sort running' : 'Start sort'}</button>
+      <button class="startButton" onclick={startHnimeSort} disabled={hnimeStarting || qbtActive} title={qbtActive ? 'A qB sorting run is already queued or running' : 'Organize Hnime downloads'}>{hnimeStarting ? 'Starting Hnime organization…' : qbtActive ? activeSortRun.status === 'queued' ? 'qB sort queued' : 'qB sort running' : 'Organize Hnime'}</button>
       <button class="startButton" onclick={startIntegrityCheck} disabled={integrityStarting || Boolean(integrityActiveRun)}>{integrityStarting ? 'Queueing check…' : integrityActiveRun ? integrityActiveRun.status === 'queued' ? 'Video check queued' : 'Video check running' : 'Check videos'}</button>
       <button class="refreshButton" onclick={() => refresh()} disabled={refreshing} aria-label="Refresh progress" title="Refresh progress">↻</button>
     </div>
@@ -249,7 +280,7 @@
     {#if activeRuns.length}
       {#each activeRuns as active (active.id)}
         <div class="mediaOpsActiveRun">
-          <strong>{queueLabel(active.queueName)} · {active.phase || active.status}</strong>
+          <strong>{currentRunLabel(active)}</strong>
           <span class="currentTitle">{active.currentItem || 'Queue worker active'}</span>
           <span class="muted">{active.lastError || active.activity || 'Waiting for worker activity'} · {elapsed(active)}</span>
         </div>

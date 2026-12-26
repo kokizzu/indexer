@@ -167,6 +167,19 @@ func mediaOpsIntegrityStartHandler(d *domain.Domain) fiber.Handler {
 	}
 }
 
+func mediaOpsHnimeStartHandler(d *domain.Domain) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		if !mediaOpsLoopbackPeer(c) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "loopback access required"})
+		}
+		out, err := d.StartMediaOpsHnimeSort()
+		if err != nil {
+			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.Status(http.StatusAccepted).JSON(out)
+	}
+}
+
 func mediaSortTitleAliasesHandler(d *domain.Domain) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		if !mediaOpsLoopbackPeer(c) {

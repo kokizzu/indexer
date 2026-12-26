@@ -169,6 +169,47 @@ BEGIN SELECT RAISE(FAIL, 'injected start progress failure'); END`)
 	}
 }
 
+func TestStartMediaOpsHnimeSortPersistsHeldPlanWithoutApplying(t *testing.T) {
+	root := t.TempDir()
+	sorterDir := filepath.Join(root, "scripts", "media-sort")
+	if err := os.MkdirAll(sorterDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sorterDir, "sort_finished_qbt_current.py"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := json.Marshal(map[string]any{"items": []any{map[string]any{
+		"id": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", "title": "Held collection item",
+		"state": "held", "reason": "active manifest overlap", "sourcePath": "/media/kyz/sshhlashtor/_hnime/Held",
+		"destinationPath":  "/media/kyz/sshflashtor/_hnime/Held [1Ew0]",
+		"destinationScope": "/media/kyz/sshflashtor/_hnime", "category": "Hnime", "sizeBytes": 123,
+		"payload": map[string]any{"qbt_hash": "0123456789abcdef0123456789abcdef01234567"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	makefile := "media-sort-hnime-plan:\n\t@printf '%s\\n' '" + string(plan) + "'\n" +
+		"media-sort-hnime-apply-item:\n\t@printf '%s\\n' 'unexpected apply' >&2; exit 9\n"
+	if err := os.WriteFile(filepath.Join(root, "Makefile"), []byte(makefile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := New(conf.Config{MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite"), MediaOpsWorkflowDir: root})
+	started, err := d.StartMediaOpsHnimeSort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started.Run.QueueName != mediaOpsSortQueue || started.Run.Task != mediaOpsHnimeTask {
+		t.Fatalf("unexpected queued Hnime run: %+v", started.Run)
+	}
+	finished := waitMediaOpsRun(t, d, started.Run.ID)
+	if finished.Run.Status != "partial" || finished.Run.Total != 1 || finished.Run.Held != 1 || finished.Run.Pending != 0 {
+		t.Fatalf("unexpected held-only Hnime result: %+v", finished.Run)
+	}
+	if finished.Items[0].ID != "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789" || finished.Items[0].Reason != "active manifest overlap" {
+		t.Fatalf("held Hnime item was not preserved: %+v", finished.Items)
+	}
+}
+
 func waitMediaOpsRun(t *testing.T, d *Domain, runID string) mediaops.Snapshot {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

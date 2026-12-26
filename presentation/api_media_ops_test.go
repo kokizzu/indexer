@@ -105,6 +105,22 @@ func TestMediaOpsIntegrityStartRouteRejectsNonLoopback(t *testing.T) {
 	}
 }
 
+func TestMediaOpsHnimeStartRouteRejectsNonLoopback(t *testing.T) {
+	dom := domain.New(conf.Config{MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite")})
+	app := (&WebServer{Domain: dom}).App()
+	request := httptest.NewRequest(http.MethodPost, "/api/media-ops/hnime/start", nil)
+	request.RemoteAddr = "192.0.2.10:4567"
+	request.Header.Set("X-Real-IP", "127.0.0.1")
+	res, err := app.Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("status=%d, want %d", res.StatusCode, http.StatusForbidden)
+	}
+}
+
 func TestMediaSortTitleAliasesRouteReadsArchivedClickHouseArtifact(t *testing.T) {
 	var query string
 	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

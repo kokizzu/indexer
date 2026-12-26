@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Apply an exact, resumable directory rename without inspecting media content."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO = SCRIPT_DIR.parents[1]
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+import sort_finished_qbt_current as sorter
+from media_mount_guard import PinnedPaths
+
+
+def atomic_json(path: Path, value: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".folder-rename-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(value, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def inventory(folder: Path) -> list[dict[str, Any]]:
+    if not folder.is_dir() or folder.is_symlink():
+        raise ValueError(f"source is not a real directory: {folder}")
+    entries: list[dict[str, Any]] = []
+    for path in sorted(folder.rglob("*"), key=lambda item: item.as_posix().casefold()):
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            raise ValueError(f"symbolic link requires separate review: {path}")
+        if stat.S_ISDIR(info.st_mode):
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"non-regular file requires separate review: {path}")
+        entries.append({
+            "relative_path": path.relative_to(folder).as_posix(),
+            "size_bytes": info.st_size,
+            "mtime_ns": info.st_mtime_ns,
+        })
+    if not entries:
+        raise ValueError(f"source directory is empty: {folder}")
+    return entries
+
+
+def build_plan(source: Path, destination: Path, qbt_infos: list[dict[str, Any]]) -> dict[str, Any]:
+    source = source.absolute()
+    destination = destination.absolute()
+    if source.parent != destination.parent:
+        raise ValueError("rename-only operation must remain within one parent directory")
+    if source == destination or not destination.name or destination.name in {".", ".."}:
+        raise ValueError("destination must be a distinct sibling directory")
+    if destination.exists():
+        raise FileExistsError(f"destination already exists: {destination}")
+    if any(sorter.qbt_owns_path(info, source) for info in qbt_infos):
+        raise ValueError(f"qB owns source directory; use qB-native move: {source}")
+    return {
+        "version": 1,
+        "source": str(source),
+        "destination": str(destination),
+        "entries": inventory(source),
+        "applied": False,
+    }
+
+
+def current_matches(folder: Path, expected: list[dict[str, Any]]) -> None:
+    if inventory(folder) != expected:
+        raise ValueError(f"folder contents or file metadata changed since plan: {folder}")
+
+
+def apply(plan_path: Path) -> None:
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    if plan.get("version") != 1:
+        raise ValueError("unsupported folder-rename plan version")
+    source = Path(plan["source"])
+    destination = Path(plan["destination"])
+    expected = plan["entries"]
+    sorter.preflight_media_paths([source, destination], True)
+    if not source.exists() and destination.is_dir():
+        current_matches(destination, expected)
+        plan["applied"] = True
+        atomic_json(plan_path, plan)
+        print(f"ALREADY_APPLIED\t{source}\t{destination}")
+        return
+    if destination.exists():
+        raise FileExistsError(f"destination appeared after planning: {destination}")
+    qbt_infos = sorter.QbtClient().info()
+    if any(sorter.qbt_owns_path(info, source) for info in qbt_infos):
+        raise ValueError(f"qB ownership appeared after planning: {source}")
+    current_matches(source, expected)
+    with PinnedPaths([source, destination], write=True) as pinned:
+        pinned_source = pinned.resolve(source)
+        pinned_destination = pinned.resolve(destination)
+        if pinned_destination.exists():
+            raise FileExistsError(f"destination appeared before apply: {destination}")
+        current_matches(pinned_source, expected)
+        pinned_source.rename(pinned_destination)
+        pinned.recheck()
+    plan["applied"] = True
+    atomic_json(plan_path, plan)
+    print(f"RENAMED\t{source}\t{destination}\tfiles={len(expected)}")
+
+
+def verify(plan_path: Path) -> None:
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    source = Path(plan["source"])
+    destination = Path(plan["destination"])
+    if source.exists() or not destination.is_dir():
+        raise ValueError(f"rename outcome is incomplete: {source} -> {destination}")
+    current_matches(destination, plan["entries"])
+    print(f"VERIFIED\t{destination}\tfiles={len(plan['entries'])}")
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) == 5 and argv[1] == "plan":
+        source, destination, plan_path = map(Path, argv[2:])
+        try:
+            sorter.preflight_media_paths([source, destination], False)
+            value = build_plan(source, destination, sorter.QbtClient().info())
+            atomic_json(plan_path, value)
+            print(f"PLAN\t{source}\t{destination}\tfiles={len(value['entries'])}\t{plan_path}")
+            return 0
+        except Exception as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+    if len(argv) == 3 and argv[1] in {"apply", "verify"}:
+        try:
+            plan_path = Path(argv[2])
+            if argv[1] == "apply":
+                apply(plan_path)
+            else:
+                verify(plan_path)
+            return 0
+        except Exception as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+    print("usage: rename_media_folder.py plan SOURCE DESTINATION PLAN | apply PLAN | verify PLAN", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

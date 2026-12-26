@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -12,8 +13,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 
 	"indexer/mediaops"
 )
@@ -21,12 +24,14 @@ import (
 var ErrMediaOpsRunActive = errors.New("a media sort run is already active")
 
 var mediaEpisodeIDs = regexp.MustCompile(`(?i)S[0-9]{1,2}E[0-9]{1,3}`)
+var mediaOpsHnimeHash = regexp.MustCompile(`(?i)^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 const (
 	mediaOpsSortQueue      = "qbt-sort"
 	mediaOpsSyncQueue      = "index-sync"
 	mediaOpsIntegrityQueue = "integrity-check"
 	mediaOpsSortTask       = "completed-qbt-sort"
+	mediaOpsHnimeTask      = "hnime-collection-sort"
 	mediaOpsSyncTask       = "clickhouse-path-sync"
 	mediaOpsIntegrityTask  = "full-video-decode"
 )
@@ -52,6 +57,30 @@ func (d *Domain) StartMediaOpsSort() (mediaops.Snapshot, error) {
 	}
 	d.startMediaOpsQueueWorker(mediaOpsSortQueue)
 	return store.Snapshot()
+}
+
+func (d *Domain) StartMediaOpsHnimeSort() (mediaops.Snapshot, error) {
+	workflow := mediaops.Workflow{Dir: d.Cfg.MediaOpsWorkflowDir}
+	if err := workflow.Validate(); err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	store, err := d.mediaOpsStore()
+	if err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	runID, err := newMediaOpsRunID("hnime-sort")
+	if err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	run, _, err := store.EnqueueRunUnique(mediaops.Run{
+		ID: runID, Task: mediaOpsHnimeTask, QueueName: mediaOpsSortQueue, Priority: 5,
+		Activity: "Waiting for the qBittorrent sort lane before planning HCollection files",
+	})
+	if err != nil {
+		return mediaops.Snapshot{}, err
+	}
+	d.startMediaOpsQueueWorker(mediaOpsSortQueue)
+	return store.SnapshotForRun(run.ID)
 }
 
 func (d *Domain) StartMediaOpsIndexSync() (mediaops.Snapshot, error) {
@@ -151,6 +180,11 @@ func (d *Domain) StartMediaOpsWorkers() error {
 	}
 	if _, _, err := store.RequeueInterruptedRun(mediaOpsSortQueue, mediaOpsSortTask, recoveryID); err != nil {
 		return err
+	}
+	if hnimeRun, _, err := store.ResumeInterruptedRun(mediaOpsSortQueue, mediaOpsHnimeTask); err != nil {
+		return err
+	} else if hnimeRun.ID != "" {
+		d.startMediaOpsQueueWorker(mediaOpsSortQueue)
 	}
 	d.startMediaOpsQueueWorker(mediaOpsSortQueue)
 	if integrityRun, _, err := store.ResumeInterruptedRun(mediaOpsIntegrityQueue, mediaOpsIntegrityTask); err != nil {
@@ -260,6 +294,8 @@ func (d *Domain) runMediaOpsQueue(ctx context.Context, queueName string) {
 		switch {
 		case queueName == mediaOpsSortQueue && run.Task == mediaOpsSortTask:
 			d.runMediaOpsSort(ctx, workflow, store, run.ID)
+		case queueName == mediaOpsSortQueue && run.Task == mediaOpsHnimeTask:
+			d.runMediaOpsHnimeSort(ctx, workflow, store, run.ID)
 		case queueName == mediaOpsSyncQueue && run.Task == mediaOpsSyncTask:
 			retryCompletedSync = d.runMediaOpsIndexSync(store, run.ID) == "completed"
 		case queueName == mediaOpsIntegrityQueue && run.Task == mediaOpsIntegrityTask:
@@ -302,8 +338,57 @@ func (d *Domain) runMediaOpsIntegrity(ctx context.Context, workflow mediaops.Wor
 		d.finishMediaOpsRun(store, runID, "failed", "full-decode", "Could not load durable integrity items", err.Error())
 		return
 	}
+	groups := map[string][]mediaops.PlanItem{}
+	rootDevices := map[string]string{}
+	var failures []string
+	for _, item := range items {
+		root, ok := d.mediaIndexRootFor(item.SourcePath)
+		if !ok {
+			reason := "indexed video path is outside configured media roots"
+			_ = store.UpdateItem(runID, item.ID, "held", reason, "")
+			failures = append(failures, fmt.Sprintf("%s: %s", item.Title, reason))
+			continue
+		}
+		device, found := rootDevices[root.Path]
+		if !found {
+			if mountErr := d.checkIntegrityMount(root.Path); mountErr != nil {
+				_ = store.UpdateItem(runID, item.ID, "held", "media mount preflight failed", mountErr.Error())
+				failures = append(failures, fmt.Sprintf("%s: media mount preflight failed: %v", item.Title, mountErr))
+				continue
+			}
+			info, statErr := os.Stat(root.Path)
+			if statErr != nil {
+				_ = store.UpdateItem(runID, item.ID, "held", "media volume is unavailable", statErr.Error())
+				failures = append(failures, fmt.Sprintf("%s: media volume is unavailable: %v", item.Title, statErr))
+				continue
+			}
+			stat, statOK := info.Sys().(*syscall.Stat_t)
+			if !statOK {
+				reason := "media filesystem does not expose a device identity"
+				_ = store.UpdateItem(runID, item.ID, "held", reason, "")
+				failures = append(failures, fmt.Sprintf("%s: %s", item.Title, reason))
+				continue
+			}
+			device = fmt.Sprintf("device-%x", uint64(stat.Dev))
+			rootDevices[root.Path] = device
+		}
+		groups[device] = append(groups[device], item)
+	}
+
+	keys := make([]string, 0, len(groups))
+	for key := range groups {
+		keys = append(keys, key)
+		sort.SliceStable(groups[key], func(i, j int) bool {
+			if groups[key][i].SizeBytes != groups[key][j].SizeBytes {
+				return groups[key][i].SizeBytes < groups[key][j].SizeBytes
+			}
+			return strings.ToLower(groups[key][i].Title) < strings.ToLower(groups[key][j].Title)
+		})
+	}
+	sort.Strings(keys)
 	if err := store.UpdateRun(runID, mediaops.Run{
-		Status: "running", Phase: "full-decode", Activity: fmt.Sprintf("Full decode checks: %d pending", len(items)),
+		Status: "running", Phase: "full-decode",
+		Activity: fmt.Sprintf("Running %d per-volume decode worker(s), one FFmpeg core per volume", len(keys)),
 	}); err != nil {
 		log.Printf("media-ops integrity run %s: start progress: %v", runID, err)
 		if finishErr := store.UpdateRun(runID, mediaops.Run{
@@ -314,6 +399,43 @@ func (d *Domain) runMediaOpsIntegrity(ctx context.Context, workflow mediaops.Wor
 		}
 		return
 	}
+	var failuresMu sync.Mutex
+	var workers sync.WaitGroup
+	for _, key := range keys {
+		groupKey := key
+		groupItems := groups[groupKey]
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			groupFailures := d.runMediaOpsIntegrityGroup(ctx, workflow, store, runID, groupKey, groupItems)
+			if len(groupFailures) == 0 {
+				return
+			}
+			failuresMu.Lock()
+			failures = append(failures, groupFailures...)
+			failuresMu.Unlock()
+		}()
+	}
+	workers.Wait()
+
+	snapshot, snapshotErr := store.SnapshotForRun(runID)
+	if snapshotErr != nil {
+		d.finishMediaOpsRun(store, runID, "failed", "completed", "Could not summarize integrity run", snapshotErr.Error())
+		return
+	}
+	status := "completed"
+	if snapshot.Run.Pending > 0 || snapshot.Run.Running > 0 || snapshot.Run.Held > 0 || snapshot.Run.Failed > 0 || len(failures) > 0 {
+		status = "partial"
+	}
+	d.finishMediaOpsRun(store, runID, status, "completed", fmt.Sprintf(
+		"Full decode finished: %d verified, %d held, %d failed across %d mounted volume(s)", snapshot.Run.Verified, snapshot.Run.Held, snapshot.Run.Failed, len(keys),
+	), strings.Join(uniqueStrings(failures), "; "))
+}
+
+func (d *Domain) runMediaOpsIntegrityGroup(
+	ctx context.Context, workflow mediaops.Workflow, store *mediaops.Store, runID, device string,
+	items []mediaops.PlanItem,
+) []string {
 	var failures []string
 	for index, item := range items {
 		if err := store.UpdateItem(runID, item.ID, "running", "", ""); err != nil {
@@ -327,11 +449,14 @@ func (d *Domain) runMediaOpsIntegrity(ctx context.Context, workflow mediaops.Wor
 			continue
 		}
 
-		_ = store.UpdateRun(runID, mediaops.Run{
-			Status: "running", Phase: "full-decode", CurrentItem: item.Title,
-			Activity: fmt.Sprintf("Checking video %d of %d", index+1, len(items)),
-		})
 		var progressErr error
+		progressErr = store.UpdateItemProgress(runID, item.ID,
+			fmt.Sprintf("[%s] waiting for decode slot (%d/%d on this volume)", device, index+1, len(items)), 0, 0)
+		if progressErr != nil {
+			_ = store.UpdateItem(runID, item.ID, "failed", "Could not persist decode start progress", progressErr.Error())
+			failures = append(failures, fmt.Sprintf("%s: could not persist decode start progress: %v", item.Title, progressErr))
+			continue
+		}
 		itemCtx, cancel := context.WithCancel(ctx)
 		verifyErr := workflow.VerifyIntegrity(itemCtx, item.SourcePath, func(line string) {
 			line = strings.TrimSpace(line)
@@ -341,9 +466,8 @@ func (d *Domain) runMediaOpsIntegrity(ctx context.Context, workflow mediaops.Wor
 			if line == "" || progressErr != nil {
 				return
 			}
-			progressErr = store.UpdateRun(runID, mediaops.Run{
-				Status: "running", Phase: "full-decode", CurrentItem: item.Title, Activity: line,
-			})
+			mediaSeconds, speedX := mediaOpsFFmpegProgress(line)
+			progressErr = store.UpdateItemProgress(runID, item.ID, line, mediaSeconds, speedX)
 			if progressErr != nil {
 				cancel()
 			}
@@ -374,10 +498,137 @@ func (d *Domain) runMediaOpsIntegrity(ctx context.Context, workflow mediaops.Wor
 		reason := "Full video decode passed"
 		_ = store.UpdateItem(runID, item.ID, "verified", reason, "")
 	}
+	return failures
+}
 
-	snapshot, snapshotErr := store.SnapshotForRun(runID)
-	if snapshotErr != nil {
-		d.finishMediaOpsRun(store, runID, "failed", "completed", "Could not summarize integrity run", snapshotErr.Error())
+func (d *Domain) runMediaOpsHnimeSort(ctx context.Context, workflow mediaops.Workflow, store *mediaops.Store, runID string) {
+	snapshot, err := store.SnapshotForRun(runID)
+	if err != nil {
+		d.finishMediaOpsRun(store, runID, "failed", "planning", "Could not inspect durable Hnime queue", err.Error())
+		return
+	}
+	if snapshot.Run.Total == 0 {
+		if err := store.UpdateRun(runID, mediaops.Run{
+			Status: "running", Phase: "planning", Activity: "Checking mounts and planning completed HCollection torrents",
+		}); err != nil {
+			d.finishMediaOpsRun(store, runID, "failed", "planning", "Could not persist Hnime planning state", err.Error())
+			return
+		}
+		items, planErr := workflow.PlanHnime(ctx, func(line string) {
+			line = strings.TrimSpace(line)
+			if line != "" {
+				_ = store.UpdateRunActivity(runID, mediaops.Run{Status: "running", Phase: "planning", Activity: line})
+			}
+		})
+		if planErr != nil {
+			d.finishMediaOpsRun(store, runID, "failed", "planning", "Hnime plan failed before any qB or media changes", planErr.Error())
+			return
+		}
+		if len(items) == 0 {
+			d.finishMediaOpsRun(store, runID, "completed", "completed", "No eligible completed HCollection torrents were found", "")
+			return
+		}
+		if err := store.UpsertPlan(mediaops.Run{
+			ID: runID, Task: mediaOpsHnimeTask, QueueName: mediaOpsSortQueue, Priority: 5,
+			Status: "running", Phase: "pipeline", Activity: fmt.Sprintf("Persisting %d HCollection torrent manifests", len(items)),
+		}, items); err != nil {
+			d.finishMediaOpsRun(store, runID, "failed", "planning", "Could not persist exact Hnime manifests", err.Error())
+			return
+		}
+	}
+
+	items, err := store.PendingItems(runID)
+	if err != nil {
+		d.finishMediaOpsRun(store, runID, "failed", "applying", "Could not load durable Hnime items", err.Error())
+		return
+	}
+	sort.SliceStable(items, func(left, right int) bool {
+		if items[left].SizeBytes != items[right].SizeBytes {
+			return items[left].SizeBytes < items[right].SizeBytes
+		}
+		return strings.ToLower(items[left].Title) < strings.ToLower(items[right].Title)
+	})
+	var failures []string
+	moved := 0
+	for index, item := range items {
+		if err := ctx.Err(); err != nil {
+			_ = store.UpdateItem(runID, item.ID, "pending", "", "")
+			failures = append(failures, "Hnime run stopped and will resume: "+err.Error())
+			for _, remaining := range items[index+1:] {
+				_ = store.UpdateItem(runID, remaining.ID, "pending", "", "")
+			}
+			break
+		}
+		if err := store.UpdateItem(runID, item.ID, "running", "", ""); err != nil {
+			failures = append(failures, fmt.Sprintf("%s: could not persist running state: %v", item.Title, err))
+			continue
+		}
+		_ = store.UpdateRun(runID, mediaops.Run{
+			Status: "running", Phase: "applying", CurrentItem: item.Title,
+			Activity: fmt.Sprintf("Hnime item %d/%d; %.2f MiB", index+1, len(items), float64(item.SizeBytes)/(1024*1024)),
+		})
+		progressErr := store.UpdateItemProgress(runID, item.ID, "Applying exact qB manifest; move before optional detach", 0, 0)
+		if progressErr != nil {
+			_ = store.UpdateItem(runID, item.ID, "failed", "Could not persist Hnime apply progress", progressErr.Error())
+			failures = append(failures, fmt.Sprintf("%s: progress persistence failed: %v", item.Title, progressErr))
+			continue
+		}
+		result, applyErr := workflow.ApplyHnimeItem(ctx, item.Payload, func(line string) {
+			line = strings.TrimSpace(line)
+			if line == "" || progressErr != nil {
+				return
+			}
+			mediaSeconds, speedX := mediaOpsFFmpegProgress(line)
+			progressErr = store.UpdateItemProgress(runID, item.ID, line, mediaSeconds, speedX)
+		})
+		if progressErr != nil {
+			applyErr = errors.Join(applyErr, fmt.Errorf("persist Hnime progress: %w", progressErr))
+		}
+		if applyErr == nil {
+			var payload struct {
+				Hash            string `json:"qbt_hash"`
+				DetachAfterMove bool   `json:"detach_after_move"`
+			}
+			if err := json.Unmarshal(item.Payload, &payload); err != nil {
+				applyErr = fmt.Errorf("decode Hnime apply preconditions: %w", err)
+			} else if !mediaOpsHnimeHash.MatchString(payload.Hash) || !strings.EqualFold(result.Hash, payload.Hash) || filepath.Clean(result.SourcePath) != filepath.Clean(item.SourcePath) || filepath.Clean(result.DestinationScope) != filepath.Clean(item.DestinationScope) {
+				applyErr = errors.New("Hnime apply receipt does not match the persisted exact hash and paths")
+			} else if payload.DetachAfterMove != result.QBTRemoved {
+				applyErr = errors.New("Hnime qB removal receipt does not match the persisted detach policy")
+			}
+		}
+		if applyErr != nil {
+			_ = store.UpdateItem(runID, item.ID, "failed", "Hnime item was not recorded as complete", applyErr.Error())
+			failures = append(failures, fmt.Sprintf("%s: %v", item.Title, applyErr))
+			continue
+		}
+		if result.Changed {
+			if err := store.RecordMoveScoped(runID, item.ID, item.SourcePath, item.DestinationPath, item.DestinationScope); err != nil {
+				_ = store.UpdateItem(runID, item.ID, "failed", "Verified Hnime move could not be recorded for ClickHouse sync", err.Error())
+				failures = append(failures, fmt.Sprintf("%s: could not record path receipt: %v", item.Title, err))
+				continue
+			}
+			moved++
+		} else {
+			reason := result.Detail
+			if reason == "" {
+				reason = "Destination manifest already verified; qB record policy applied"
+			}
+			if err := store.UpdateItem(runID, item.ID, "verified", reason, ""); err != nil {
+				failures = append(failures, fmt.Sprintf("%s: could not record verified Hnime state: %v", item.Title, err))
+				continue
+			}
+		}
+	}
+
+	if moved > 0 {
+		if _, err := d.StartMediaOpsIndexSync(); err != nil {
+			failures = append(failures, "could not enqueue ClickHouse path refresh: "+err.Error())
+		}
+	}
+	snapshot, err = store.SnapshotForRun(runID)
+	if err != nil {
+		d.finishMediaOpsRun(store, runID, "failed", "completed", "Could not summarize Hnime queue", err.Error())
 		return
 	}
 	status := "completed"
@@ -385,8 +636,23 @@ func (d *Domain) runMediaOpsIntegrity(ctx context.Context, workflow mediaops.Wor
 		status = "partial"
 	}
 	d.finishMediaOpsRun(store, runID, status, "completed", fmt.Sprintf(
-		"Full decode finished: %d verified, %d held, %d failed", snapshot.Run.Verified, snapshot.Run.Held, snapshot.Run.Failed,
+		"Hnime organization finished: %d moved, %d verified, %d held, %d failed", snapshot.Run.Moved, snapshot.Run.Verified, snapshot.Run.Held, snapshot.Run.Failed,
 	), strings.Join(uniqueStrings(failures), "; "))
+}
+
+func mediaOpsFFmpegProgress(line string) (float64, float64) {
+	var mediaSeconds, speedX float64
+	for _, field := range strings.Fields(line) {
+		if value, ok := strings.CutPrefix(field, "time="); ok {
+			value = strings.TrimSuffix(value, "s")
+			mediaSeconds, _ = strconv.ParseFloat(value, 64)
+		}
+		if value, ok := strings.CutPrefix(field, "speed="); ok {
+			value = strings.TrimSuffix(value, "x")
+			speedX, _ = strconv.ParseFloat(value, 64)
+		}
+	}
+	return mediaSeconds, speedX
 }
 
 func (d *Domain) checkIntegrityItemIdentity(item mediaops.PlanItem) (os.FileInfo, error) {

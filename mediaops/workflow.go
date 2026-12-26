@@ -22,9 +22,11 @@ import (
 )
 
 const (
-	planRelative    = "state/media-sort/sorter/sort_finished_qbt_current_plan.tsv"
-	resultsRelative = "state/media-sort/sorter/sort_finished_qbt_current_results.tsv"
-	planGroupPrefix = "MEDIAOPS_PLAN_GROUP\t"
+	planRelative       = "state/media-sort/sorter/sort_finished_qbt_current_plan.tsv"
+	resultsRelative    = "state/media-sort/sorter/sort_finished_qbt_current_results.tsv"
+	planGroupPrefix    = "MEDIAOPS_PLAN_GROUP\t"
+	hnimeCanonicalRoot = "/media/kyz/sshflashtor/_hnime"
+	hnimeLegacyRoot    = "/media/kyz/sshhlashtor/_hnime"
 )
 
 type Workflow struct {
@@ -35,6 +37,30 @@ type ApplyResult struct {
 	ID     string
 	Result string
 	Detail string
+}
+
+type HnimeApplyResult struct {
+	Hash             string `json:"qbt_hash"`
+	SourcePath       string `json:"source_path"`
+	DestinationScope string `json:"destination_scope"`
+	Changed          bool   `json:"changed"`
+	QBTRemoved       bool   `json:"qbt_removed"`
+	Detail           string `json:"detail"`
+}
+
+type hnimePlanEnvelope struct {
+	Items []struct {
+		ID               string          `json:"id"`
+		Title            string          `json:"title"`
+		State            string          `json:"state"`
+		Reason           string          `json:"reason"`
+		SourcePath       string          `json:"sourcePath"`
+		DestinationPath  string          `json:"destinationPath"`
+		DestinationScope string          `json:"destinationScope"`
+		Category         string          `json:"category"`
+		SizeBytes        int64           `json:"sizeBytes"`
+		Payload          json.RawMessage `json:"payload"`
+	} `json:"items"`
 }
 
 func (w Workflow) Validate() error {
@@ -170,6 +196,94 @@ func (w Workflow) VerifyIntegrity(ctx context.Context, path string, onLine func(
 	return w.runTargetWithEnv(ctx, "media-ops-integrity-check", map[string]string{"MEDIA_AUDIT_FILE": path}, onLine)
 }
 
+func (w Workflow) PlanHnime(ctx context.Context, onLine func(string)) ([]PlanItem, error) {
+	output, err := w.runTargetWithIO(ctx, "media-sort-hnime-plan", nil, nil, func(line string, stderr bool) error {
+		if stderr && onLine != nil {
+			onLine(line)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	var envelope hnimePlanEnvelope
+	if err := json.Unmarshal(output, &envelope); err != nil {
+		return nil, fmt.Errorf("decode Hnime plan: %w", err)
+	}
+	items := make([]PlanItem, 0, len(envelope.Items))
+	seen := make(map[string]struct{}, len(envelope.Items))
+	for index, planned := range envelope.Items {
+		if !isHnimeHash(strings.TrimSpace(planned.ID)) || strings.TrimSpace(planned.Title) == "" {
+			return nil, fmt.Errorf("Hnime plan item %d has no stable ID or title", index+1)
+		}
+		if _, exists := seen[planned.ID]; exists {
+			return nil, fmt.Errorf("Hnime plan contains duplicate item ID %q", planned.ID)
+		}
+		seen[planned.ID] = struct{}{}
+		if len(planned.Payload) < 2 || planned.Payload[0] != '{' || planned.Payload[len(planned.Payload)-1] != '}' {
+			return nil, fmt.Errorf("Hnime plan item %q has no JSON payload", planned.ID)
+		}
+		state := strings.ToLower(strings.TrimSpace(planned.State))
+		if state != "pending" && state != "held" {
+			return nil, fmt.Errorf("Hnime plan item %q has unsupported state %q", planned.ID, planned.State)
+		}
+		for label, rawPath := range map[string]string{
+			"source": planned.SourcePath, "destination": planned.DestinationPath,
+			"destination scope": planned.DestinationScope,
+		} {
+			path := filepath.Clean(strings.TrimSpace(rawPath))
+			if !filepath.IsAbs(path) || path == string(filepath.Separator) {
+				return nil, fmt.Errorf("Hnime plan item %q has an unsafe %s path", planned.ID, label)
+			}
+		}
+		if filepath.Clean(planned.DestinationScope) != hnimeCanonicalRoot ||
+			!pathUnderHnimeRoot(planned.DestinationPath, hnimeCanonicalRoot) ||
+			(!pathUnderHnimeRoot(planned.SourcePath, hnimeCanonicalRoot) && !pathUnderHnimeRoot(planned.SourcePath, hnimeLegacyRoot)) {
+			return nil, fmt.Errorf("Hnime plan item %q escaped its canonical or legacy root", planned.ID)
+		}
+		if planned.SizeBytes < 0 || !strings.EqualFold(strings.TrimSpace(planned.Category), "Hnime") {
+			return nil, fmt.Errorf("Hnime plan item %q has invalid size or category", planned.ID)
+		}
+		items = append(items, PlanItem{
+			ID: planned.ID, Title: planned.Title, State: state,
+			SourcePath: planned.SourcePath, DestinationPath: planned.DestinationPath,
+			DestinationScope: planned.DestinationScope, Category: planned.Category,
+			SizeBytes: planned.SizeBytes, Reason: planned.Reason,
+			Payload: append([]byte(nil), planned.Payload...),
+		})
+	}
+	return items, nil
+}
+
+func (w Workflow) ApplyHnimeItem(ctx context.Context, payload []byte, onLine func(string)) (HnimeApplyResult, error) {
+	var result HnimeApplyResult
+	output, err := w.runTargetWithIO(ctx, "media-sort-hnime-apply-item", nil, bytes.NewReader(payload), func(line string, stderr bool) error {
+		if stderr && onLine != nil {
+			onLine(line)
+		}
+		return nil
+	})
+	if err != nil {
+		var failure struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(output, &failure) == nil && strings.TrimSpace(failure.Error) != "" {
+			return result, fmt.Errorf("Hnime worker: %s: %w", strings.TrimSpace(failure.Error), err)
+		}
+		return result, err
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		return result, fmt.Errorf("decode Hnime apply receipt: %w", err)
+	}
+	if !isHnimeHash(result.Hash) || strings.TrimSpace(result.SourcePath) == "" || filepath.Clean(result.DestinationScope) != hnimeCanonicalRoot {
+		return result, errors.New("Hnime apply receipt is missing its exact hash or paths")
+	}
+	if !pathUnderHnimeRoot(result.SourcePath, hnimeCanonicalRoot) && !pathUnderHnimeRoot(result.SourcePath, hnimeLegacyRoot) {
+		return result, errors.New("Hnime apply receipt source escaped the expected roots")
+	}
+	return result, nil
+}
+
 func (w Workflow) runTarget(ctx context.Context, target string, onLine func(string)) error {
 	return w.runTargetWithEnv(ctx, target, nil, onLine)
 }
@@ -184,11 +298,19 @@ func (w Workflow) runTargetWithEnv(ctx context.Context, target string, values ma
 }
 
 func (w Workflow) runTargetWithEnvLines(ctx context.Context, target string, values map[string]string, onLine func(string, bool) error) error {
+	_, err := w.runTargetWithIO(ctx, target, values, nil, onLine)
+	return err
+}
+
+func (w Workflow) runTargetWithIO(ctx context.Context, target string, values map[string]string, input io.Reader, onLine func(string, bool) error) ([]byte, error) {
 	if err := w.Validate(); err != nil {
-		return err
+		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, "make", "-s", target)
 	cmd.Dir = w.Dir
+	if input != nil {
+		cmd.Stdin = input
+	}
 	if len(values) > 0 {
 		env := make([]string, 0, len(os.Environ())+len(values))
 		for _, entry := range os.Environ() {
@@ -204,16 +326,17 @@ func (w Workflow) runTargetWithEnvLines(ctx context.Context, target string, valu
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start sorter target %s: %w", target, err)
+		return nil, fmt.Errorf("start sorter target %s: %w", target, err)
 	}
 	var callbacks sync.Mutex
+	var stdoutBuffer bytes.Buffer
 	var callbackErr error
 	var readers sync.WaitGroup
 	read := func(pipe io.Reader, stderr bool) {
@@ -225,6 +348,10 @@ func (w Workflow) runTargetWithEnvLines(ctx context.Context, target string, valu
 				line = strings.TrimSuffix(line, "\n")
 				line = strings.TrimSuffix(line, "\r")
 				callbacks.Lock()
+				if !stderr {
+					_, _ = stdoutBuffer.WriteString(line)
+					_ = stdoutBuffer.WriteByte('\n')
+				}
 				if onLine != nil {
 					if err := onLine(line, stderr); err != nil && callbackErr == nil {
 						callbackErr = err
@@ -236,7 +363,7 @@ func (w Workflow) runTargetWithEnvLines(ctx context.Context, target string, valu
 				if !errors.Is(readErr, io.EOF) {
 					callbacks.Lock()
 					if callbackErr == nil {
-						callbackErr = fmt.Errorf("read sorter target %s output: %w", target, readErr)
+						callbackErr = fmt.Errorf("read media workflow target %s output: %w", target, readErr)
 					}
 					callbacks.Unlock()
 				}
@@ -252,9 +379,9 @@ func (w Workflow) runTargetWithEnvLines(ctx context.Context, target string, valu
 	callbacks.Lock()
 	defer callbacks.Unlock()
 	if waitErr != nil {
-		waitErr = fmt.Errorf("sorter target %s: %w", target, waitErr)
+		waitErr = fmt.Errorf("media workflow target %s: %w", target, waitErr)
 	}
-	return errors.Join(callbackErr, waitErr)
+	return append([]byte(nil), stdoutBuffer.Bytes()...), errors.Join(callbackErr, waitErr)
 }
 
 func ReadPlan(path string) ([]PlanItem, error) {
@@ -401,6 +528,28 @@ func isTorrentHash(hash string) bool {
 		}
 	}
 	return true
+}
+
+func isHnimeHash(hash string) bool {
+	if len(hash) != 40 && len(hash) != 64 {
+		return false
+	}
+	for _, char := range hash {
+		if !(char >= '0' && char <= '9') && !(char >= 'a' && char <= 'f') && !(char >= 'A' && char <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+func pathUnderHnimeRoot(path, root string) bool {
+	path = filepath.Clean(strings.TrimSpace(path))
+	root = filepath.Clean(strings.TrimSpace(root))
+	if !filepath.IsAbs(path) || !filepath.IsAbs(root) || path == string(filepath.Separator) || root == string(filepath.Separator) {
+		return false
+	}
+	relative, err := filepath.Rel(root, path)
+	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) && !filepath.IsAbs(relative)
 }
 
 func selectedHashes(hashes []string) (string, error) {
