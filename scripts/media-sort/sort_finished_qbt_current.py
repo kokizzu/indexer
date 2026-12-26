@@ -2435,13 +2435,14 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
     loose = parsed or parse_season_episode(source.name) or loose_episode(name) or loose_episode(source.name)
     anime_source = under_root(source, ANIME_STAGING) or under_root(source, ANIME_FINAL)
     if anime_source and loose:
-        existing_library = existing_library_episode_rule(info, source, name)
-        if existing_library is not None:
-            return existing_library
         season, episode = loose
-        title, aliases = known_anime_aliases(display_title(name))
-        batch_end = batch_episode_end(client, info, season)
+        # ``rule_for`` is also used by deterministic title-only/unit callers
+        # that intentionally have no qB client. Full planning passes a client
+        # and can use the torrent manifest to distinguish a batch from one
+        # episode before matching an existing season folder.
+        batch_end = batch_episode_end(client, info, season) if client is not None else None
         if batch_end is not None:
+            title, aliases = known_anime_aliases(display_title(name))
             return Rule(
                 "generic_anime_batch",
                 "anime_batch",
@@ -2451,6 +2452,10 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
                 season,
                 batch_end,
             )
+        existing_library = existing_library_episode_rule(info, source, name)
+        if existing_library is not None:
+            return existing_library
+        title, aliases = known_anime_aliases(display_title(name))
         root = ANIME_FINAL if under_root(source, ANIME_FINAL) else ANIME_STAGING
         return Rule(
             "generic_anime_episode",
@@ -2749,6 +2754,9 @@ def matching_dirs(root: Path, aliases: tuple[str, ...], season: int | None) -> l
                 continue
             prefix = title_text[:season_match.start()]
             suffix = title_text[season_match.end():]
+            if prefix.rstrip().endswith("(") and suffix.lstrip().startswith(")"):
+                prefix = prefix.rstrip()[:-1].rstrip()
+                suffix = suffix.lstrip()[1:]
             suffix = re.sub(r"\([^)]*(?:19|20)\d{2}[^)]*\)", " ", suffix)
             suffix = re.sub(r"\b(?:19|20)\d{2}\b", " ", suffix)
             suffix = re.sub(r"\b(?:KOREAN|JAPANESE|CHINESE|HINDI|FRENCH|SPANISH)\b", " ", suffix, flags=re.IGNORECASE)
@@ -2764,6 +2772,9 @@ def matching_dirs(root: Path, aliases: tuple[str, ...], season: int | None) -> l
             ):
                 continue
         title_segments = [part.strip() for part in title_text.split(",")]
+        title_segments.extend(
+            part.strip() for part in re.findall(r"\(([^()]*)\)", title_text)
+        )
         title_keys = {
             key
             for part in title_segments

@@ -21,6 +21,109 @@ sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
 
 
+def test_previous_as_batch_results_through_full_planner() -> None:
+    cases = (
+        (
+            "[Judas] Paripi Koumei (Ya Boy Kongming!) (Season 01) [BD 1080p][HEVC x265 10bit]",
+            "Paripi Koumei (Ya Boy Kongming!) (Season 01) [BD S01 [12Ew0]",
+            "Paripi Koumei, Ya Boy Kongming! S01 [12Ew0]",
+            12,
+        ),
+        (
+            "[Judas] Yuusha ga Shinda! (The Legendary Hero Is Dead!) (Season 01) [1080p][HEVC x265]",
+            "Yuusha ga Shinda! (The Legendary Hero Is Dead!) [1080p][HEVC S01 [12Ew0]",
+            "Yuusha ga Shinda!, The Legendary Hero Is Dead! S01 [12Ew0]",
+            12,
+        ),
+        (
+            "[Judas] Yoku Wakaru Gendai Mahou (Modern Magic Made Simple) (Season 01) [BD 1080p][HEVC x265]",
+            "Yoku Wakaru Gendai Mahou (Modern Magic Made Simple) (Season 01) [BD S01 [12Ew0]",
+            "Yoku Wakaru Gendai Mahou, Modern Magic Made Simple S01 [12Ew0]",
+            12,
+        ),
+        (
+            "[Judas] Kinsou no Vermeil Gakeppuchi Majutsushi wa Saikyou no Yakusai to Mahou Sekai o Tsukisusumu "
+            "(Vermeil in Gold) (Season 01) [1080p][HEVC x265 10bit]",
+            "Kinsou no Vermeil Gakeppachi Majutsushi wa Saikyou no Yakusai to Mahou Sekai o Tsukisusumu "
+            "(Vermeil in Gold) (Season 01) [1080p][HEVC S01 [12Ew0]",
+            "Kinsou no Vermeil, Vermeil in Gold S01 [12Ew0]",
+            12,
+        ),
+    )
+
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        anime_final = base / "_as"
+        anime_staging = base / "_as-new"
+        anime_final.mkdir()
+        anime_staging.mkdir()
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = anime_final, anime_staging
+        infos: list[dict[str, object]] = []
+        source_by_hash: dict[str, Path] = {}
+        manifests: dict[str, list[dict[str, object]]] = {}
+
+        for index, (release_name, previous_bad_name, _expected, episode_count) in enumerate(cases, 1):
+            torrent_hash = f"{index:040x}"
+            content = anime_staging / f"release-{index}"
+            content.mkdir()
+            previous_bad = anime_final / previous_bad_name
+            previous_bad.mkdir()
+            entries = []
+            for episode in range(1, episode_count + 1):
+                filename = f"Series.S01E{episode:02d}.mkv"
+                source = content / filename
+                source.write_bytes(bytes([episode]) * 32)
+                entries.append({
+                    "name": filename,
+                    "size": source.stat().st_size,
+                    "priority": 1,
+                })
+                if episode == 1:
+                    source_by_hash[torrent_hash] = source
+            infos.append({
+                "hash": torrent_hash,
+                "name": release_name,
+                "progress": 1,
+                "amount_left": 0,
+                "save_path": str(anime_staging),
+                "content_path": str(content),
+                "size": sum(int(entry["size"]) for entry in entries),
+            })
+            manifests[torrent_hash] = entries
+
+        class PreviousAsResultsQbt:
+            @staticmethod
+            def files(torrent_hash: str) -> list[dict[str, object]]:
+                return manifests[torrent_hash]
+
+        try:
+            rows = MODULE.build_plan(
+                PreviousAsResultsQbt(),
+                infos_override=infos,
+                managed_paths_by_hash_override={},
+                source_by_hash_override=source_by_hash,
+                library_index_ready=True,
+            )
+            assert len(rows) == len(cases), rows
+            expected_by_release = {
+                release: expected for release, _old, expected, _count in cases
+            }
+            for row in rows:
+                expected = expected_by_release[row["qbt_name"]]
+                assert row["status"] == "apply", row
+                assert Path(row["destination_dir"]).name == expected, row
+                assert "1080p" not in row["destination_dir"], row
+                assert "HEVC" not in row["destination_dir"], row
+                previous_bad = next(
+                    old for release, old, _target, _count in cases
+                    if release == row["qbt_name"]
+                )
+                assert str(anime_final / previous_bad) in row["merge_sources"], row
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+
+
 def test_qbt_move_detaches_before_cleanup_sidecars() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -671,6 +774,7 @@ def test_remove_empty_qbt_source_directory_is_non_recursive_and_scoped() -> None
 
 
 def main() -> None:
+    test_previous_as_batch_results_through_full_planner()
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
     test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate()
