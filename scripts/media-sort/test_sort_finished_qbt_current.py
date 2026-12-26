@@ -369,6 +369,77 @@ def test_library_snapshot_sends_batched_title_hints_and_requires_scope_ack() -> 
         MODULE.reset_library_index()
 
 
+def test_legacy_library_snapshot_without_scope_ack_is_accepted_as_full_snapshot() -> None:
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        @staticmethod
+        def read() -> bytes:
+            return json.dumps({
+                "entries": [{
+                    "path": "/library/show/episode.mkv",
+                    "dir": "/library/show",
+                    "base": "episode.mkv",
+                    "ext": ".mkv",
+                    "root": "/library",
+                    "rootKind": "sorted",
+                    "is_dir": 0,
+                    "size": 100,
+                    "modifiedAt": 1787229296789,
+                }],
+            }).encode()
+
+    original_urlopen = MODULE.urlopen
+    original_url = os.environ.get("MEDIA_OPS_URL")
+    MODULE.urlopen = lambda *_args, **_kwargs: Response()
+    os.environ["MEDIA_OPS_URL"] = "http://indexer.test"
+    try:
+        assert MODULE.load_library_index([], ["Example Title"]) == 1
+    finally:
+        MODULE.urlopen = original_urlopen
+        if original_url is None:
+            os.environ.pop("MEDIA_OPS_URL", None)
+        else:
+            os.environ["MEDIA_OPS_URL"] = original_url
+        MODULE.reset_library_index()
+
+
+def test_library_snapshot_explicitly_denied_title_scope_is_rejected() -> None:
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        @staticmethod
+        def read() -> bytes:
+            return json.dumps({"titleScoped": False, "entries": [{"path": "/library"}]}).encode()
+
+    original_urlopen = MODULE.urlopen
+    original_url = os.environ.get("MEDIA_OPS_URL")
+    MODULE.urlopen = lambda *_args, **_kwargs: Response()
+    os.environ["MEDIA_OPS_URL"] = "http://indexer.test"
+    try:
+        try:
+            MODULE.load_library_index([], ["Example Title"])
+        except MODULE.QbtError as exc:
+            assert "did not confirm" in str(exc)
+        else:
+            raise AssertionError("explicitly unscoped response must not be accepted")
+    finally:
+        MODULE.urlopen = original_urlopen
+        if original_url is None:
+            os.environ.pop("MEDIA_OPS_URL", None)
+        else:
+            os.environ["MEDIA_OPS_URL"] = original_url
+        MODULE.reset_library_index()
+
+
 def test_library_title_hints_include_known_aliases() -> None:
     info = {
         "hash": "chiramune-test",
@@ -606,6 +677,8 @@ def main() -> None:
     test_hnime_is_held_from_generic_sorter()
     test_qbt_file_manifest_is_cached_and_invalidated_after_rename_or_delete()
     test_library_snapshot_sends_batched_title_hints_and_requires_scope_ack()
+    test_legacy_library_snapshot_without_scope_ack_is_accepted_as_full_snapshot()
+    test_library_snapshot_explicitly_denied_title_scope_is_rejected()
     test_library_title_hints_include_known_aliases()
     test_library_title_hints_drop_per_episode_release_noise()
     test_stream_plan_batches_index_fetch_and_persists_each_title_group()

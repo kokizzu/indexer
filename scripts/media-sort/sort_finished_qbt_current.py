@@ -312,11 +312,19 @@ def load_library_index(
         with urlopen(request, timeout=60) as response:
             response_body = response.read()
             result = json.loads(response_body.decode("utf-8"))
-        if normalized_hints and result.get("titleScoped") is not True:
+        entries = result.get("entries")
+        if not isinstance(entries, list):
+            raise QbtError("Indexer library snapshot did not include an entries list")
+        legacy_full_snapshot = normalized_hints and "titleScoped" not in result
+        if normalized_hints and result.get("titleScoped") is not True and not legacy_full_snapshot:
             raise QbtError("Indexer did not confirm the requested title-scoped library snapshot")
-        count = install_library_index(result.get("entries") or [])
+        if legacy_full_snapshot and not entries:
+            raise QbtError("Legacy Indexer library snapshot was empty; refusing unscoped planning")
+        count = install_library_index(entries)
         if count:
-            mode = "clickhouse-title" if normalized_hints else "clickhouse"
+            mode = "clickhouse-full-compat" if legacy_full_snapshot else (
+                "clickhouse-title" if normalized_hints else "clickhouse"
+            )
             print(
                 f"LIBRARY_INDEX mode={mode} entries={count} roots={len(roots)} "
                 f"title_hints={len(normalized_hints)} response_bytes={len(response_body)} "
