@@ -156,7 +156,8 @@ def live_queue():
 def split_title(path):
     parts = re.split(r"(?i)\bS(\d{1,3})\b", path.name.split("[", 1)[0])
     if len(parts) == 1:
-        return parts[0].strip(), None
+        title = parts[0].strip()
+        return title, 1 if norm(title) in VERIFIED_FIRST_SEASONS else None
     return parts[0].strip(), int(parts[1]) if len(parts) == 3 else None
 
 
@@ -217,7 +218,20 @@ def indexed_folders(keys):
         return paths
 
 
+VERIFIED_FIRST_SEASONS = {
+    "a3seasonspringsummer", "ichuhalfwaythroughtheidol", "hortensiasaga", "heionsedainoidatentachi",
+}
+
+
 INSTALLMENT_ALIASES = (
+    # https://thetvdb.com/series/a3-season-spring-summer/seasons/official/1
+    (1, 12, {"a3seasonspringsummer"}),
+    # https://thetvdb.com/series/ichu-halfway-through-the-idol
+    (1, 12, {"ichuhalfwaythroughtheidol", "ichu", "アイチュウ"}),
+    # https://thetvdb.com/series/hortensia-saga/allseasons/official
+    (1, 12, {"hortensiasaga", "hortensiasaga2021"}),
+    # https://thetvdb.com/series/idaten-deities-in-the-peaceful-generation
+    (1, 11, {"heionsedainoidatentachi", "theidatendeitiesknowonlypeace"}),
     (1, 24, {"mashincreatorwataru", "mashinsouzoudenwataru"}),  # https://www.wataru-anime.net/story/
     (2, 15, {"idolish7", "idolish7secondbeat"}),  # https://idolish7.com/aninana/story/second/?p=1375
 )
@@ -244,9 +258,10 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
     season = re.findall(r"(?i)\bS(\d{1,3})\b", title)
     prefix = re.split(r"(?i)\bS\d{1,3}\b", title.split("[", 1)[0])[0].strip()
     named = NAMED_TOTALS.get(norm(prefix)) if not season else None
-    if len(season) != 1 and not named:
+    inferred = not season and norm(prefix) in VERIFIED_FIRST_SEASONS
+    if len(season) != 1 and not named and not inferred:
         return "review", "No unique season; verify movie, special or series identity"
-    number = int(season[0]) if season else None
+    number = int(season[0]) if season else (1 if inferred else None)
     aliases, ranges, totals = season_identity(prefix, number)
     files = regular_files(prefix, number, files)
     if not check_segment_order(prefix, number, files, totals):

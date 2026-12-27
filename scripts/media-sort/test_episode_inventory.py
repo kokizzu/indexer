@@ -6,6 +6,22 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_verified_first_season_gaps_without_season_tokens(self):
+        for title in ("A3! Season Spring & Summer", "I-Chu - Halfway Through the Idol"):
+            scope = Path(f"{title} [-8,10-12of_w0]")
+            files = [Path(f"[SubsPlease] {title} - {n:02} (480p) [ABC12345].mkv")
+                     for n in range(1, 13) if n != 9]
+            self.assertEqual(inspect_season(scope, files, [], [], [], 0)["missing"], [9])
+            self.assertIn("Unqueued: 9;", episodes(scope.name, files, lambda: [])[1])
+            self.assertEqual(inspect_season(scope, files, [], [Path(title + " S01 [12Ew0]")],
+                                            [], 0)["state"], "overlap")
+        for title, other in (("Hortensia Saga", "Hortensia Saga 2021 S01"),
+                             ("Heion Sedai no Idaten-tachi", "The Idaten Deities Know Only Peace S01")):
+            scope = Path(title + " [-5,7-11of_w0]")
+            files = [Path(title + " - 01.mkv")]
+            self.assertEqual(inspect_season(scope, files, [], [Path(other + " [12Ew0]")],
+                                            [], 0)["state"], "overlap")
+
     def test_missing_finales_respect_installment_aliases(self):
         for name, alias, season, last, gaps in (
             ("Mashin Creator Wataru", "Mashin Souzouden Wataru", 1, 23, [24]),
