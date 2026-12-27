@@ -52,6 +52,10 @@ def season_identity(title, season):
     if season == 2 and "bluelock" in aliases:
         ranges.append((25, 38, 2, 24))
         totals.add(14)
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26467
+    if season == 2 and "jujutsukaisen" in aliases:
+        ranges.append((25, 47, 2, 24))
+        totals.add(23)
     if season is None and norm(title) in NAMED_TOTALS:
         totals.add(NAMED_TOTALS[norm(title)])
     exact = SEASON_TOTALS.get((norm(title), season))
@@ -214,6 +218,9 @@ def split_title(path):
     parts = re.split(r"(?i)\bS(\d{1,3})\b", path.name.split("[", 1)[0])
     if len(parts) == 1:
         title = parts[0].strip()
+        # https://thetvdb.com/series/yowamushi-pedal/seasons/official/2
+        if norm(title) == "yowamushipedalgranderoad2014":
+            return title, 2
         return title, 1 if norm(title) in VERIFIED_FIRST_SEASONS else None
     return parts[0].strip(), int(parts[1]) if len(parts) == 3 else None
 
@@ -287,11 +294,16 @@ def indexed_folders(keys):
 
 
 VERIFIED_FIRST_SEASONS = {
+    "blueorchestraaonoorchestra",  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26296
     "a3seasonspringsummer", "ichuhalfwaythroughtheidol", "hortensiasaga", "heionsedainoidatentachi",
 }
 
 
 INSTALLMENT_ALIASES = (
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28252
+    (2, 21, {"blueorchestra", "aonoorchestra"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28068
+    (2, 12, {"kakkounoiinazuke", "acoupleofcuckoos", "coupleofcuckoos"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27524
     (1, 12, {"kakegurui", "kakeguruicompulsivegambler"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27374
@@ -325,6 +337,11 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("hypnosismicdivisionrapbattlerhymeanima", 2): 13,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26625
+    ("isekaiwasmartphonetotomoni", 2): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26331
+    ("kagenojitsuryokushaninaritakute", 2): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=25927
+    ("obeyme", 2): 12,  # https://www.tvmaze.com/shows/68441/obey-me/episodeguide (individual shorts)
+    ("yowamushipedal", 5): 25,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=25811
     ("kancolle", 2): 8,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=25861
     ("major2nd", 2): 25,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=23752
     ("radiant", 2): 21,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=23020

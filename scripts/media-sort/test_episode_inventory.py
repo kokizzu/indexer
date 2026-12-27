@@ -6,19 +6,54 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_named_earlier_season_is_not_a_duplicate_of_later_release(self):
+        for title, season, total, earlier, alias in (
+            ("Yowamushi Pedal", 5, 25, "Yowamushi Pedal, Grande Road 2014 [24Ew0]", "Yowamushi Pedal"),
+            ("Blue Orchestra", 2, 21, "Blue Orchestra, Ao no Orchestra [24Ew0]", "Ao no Orchestra"),
+        ):
+            with self.subTest(title=title):
+                scope = Path(f"{title} S{season:02} [1of_w0]")
+                other = Path(f"{alias} S{season:02} [{total}Ew0]")
+                files = [other / f"[EMBER] {alias} S{season} - {n:02}.mkv" for n in range(1, total + 1)]
+                first = scope / f"{title} S{season:02}E01.mkv"
+                result = inspect_season(scope, [first], [], [other, Path(earlier)], [], 0,
+                                        video_reader=lambda _: files)
+                self.assertEqual(result["others"], [str(other)])
+                self.assertEqual(result["coverage"]["repeated"], [1])
+                unknown = Path(f"{title} [1of_w0]")
+                self.assertIn(str(unknown), inspect_season(scope, [first], [], [unknown], [], 0)["others"])
+
     def test_local_release_coverage_across_season_folders(self):
-        for title, season, total in (("KanColle", 2, 8), ("Major 2nd", 2, 25), ("Radiant", 2, 21),
+        for title, season, total in (("Hypnosis Mic -Division Rap Battle- Rhyme Anima", 2, 13),
+                                     ("Isekai wa Smartphone to Tomo ni", 2, 12),
+                                     ("Kage no Jitsuryokusha ni Naritakute!", 2, 12),
+                                     ("Kakkou no Iinazuke", 2, 12), ("Obey Me!", 2, 12),
+                                     ("Yowamushi Pedal", 5, 25),
+                                     ("KanColle", 2, 8), ("Major 2nd", 2, 25), ("Radiant", 2, 21),
                                      ("Sparks of Tomorrow", 1, 13), ("Tsurune", 2, 13), ("Vinland Saga", 2, 24)):
             with self.subTest(title=title):
                 scope = Path("incoming") / f"{title} S{season:02} [1of_w0]"
                 other = Path("library") / scope.name
                 prefix = "[zza] Radiant - S02 - " if title == "Radiant" else f"[ASW] {title} S{season} - "
                 files = [other / f"{prefix}{n:02} [1080p.x265].mkv" for n in range(1, total + 1)]
-                staged = scope / f"[Trix] {title} S{season:02}E01.mkv"
+                release = "A Couple of Cuckoos" if title == "Kakkou no Iinazuke" else title
+                staged = scope / f"[Trix] {release} S{season:02}E01.mkv"
                 result = inspect_season(scope, [staged], [], [other], [], 0, video_reader=lambda _: files)
                 self.assertEqual(result["coverage"]["total"], total)
                 self.assertEqual(result["coverage"]["unseen"], [])
                 self.assertEqual(result["coverage"]["repeated"], [1])
+
+    def test_jujutsu_kaisen_second_season_absolute_numbers(self):
+        scope = Path("Jujutsu Kaisen S02 2023 [17-17of23Ew0]=editionReview=check")
+        other = Path("Jujutsu Kaisen S02 2023 [23Ew0]")
+        files = [other / f"[ASW] Jujutsu Kaisen - {n} [1080p HEVC][0CB1B517].mkv" for n in range(25, 48)]
+        revised = scope / "[SubsPlease] Jujutsu Kaisen - 41v2 (480p) [DD25421B].mkv"
+        result = inspect_season(scope, [revised], [], [other], [], 0, video_reader=lambda _: files)
+        self.assertEqual(result["coverage"]["repeated"], [17])
+        self.assertEqual(result["coverage"]["unseen"], [])
+        for ep in (24, 48):
+            wrong = scope / f"Jujutsu Kaisen - {ep}.mkv"
+            self.assertEqual(inspect_season(scope, [wrong], [], [], [], 0)["state"], "numbering-review")
 
     def test_kakegurui_revised_split(self):
         scope = Path("Kakegurui S01 2017 [12-12of12Ew0]")
