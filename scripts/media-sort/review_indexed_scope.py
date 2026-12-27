@@ -525,6 +525,8 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("lilkev", 2): 10,  # https://www.paramountplus.com/sneak-peak/lil-kev-season-2-everything-you-need-to-know/
+    ("avatarsevenhavens", 1): 13,  # https://www.paramountplus.com/sneak-peak/everything-you-need-to-know-about-avatar-seven-havens
     ("thunder3", 1): 12,  # https://www.animatetimes.com/news/details.php?id=1790665761
     ("yowayowasensei", 1): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28827
     ("humanbugdaigaku", 1): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27668

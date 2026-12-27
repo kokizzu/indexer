@@ -7,6 +7,21 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_released_cartoon_seasons_identify_only_unowned_episodes(self):
+        for title, season, total, owned in (
+            ("Lil Kev", 2, 10, [1, 3, 6]),
+            ("Avatar: Seven Havens", 1, 13, list(range(1, 11))),
+        ):
+            with self.subTest(title=title):
+                scope = Path(f"{title} S{season:02} 2026")
+                stem = title.replace(":", "").replace(" ", ".") + f".S{season:02}E"
+                files = [scope / f"{stem}{n:02}.720p.HEVC.x265-MeGusta[EZTVx.to].mkv" for n in owned]
+                queue = [dict(name=f"{stem}{total}.720p.HEVC.x265-MeGusta", hash="pending")]
+                result = inspect_season(scope, files, queue, [], [], 0)
+                self.assertEqual(result["known"], total)
+                self.assertEqual(result["queued"], [total])
+                self.assertEqual(result["missing"], sorted(set(range(1, total)) - set(owned)))
+
     def test_cross_release_overlaps_report_numbers_without_choosing_an_edition(self):
         cases = [
             ("KILL BLUE", "Kill Ao", "KILL.BLUE.S01E12.Life.Paths.1080p.mkv", 12),
