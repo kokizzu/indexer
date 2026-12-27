@@ -1820,8 +1820,9 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
             total=24,
         )
 
-    if "ace of diamond act ii s2" in lower:
-        episode = parsed[1] if parsed and parsed[0] == 2 else None
+    ace_s04 = re.match(r"(?i)^(?:\[[^]]+\]\s*)?Ace[ ._-]+of[ ._-]+the[ ._-]+Diamond[ ._-]+S0*4E\d+", name)
+    if "ace of diamond act ii s2" in lower or ace_s04:
+        episode = parsed[1] if parsed and parsed[0] == (4 if ace_s04 else 2) else None
         if episode is None:
             episode = parse_episode(name, 2) or parse_episode(source.name, 2)
         # Act II season two is library S04. Never fall back to the older S02.
@@ -3442,7 +3443,14 @@ def qbt_episode_duplicate_losers(
             group_names <= PREFERRED_GROUPS and "Judas" not in group_names
         )
         fast_keeper: Path | None = None
-        if comparable_groups and len(versions) == 1 and len(editions) == 1:
+        # A repack revision only outranks older releases from its own group.
+        preferred = [m for m in members if m[2] in NON_JUDAS_PREFERRED]
+        if (len(preferred) == 1 and len(editions) == 1
+                and group_names - NON_JUDAS_PREFERRED <= {"ToonHub", "MeGusta"}
+                and all(preferred[0][1].stat().st_size < m[1].stat().st_size
+                        for m in members if m is not preferred[0])):
+            fast_keeper = preferred[0][1]
+        elif comparable_groups and len(versions) == 1 and len(editions) == 1:
             fast_keeper = choose_qbt_episode_keeper([
                 (member[0], member[1], member[2]) for member in members
             ])
@@ -3455,8 +3463,7 @@ def qbt_episode_duplicate_losers(
                 pass
             else:
                 playable_members.append((fast_member[0], fast_keeper, fast_member[2], fast_member[3]))
-                # The remaining members cannot outrank a verified member when
-                # edition, revision and release-group ranking are uniform.
+                # Only skip alternatives if the selected copy also covers English.
                 if english_subtitle_status(fast_keeper) is True:
                     members_to_check = []
                 else:

@@ -294,6 +294,23 @@ def test_qbt_duplicate_delete_waits_for_async_removal() -> None:
             MODULE.time.sleep = original_sleep
 
 
+def test_ace_finale_cross_group() -> None:
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    with TemporaryDirectory() as folder:
+        preferred = Path(folder) / "[SubsPlease] Ace of Diamond Act II S2 - 25 (480p) [65733CF2].mkv"
+        repack = Path(folder) / "Ace.of.the.Diamond.S04E25.Ace.of.the.Diamond.REPACK.1080p.MSubs-ToonsHub.mkv"
+        preferred.write_bytes(b"1")
+        repack.write_bytes(b"22")
+        pairs = [({"name": p.name, "hash": p.name.lower()}, p) for p in (repack, preferred)]
+        with patch.object(MODULE, "destination_for", return_value=(folder,)), \
+                patch.object(MODULE, "verify_media_integrity") as verify, \
+                patch.object(MODULE, "english_subtitle_status", return_value=True):
+            assert MODULE.rule_for(None, *pairs[0]).total == 25
+            assert MODULE.qbt_episode_duplicate_losers(pairs) == {repack.name.lower(): preferred}
+            verify.assert_called_once_with(preferred)
+
+
 def test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -871,6 +888,7 @@ def main() -> None:
     test_previous_as_batch_results_through_full_planner()
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
+    test_ace_finale_cross_group()
     test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate()
     test_complete_short_judas_titles()
     test_revision_limit_uses_smallest_release()
