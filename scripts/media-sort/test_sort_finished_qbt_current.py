@@ -1666,9 +1666,14 @@ def main() -> None:
 
     route_cases = (
         (
+            "[SubsPlease] Ace of Diamond Act II S2 - 25 (480p) [65733CF2].mkv",
+            Path("/media/kyz/sshflashtor/_as-new/[SubsPlease] Ace of Diamond Act II S2 - 25.mkv"),
+            "anime_episode", 4, 25, 25, "Ace of the Diamond Act II Second Season",
+        ),
+        (
             "[SubsPlease] Ace of Diamond Act II S2 - 24 (480p) [042F58A4].mkv",
             Path("/media/kyz/sshflashtor/_as-new/[SubsPlease] Ace of Diamond Act II S2 - 24.mkv"),
-            "anime_episode", 4, 24, 24, "Ace of the Diamond Act II Second Season",
+            "anime_episode", 4, 24, 25, "Ace of the Diamond Act II Second Season",
         ),
         (
             "[Judas] Ranma (2024) - S03E12.mkv",

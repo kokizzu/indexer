@@ -1824,7 +1824,9 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
         episode = parsed[1] if parsed and parsed[0] == 2 else None
         if episode is None:
             episode = parse_episode(name, 2) or parse_episode(source.name, 2)
-        if episode is not None and 1 <= episode <= 24:
+        # Act II season two is library S04. Never fall back to the older S02.
+        finale = 25  # https://diaace.com/arrivals/8318/
+        if episode is not None and 1 <= episode <= finale:
             aliases = (
                 "Ace of the Diamond Act II Second Season",
                 "Diamond no Ace",
@@ -1839,8 +1841,9 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
                 4,
                 episode,
                 year=2026,
-                total=24,
+                total=finale,
             )
+        return None
 
     normalized_name = norm(name)
     if "ranma" in normalized_name and "2024" in normalized_name and parsed is not None:
