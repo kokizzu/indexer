@@ -6,6 +6,33 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_local_release_coverage_across_season_folders(self):
+        for title, season, total in (("KanColle", 2, 8), ("Major 2nd", 2, 25), ("Radiant", 2, 21),
+                                     ("Sparks of Tomorrow", 1, 13), ("Tsurune", 2, 13), ("Vinland Saga", 2, 24)):
+            with self.subTest(title=title):
+                scope = Path("incoming") / f"{title} S{season:02} [1of_w0]"
+                other = Path("library") / scope.name
+                prefix = "[zza] Radiant - S02 - " if title == "Radiant" else f"[ASW] {title} S{season} - "
+                files = [other / f"{prefix}{n:02} [1080p.x265].mkv" for n in range(1, total + 1)]
+                staged = scope / f"[Trix] {title} S{season:02}E01.mkv"
+                result = inspect_season(scope, [staged], [], [other], [], 0, video_reader=lambda _: files)
+                self.assertEqual(result["coverage"]["total"], total)
+                self.assertEqual(result["coverage"]["unseen"], [])
+                self.assertEqual(result["coverage"]["repeated"], [1])
+
+    def test_kakegurui_revised_split(self):
+        scope = Path("Kakegurui S01 2017 [12-12of12Ew0]")
+        other = Path("Kakegurui, Kakegurui Compulsive Gambler S01 [5-11of_w0]")
+        files = [other / f"[DeadFish] Kakegurui - {n:02}v2 [720p][AAC].mp4" for n in range(1, 10)]
+        files.extend(other / f"[CCM] Kakegurui - Episode {n} - English Subbed (revised).mkv" for n in (10, 11))
+        last = scope / "[CCM] Kakegurui - Episode 12 - English Subbed (Revised).mkv"
+        result = inspect_season(scope, [last], [], [other], [], 0, video_reader=lambda _: files)
+        self.assertEqual(result["coverage"]["total"], 12)
+        self.assertEqual(result["coverage"]["unseen"], [])
+        self.assertEqual(result["coverage"]["repeated"], [])
+        self.assertIsNone(member_number(last.stem, 2, {"kakegurui"}, []))
+        self.assertIsNone(member_number(last.stem, 1, {"other"}, []))
+
     def test_split_and_overlapping_release_numbers(self):
         for title, season, total, staged, existing, repeated in (
             ("Blue Lock", 2, 14, "[EMBER] Blue Lock S2 - {:02}", "[SubsPlease] Blue Lock - {:02}", [13, 14]),

@@ -123,6 +123,13 @@ def check_segment_order(title, season, files, totals):
 
 def member_number(stem, season, aliases, ranges):
     stem = re.sub(r"^\[[^]]+\]\s*", "", stem)
+    if season == 1 and "kakegurui" in aliases:
+        revised = re.fullmatch(r"(?i)Kakegurui - Episode (\d{2}) - English Subbed \(Revised\)", stem)
+        if revised:
+            return int(revised[1])
+        stem = re.sub(r"(?i)^(Kakegurui - \d{2}(?:v\d+)? \[720p\])\[AAC\]$", r"\1", stem)
+    if season == 2 and "radiant" in aliases:
+        stem = re.sub(r"(?i)^Radiant - S02 - ", "Radiant S02 - ", stem)
     if aliases & NIGEWAKA_TITLES:
         if season == 2 and (absolute := re.fullmatch(r"(?i)Nigewaka - S02E(1[3-9]|2[0-4])", stem)):
             return int(absolute[1]) - 12
@@ -285,6 +292,8 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27524
+    (1, 12, {"kakegurui", "kakeguruicompulsivegambler"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27374
     (1, 12, {"365daystothewedding", "kekkonsurutte", "kekkonsuruttehontoudesuka"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26739
@@ -316,6 +325,12 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("kancolle", 2): 8,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=25861
+    ("major2nd", 2): 25,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=23752
+    ("radiant", 2): 21,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=23020
+    ("sparksoftomorrow", 1): 13,  # https://qr.netflix.com/bj-en/title/81698957
+    ("tsurune", 2): 13,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26050
+    ("vinlandsaga", 2): 24,  # https://vinlandsaga.jp/bddvd/
     ("futurama", 14): 10,  # https://www.tvmaze.com/seasons/191017/futurama-season-14
     ("grimsburg", 3): 13,  # https://thetvdb.com/series/grimsburg/seasons/official/3
     ("bking", 1): 18,  # https://www.tvmaze.com/shows/90635/bking
