@@ -11,7 +11,7 @@ import time
 from media_mount_guard import PinnedPaths, preflight
 from review_indexed_scope import (NAMED_TOTALS, alias_index, check_segment_order, expand_aliases, folder_index,
                                   member_number, norm, regular_files, season_identity,
-                                  queue_coverage, season_overlaps, split_title, stalled)
+                                  queue_coverage, season_overlaps, split_title, stalled, trailing_aliases)
 import sort_finished_qbt_current as sorter
 
 
@@ -30,7 +30,7 @@ def inspect_season(scope, files, queue, folders, rows, now):
         return dict(state="identity-review")
     lookup = rows if isinstance(rows, dict) else alias_index(rows, season)
     expand_aliases(aliases, lookup)
-    others = season_overlaps(scope, season, aliases, folders)
+    others = season_overlaps(scope, season, aliases | trailing_aliases(scope), folders)
     if others:
         return dict(state="overlap", others=sorted(others))
     seen = {member_number(file.stem, season, aliases, ranges) for file in files}

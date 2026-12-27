@@ -161,11 +161,20 @@ def split_title(path):
     return parts[0].strip(), int(parts[1]) if len(parts) == 3 else None
 
 
+def trailing_aliases(path):
+    # An alias after the season can veto recovery, not establish episode identity.
+    parts = re.split(r"(?i)\bS\d{1,3}\b", path.name.split("[", 1)[0])
+    if len(parts) != 2:
+        return set()
+    match = re.fullmatch(r"\s*(?:\d{4}\s*)?,\s*(.+)", parts[1])
+    return {norm(name) for name in match[1].split(",")} - {""} if match else set()
+
+
 def folder_index(folders):
     index = defaultdict(set)
     for path in folders:
         title, season = split_title(path)
-        for key in season_identity(title, season)[0]:
+        for key in season_identity(title, season)[0] | trailing_aliases(path):
             index[key].add((path, season))
     return index
 
@@ -273,10 +282,11 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
         expand_aliases(aliases, lookup)
         if not any(len(sorter.norm(key)) >= 5 for key in aliases):
             return "review", "Title too short for a scoped alias lookup"
-        folders = folder_reader(aliases)
+        overlap_keys = aliases | trailing_aliases(scope)
+        folders = folder_reader(overlap_keys)
         if scope not in folders:
             return "deferred", "Scope not found in title snapshot; refresh index before gap review"
-        others = season_overlaps(scope, number, aliases, folders)
+        others = season_overlaps(scope, number, overlap_keys, folders)
         if others:
             return "review", f"Possible season overlap ({len(others)}); verify editions: {min(others)}"
     seen = set()

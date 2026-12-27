@@ -6,6 +6,19 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_post_season_alias_blocks_gap_recovery_in_both_directions(self):
+        english = Path("Blue Orchestra S02 [21of_w0]")
+        bilingual = Path("Ao no Orchestra S02, Blue Orchestra [21Ew0]")
+        earlier = Path("Ao no Orchestra S01, Blue Orchestra [24Ew0]")
+        for scope, other in ((english, bilingual), (bilingual, english)):
+            files = [Path("Blue.Orchestra.S02E12.Choir.mkv")]
+            folders = [scope, other, earlier]
+            result = inspect_season(scope, files, [], folders, [], 0)
+            self.assertEqual(result, {"state": "overlap", "others": [str(other)]})
+            state, reason = episodes(scope.name, files, lambda: [], scope, lambda _: folders)
+            self.assertEqual(state, "review")
+            self.assertIn("Possible season overlap (1)", reason)
+
     def test_verified_first_season_gaps_without_season_tokens(self):
         for title in ("A3! Season Spring & Summer", "I-Chu - Halfway Through the Idol"):
             scope = Path(f"{title} [-8,10-12of_w0]")
