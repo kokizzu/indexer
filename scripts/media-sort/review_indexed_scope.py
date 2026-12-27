@@ -127,6 +127,16 @@ def check_segment_order(title, season, files, totals):
 
 def member_number(stem, season, aliases, ranges):
     stem = re.sub(r"^\[[^]]+\]\s*", "", stem)
+    # A collision suffix identifies a copy, not an additional episode.
+    stem = re.sub(r"(?i)(?<=\])\.dup-[0-9a-f]{12}$", "", stem)
+    repeated = re.fullmatch(
+        r"(?i)(.+?) - (\d{2,3}) \(S(\d{2})E(\d{2,3})\) "
+        r"\(AMZN \d{3,4}p H264 E-AC3\) \[[0-9a-f]{8}\]", stem)
+    if repeated:
+        name, display, number, episode = repeated.groups()
+        if norm(name) in aliases and int(number) == season and int(display) == int(episode):
+            return int(episode)
+        return None
     if season == 2 and "12saichicchanamunenotokimeki" in aliases:
         # The OAV and season one also have an Episode.07 release.
         tv = re.fullmatch(r"(?i)\.?12-Sai\.Chicchana\.Mune\.no\.Tokimeki\.S2\.Episode\."

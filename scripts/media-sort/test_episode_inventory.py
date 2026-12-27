@@ -6,6 +6,25 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_collision_suffix_preserves_explicit_season(self):
+        scope = Path("Shiguang Dailiren, Link Click S03 2026 [12of24Ew0]")
+        files = [scope / f"[ASW] Link Click S3 - {n:02} [1080p HEVC][6A77E348].mkv"
+                 for n in range(1, 12)]
+        last = scope / "[SubsPlease] Link Click S3 - 12 (480p) [410AE1A8].dup-5720fb4a8542.mkv"
+        result = inspect_season(scope, files + [last], [], [], [], 0)
+        self.assertEqual(result.get("owned"), list(range(1, 13)))
+        self.assertIsNone(member_number(last.stem, 1, {"linkclick"}, []))
+        self.assertIsNone(member_number(last.stem + ".partial", 3, {"linkclick"}, []))
+
+    def test_repeated_fansub_episode_must_agree(self):
+        scope = Path("Soar High! Isami, Tobe! Isami S01 1995 [6-6of50Ew0]")
+        file = scope / "[Soldado-Subs] Tobe! Isami - 06 (S01E06) (AMZN 1080p H264 E-AC3) [691C72AE].mkv"
+        result = inspect_season(scope, [file], [], [], [], 0)
+        self.assertEqual(result.get("owned"), [6])
+        for tag in ("S02E06", "S01E07"):
+            self.assertIsNone(member_number(file.stem.replace("S01E06", tag), 1, {"tobeisami"}, []))
+        self.assertIsNone(member_number(file.stem, 1, {"other"}, []))
+
     def test_multisub_release_tag_keeps_title_and_season_checks(self):
         title = "Marronnier Oukoku no Shichinin no Kishi"
         aliases = {"marronnieroukokunoshichininnokishi"}
