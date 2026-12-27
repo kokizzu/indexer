@@ -30,7 +30,7 @@ REPO = SCRIPT_DIR.parents[1]
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 from media_integrity_gate import inspect_cached_receipt, verify as verify_media_integrity
-from media_mount_guard import preflight as preflight_media_mounts
+from media_mount_guard import PinnedPaths, preflight as preflight_media_mounts
 from media_library_roots import EASTERN_MOVIE_ROOT, WESTERN_MOVIE_ROOT, validate_qbt_destination
 
 
@@ -5254,6 +5254,53 @@ def apply_merge_items(serialized: str, merge_sources: str) -> None:
                 pass
 
 
+class MoveMeter:
+    """Observe growth, never infer transfer speed from an atomic rename or allocation."""
+
+    def __init__(self, targets: list[tuple[Path, int]]):
+        self.targets = targets
+        self.cursor = 0
+        self.previous = None
+
+    def sample(self, path: Path, expected: int, info: os.stat_result, now: float) -> None:
+        previous = self.previous
+        self.previous = None
+        if not 0 < info.st_size < expected:
+            return
+        key = (path, info.st_dev, info.st_ino)
+        self.previous = (key, info.st_size, now)
+        if previous is None or previous[0] != key:
+            return
+        delta = info.st_size - previous[1]
+        elapsed = round((now - previous[2]) * 1000)
+        if delta >= 0 and elapsed > 0:
+            print(f"QB MOVE PROGRESS bytes={delta} elapsed_ms={elapsed}", flush=True)
+
+    def poll(self, directory: Path) -> None:
+        # Bound remote metadata reads. Stay on a growing member until it finishes.
+        if not self.targets:
+            return
+        try:
+            with PinnedPaths([directory]) as pins:
+                for _ in range(min(3, len(self.targets))):
+                    path, size = self.targets[self.cursor]
+                    relative = path.relative_to(directory)
+                    if ".." in relative.parts:
+                        return
+                    try:
+                        info = pins.resolve(path).lstat()
+                    except FileNotFoundError:
+                        info = None
+                    if info and 0 < info.st_size < size:
+                        self.sample(path, size, info, time.monotonic())
+                        return
+                    self.previous = None
+                    self.cursor = (self.cursor + 1) % len(self.targets)
+        except (OSError, RuntimeError, ValueError):
+            # Telemetry is not evidence of a safe move. Keep normal verification.
+            self.previous = None
+
+
 def apply_qbt_collision_merge(client: QbtClient, row: dict[str, str]) -> None:
     torrent_hash = row["hash"]
     info = qbt_info_by_hash(client, torrent_hash)
@@ -5265,6 +5312,8 @@ def apply_qbt_collision_merge(client: QbtClient, row: dict[str, str]) -> None:
     if stage.exists():
         raise OSError(f"collision staging path already exists: {stage}")
     destination_dir.mkdir(parents=True, exist_ok=True)
+    meter = MoveMeter([(stage / entry["name"], int(entry["size"])) for entry in entries
+                       if entry.get("name") and entry.get("size")])
     client.set_location(torrent_hash, stage)
     deadline = time.monotonic() + 180
     staged_info: dict[str, Any] | None = None
@@ -5275,6 +5324,7 @@ def apply_qbt_collision_merge(client: QbtClient, row: dict[str, str]) -> None:
             staged_members = torrent_member_paths(client, staged_info)
             if len(staged_members) >= len(entries) and all(under_root(path, stage) for _, path in staged_members):
                 break
+        meter.poll(stage)
         time.sleep(1)
     if staged_info is None or len(staged_members) < len(entries):
         raise QbtError("qB collision staging did not expose every torrent member")
@@ -5404,6 +5454,7 @@ def apply_qbt_batch_move(
         flush=True,
     )
     client.set_location(torrent_hash, destination_dir)
+    meter = MoveMeter([(Path(member["destination"]), int(member["size"])) for member in planned])
     deadline = time.monotonic() + 180
     moved_members: list[dict[str, Any]] | None = None
     while time.monotonic() < deadline:
@@ -5422,6 +5473,7 @@ def apply_qbt_batch_move(
         ):
             moved_members = observed
             break
+        meter.poll(destination_dir)
         time.sleep(1)
     if moved_members is None:
         raise QbtError("qB batch move did not expose every exact member at its planned destination")
@@ -6326,6 +6378,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                         continue
                     if destination_dir != save_path:
                         client.set_location(torrent_hash, destination_dir)
+                        meter = MoveMeter([(destination, planned_size)])
                         relocated = False
                         for _ in range(30):
                             time.sleep(1)
@@ -6342,6 +6395,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                             ):
                                 relocated = True
                                 break
+                            meter.poll(destination_dir)
                         if not relocated:
                             result["detail"] = (
                                 "qB flattened the exact file but its cross-volume setLocation did not verify; "
@@ -6387,12 +6441,16 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
 
             print(f"[{index}/{len(eligible)}] qB move {current_source} -> {destination_dir}", flush=True)
             client.set_location(torrent_hash, destination_dir)
+            meter = MoveMeter([(destination, planned_size)])
             moved = False
             for _ in range(30):
                 time.sleep(1)
-                if destination.exists() and destination.stat().st_size == planned_size:
-                    moved = True
-                    break
+                if destination.exists():
+                    observed = destination.stat()
+                    if observed.st_size == planned_size:
+                        moved = True
+                        break
+                    meter.sample(destination, planned_size, observed, time.monotonic())
                 if not qbt_has_hash(client, torrent_hash):
                     break
             if not moved:

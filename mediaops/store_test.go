@@ -89,6 +89,68 @@ func TestQueueItemStatsReportCountsDurationsAndFFmpegSpeed(t *testing.T) {
 	}
 }
 
+func TestRecoverDefaultLaneFromOwningRun(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "progress.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lane := range []string{"qbt-sort", "default"} {
+		if err := store.UpsertPlan(Run{ID: lane, Task: "sort", QueueName: lane, Status: "completed"},
+			[]PlanItem{{ID: "one", State: "moved"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.db.Exec("UPDATE media_ops_items SET queue_name='default'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	snapshot, err := store.Snapshot()
+	if err != nil || len(snapshot.Queues) != 2 {
+		t.Fatalf("recovered queues: %+v err=%v", snapshot.Queues, err)
+	}
+	for _, queue := range snapshot.Queues {
+		if queue.LifetimeItems != 1 || queue.FinishedItems != 1 {
+			t.Fatalf("bad attribution: %+v", queue)
+		}
+	}
+}
+
+func TestLiveMoveSpeedExpiresAndDoesNotReplaceLastMove(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.UpsertPlan(Run{ID: "live", QueueName: "qbt-sort", Task: "sort", Status: "running"},
+		[]PlanItem{{ID: "one", State: "running", Title: "Moving"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateItemProgress("live", "one", "QB MOVE PROGRESS bytes=5242880 elapsed_ms=2000", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want float64) {
+		t.Helper()
+		snapshot, err := store.Snapshot()
+		if err != nil || len(snapshot.Queues) != 1 || snapshot.Queues[0].CurrentMoveMiBPerSecond != want ||
+			snapshot.Queues[0].LastMoveMiBPerSecond != 0 || snapshot.Queues[0].CurrentFFmpegSpeedX != 0 {
+			t.Fatalf("expected live speed %v; got %+v, %v", want, snapshot.Queues, err)
+		}
+	}
+	check(2.5)
+	if _, err := store.db.Exec("UPDATE media_ops_items SET updated_at='2000-01-01T00:00:00Z'"); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+}
+
 func TestQueueStatsWithoutRunningItemsStillReturnsSnapshot(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
 	if err != nil {

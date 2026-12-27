@@ -248,6 +248,8 @@ func ensureItemColumns(db *sql.DB) error {
 	}
 	for _, statement := range []string{
 		`UPDATE media_ops_items SET queue_name=COALESCE((SELECT queue_name FROM media_ops_runs WHERE id=media_ops_items.run_id), 'default') WHERE queue_name=''`,
+		`UPDATE media_ops_items AS i SET queue_name=r.queue_name FROM media_ops_runs AS r
+WHERE i.run_id=r.id AND i.queue_name='default' AND r.queue_name NOT IN ('','default')`,
 		`UPDATE media_ops_items SET finished_at=updated_at WHERE finished_at='' AND state IN ('moved','deleted','done','verified','held','failed','superseded')`,
 		`CREATE INDEX IF NOT EXISTS media_ops_items_queue_state ON media_ops_items(queue_name, state)`,
 		`CREATE INDEX IF NOT EXISTS media_ops_items_queue_finished ON media_ops_items(queue_name, finished_at)`,
@@ -400,11 +402,15 @@ func (s *Store) UpsertPlan(run Run, items []PlanItem) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO media_ops_runs(id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at)
+	// Streamed plan fragments may omit the lane. Use the durable run's lane,
+	// not the normalized default of the fragment, for every child item.
+	err = tx.QueryRow(`INSERT INTO media_ops_runs(id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at)
 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET task=excluded.task, status=excluded.status, phase=excluded.phase,
-	 current_item=excluded.current_item, activity=excluded.activity, last_error=excluded.last_error, updated_at=excluded.updated_at`,
-		run.ID, run.Task, run.QueueName, run.Priority, run.Status, run.Phase, run.CurrentItem, run.Activity, run.LastError, now, claimedAt, "", now); err != nil {
+	 current_item=excluded.current_item, activity=excluded.activity, last_error=excluded.last_error, updated_at=excluded.updated_at
+RETURNING queue_name`,
+		run.ID, run.Task, run.QueueName, run.Priority, run.Status, run.Phase, run.CurrentItem, run.Activity, run.LastError, now, claimedAt, "", now).Scan(&run.QueueName)
+	if err != nil {
 		return err
 	}
 	for _, item := range items {
@@ -1543,13 +1549,20 @@ WHERE queue_name=? AND finished_at<>'' AND elapsed_ms>0 ORDER BY elapsed_ms LIMI
 			queue.MedianElapsedMS = (values[0] + values[1]) / 2
 		}
 	}
-	err = s.db.QueryRow(`SELECT title, activity, media_seconds, speed_x FROM media_ops_items
+	var lastSample string
+	err = s.db.QueryRow(`SELECT title, activity, media_seconds, speed_x, updated_at FROM media_ops_items
 WHERE queue_name=? AND state='running' ORDER BY updated_at DESC, item_id LIMIT 1`, queue.Name).Scan(
-		&queue.CurrentItem, &queue.CurrentActivity, &queue.CurrentMediaSeconds, &queue.CurrentFFmpegSpeedX)
+		&queue.CurrentItem, &queue.CurrentActivity, &queue.CurrentMediaSeconds, &queue.CurrentFFmpegSpeedX, &lastSample)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	var sizeBytes, elapsedMS int64
+	if strings.HasPrefix(queue.CurrentActivity, "QB MOVE PROGRESS ") && time.Since(mustParseTime(lastSample)) < 5*time.Second {
+		_, scanErr := fmt.Sscanf(queue.CurrentActivity, "QB MOVE PROGRESS bytes=%d elapsed_ms=%d", &sizeBytes, &elapsedMS)
+		if scanErr == nil && sizeBytes > 0 && elapsedMS > 0 {
+			queue.CurrentMoveMiBPerSecond = float64(sizeBytes) * 1000 / (float64(elapsedMS) * 1024 * 1024)
+		}
+	}
 	err = s.db.QueryRow(`SELECT size_bytes, elapsed_ms FROM media_ops_items
 WHERE queue_name=? AND state='moved' AND elapsed_ms>0 ORDER BY updated_at DESC, item_id LIMIT 1`, queue.Name).Scan(&sizeBytes, &elapsedMS)
 	if errors.Is(err, sql.ErrNoRows) {

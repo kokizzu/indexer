@@ -11,6 +11,7 @@ import sqlite3
 import sys
 import tempfile
 import zlib
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).with_name("sort_finished_qbt_current.py")
@@ -778,7 +779,36 @@ def test_remove_empty_qbt_source_directory_is_non_recursive_and_scoped() -> None
         outside.rmdir()
 
 
+def test_partial_move_samples_exclude_renames_and_preallocation() -> None:
+    with tempfile.TemporaryDirectory() as root:
+        target = Path(root) / "episode.mkv"
+        meter = MODULE.MoveMeter([(target, 1000)])
+        output = io.StringIO()
+        with patch.object(sys, "stdout", output):
+            target.write_bytes(bytes(1000))
+            meter.sample(target, 1000, target.stat(), 1.0)
+            target.write_bytes(bytes(100))
+            meter.sample(target, 1000, target.stat(), 2.0)
+            assert not output.getvalue()
+            target.write_bytes(bytes(500))
+            meter.sample(target, 1000, target.stat(), 4.0)
+            assert output.getvalue() == "QB MOVE PROGRESS bytes=400 elapsed_ms=2000\n"
+            target.write_bytes(bytes(1000))
+            meter.sample(target, 1000, target.stat(), 5.0)
+            assert len(output.getvalue().splitlines()) == 1
+        with patch.object(MODULE, "PinnedPaths") as pins, patch.object(sys, "stdout", io.StringIO()) as out:
+            pins.return_value.__enter__.return_value.resolve.side_effect = lambda path: path
+            meter = MODULE.MoveMeter([(Path(root) / "missing.mkv", 1000), (target, 1000)])
+            with patch.object(MODULE.time, "monotonic", side_effect=[2.0, 4.0]):
+                target.write_bytes(bytes(100))
+                meter.poll(Path(root))
+                target.write_bytes(bytes(500))
+                meter.poll(Path(root))
+            assert out.getvalue() == "QB MOVE PROGRESS bytes=400 elapsed_ms=2000\n"
+
+
 def main() -> None:
+    test_partial_move_samples_exclude_renames_and_preallocation()
     test_previous_as_batch_results_through_full_planner()
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()

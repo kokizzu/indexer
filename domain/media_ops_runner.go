@@ -866,16 +866,8 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 		if len(items) == 1 && (phase == "applying" || phase == "verifying") {
 			current = items[0].Title
 		}
-		for _, item := range items {
-			if item.SourcePath != "" && strings.Contains(line, item.SourcePath) {
-				current = item.Title
-				_ = store.UpdateItem(runID, item.ID, "running", "", "")
-				break
-			}
-			if strings.HasPrefix(line, "verify ") && strings.HasSuffix(line, item.Title) {
-				current = item.Title
-			}
-		}
+		// A verification log may include the old source after the move receipt
+		// is committed. Only the apply lifecycle can change the item state.
 		_ = store.UpdateRunActivity(runID, mediaops.Run{
 			Status: "running", Phase: phase, CurrentItem: current,
 			Activity: line,
@@ -1006,6 +998,12 @@ func (d *Domain) applyMediaOpsSortItem(
 	}
 
 	results, applyErr := workflow.ApplySelected(ctx, []string{item.ID}, func(line string) {
+		if strings.HasPrefix(line, "FULL DECODE PROGRESS ") {
+			seconds, speed := mediaOpsFFmpegProgress(line)
+			_ = store.UpdateItemProgress(runID, item.ID, line, seconds, speed)
+		} else if strings.HasPrefix(line, "QB MOVE PROGRESS ") || strings.Contains(line, "qB move ") || strings.Contains(line, "qB batch move ") {
+			_ = store.UpdateItemProgress(runID, item.ID, line, 0, 0)
+		}
 		activity("applying", []mediaops.PlanItem{item}, line)
 	})
 	result, found := selectedResult(results, item.ID)

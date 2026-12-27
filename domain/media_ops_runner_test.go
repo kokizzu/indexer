@@ -413,9 +413,11 @@ func TestStartMediaOpsSortRunsWorkflowAndPersistsReceipts(t *testing.T) {
 		"apply-sort-finished-qbt-current-selected:\n" +
 		"\t@printf 'FULL DECODE PROGRESS 50%% time=5s speed=2.0x /incoming/e01.mkv\\n'\n" +
 		"\t@sleep 0.2\n" +
+		"\t@printf 'QB MOVE PROGRESS bytes=5242880 elapsed_ms=2000\\n'\n" +
+		"\t@sleep 0.2\n" +
 		"\t@printf 'hash\\tresult\\tdetail\\n%s\\tmoved_and_qbt_removed\\tqB move verified\\n' \"$$QBT_SORT_HASHES\" > '" + resultsPath + "'\n" +
 		"\t@printf '[1/1] qB move /incoming/e01.mkv -> /media/_as/Example S01\\n'\n" +
-		"verify-sort-finished-qbt-current-selected:\n\t@printf 'verify PASS Example S01E01\\n'\n"
+		"verify-sort-finished-qbt-current-selected:\n\t@printf 'verify PASS /incoming/e01.mkv Example S01E01\\n'\n"
 	if err := os.WriteFile(filepath.Join(root, "Makefile"), []byte(makefile), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +432,7 @@ func TestStartMediaOpsSortRunsWorkflowAndPersistsReceipts(t *testing.T) {
 	if err != nil || second.Run.ID != first.Run.ID {
 		t.Fatalf("duplicate start = %+v, first = %+v, err = %v", second.Run, first.Run, err)
 	}
-	seenProgress := false
+	seenProgress, seenMove := false, false
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		snapshot, err := d.MediaOpsStatus()
@@ -440,8 +442,13 @@ func TestStartMediaOpsSortRunsWorkflowAndPersistsReceipts(t *testing.T) {
 		if strings.Contains(snapshot.Run.Activity, "FULL DECODE PROGRESS 50%") && snapshot.Run.CurrentItem == "Example S01E01" {
 			seenProgress = true
 		}
+		for _, queue := range snapshot.Queues {
+			if queue.CurrentMoveMiBPerSecond == 2.5 && queue.CurrentFFmpegSpeedX == 0 {
+				seenMove = true
+			}
+		}
 		if snapshot.Run.Status != "running" {
-			if snapshot.Run.Status != "completed" || snapshot.Run.Moved != 1 || snapshot.Run.Failed != 0 || snapshot.PendingSync != 1 || !seenProgress {
+			if snapshot.Run.Status != "completed" || snapshot.Run.Moved != 1 || snapshot.Run.Failed != 0 || snapshot.PendingSync != 1 || !seenProgress || !seenMove {
 				t.Fatalf("unexpected completed snapshot: %+v", snapshot)
 			}
 			if snapshot.Items[0].State != "moved" {
