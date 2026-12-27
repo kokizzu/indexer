@@ -84,6 +84,7 @@ def season_identity(title, season):
 
 
 SUMMONER_MAIN = {"darksummonertodekiteiru", "imdatingadarksummoner"}
+NIKKO_ARC = {"tougenankinikkokegonnotakihen", "tougenankinikkokegonfallsarc"}
 
 
 def regular_files(title, season, files):
@@ -280,6 +281,8 @@ def overlap_lookup_keys(season, aliases):
     # or treat the main episode numbers as evidence of short coverage.
     if season == 1 and "darksummonertodekiteiruomakeshorts" in keys:
         keys.update(SUMMONER_MAIN)
+    if season in (1, 2) and keys & NIKKO_ARC:
+        keys.update(NIKKO_ARC)
     for number, names in (
         (1, {"003sevenmortalsins", "sevenmortalsins"}),
         (2, {"hitorinoshita", "hitorinoshitatheoutcast"}),
@@ -349,6 +352,11 @@ def season_overlaps(scope, season, aliases, folders):
     keys = overlap_lookup_keys(season, aliases)
     others = {str(path) for alias in keys for path, s in folders.get(alias, ())
               if path != scope and (season is None or s in (None, season))}
+    # The arc was staged as its own S01 but the series uses S02. Only
+    # veto recovery across those two labels for an exact arc alias.
+    if season in (1, 2):
+        others.update(str(path) for alias in keys & NIKKO_ARC
+                      for path, s in folders.get(alias, ()) if path != scope and s in (1, 2))
     return others
 
 

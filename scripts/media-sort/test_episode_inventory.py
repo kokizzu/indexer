@@ -7,6 +7,21 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_nikko_arc_local_season_one_overlaps_series_season_two_only(self):
+        arc = "Tougen Anki - Nikko Kegon no Taki-hen"
+        scope = Path(arc + " S01 [11-11of_w0]")
+        main = Path("Tougen Anki S01 [1of_w0]")
+        final = Path("Tougen Anki Nikko Kegon no Taki-hen, Tougen Anki Nikko Kegon Falls Arc S02 2026 [12Ew0]")
+        folders = [scope, main, final, Path(arc + " S03 [1of_w0]")]
+        files = [scope / f"[SubsPlease] {arc} - 11 (480p) [1829C576].mkv"]
+        self.assertEqual(inspect_season(scope, files, [], folders, [], 0),
+                         {"state": "overlap", "others": [str(final)]})
+        with patch("review_indexed_scope.sorter.manual_alias_rows", return_value=[]):
+            result = episodes(scope.name, files, self.fail, scope, lambda keys: folders)
+        self.assertIn(str(final), result[1])
+        self.assertNotIn("others", inspect_season(main, [main / "Tougen Anki - 01.mkv"],
+                                                  [], folders, [], 0))
+
     def test_shorts_can_live_in_main_folder_but_do_not_fill_main_gaps(self):
         title = "Dark Summoner to Dekiteiru"
         main = Path(title + ", I'm Dating a Dark Summoner S01 2026 [12of_w0]=check")
