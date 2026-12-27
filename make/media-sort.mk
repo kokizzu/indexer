@@ -342,6 +342,14 @@ media-sort-hgame-priority-test:
 MEDIA_MOVIE_RAW_RENAME_STATE ?= state/media-sort/movie-raw-rename.json
 MEDIA_MOVIE_RAW_RENAME_SOURCE ?=
 MEDIA_MOVIE_RAW_RENAME_SUBTITLE ?=
+# Detached one-film folders: preview, copy, then separately retire the reviewed source.
+.PHONY: media-movie-plan media-movie-copy media-movie-retire media-movie-test
+media-movie-plan media-movie-copy media-movie-retire:
+	python3 -B scripts/media-sort/movie_transfer.py $(@:media-movie-%=%)
+
+media-movie-test:
+	python3 -B scripts/media-sort/test_movie_transfer.py
+
 media-sort-movie-raw-plan:
 	@test -n "$(MEDIA_MOVIE_RAW_RENAME_SOURCE)" || { printf '%s\n' 'Set MEDIA_MOVIE_RAW_RENAME_SOURCE to the exact movie folder'; exit 2; }
 	@test -n "$(MEDIA_MOVIE_RAW_RENAME_SUBTITLE)" || { printf '%s\n' 'Set MEDIA_MOVIE_RAW_RENAME_SUBTITLE to the verified English SRT'; exit 2; }
