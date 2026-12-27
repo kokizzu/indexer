@@ -346,12 +346,25 @@ def expand_aliases(aliases, lookup):
         aliases.update(extra)
 
 
+def alternate_seasons(season, keys):
+    # Full Gate E11 "Treasure Hunt at Tracen" is distributed as Umayuru S03E11.
+    # https://www.youtube.com/watch?v=VWBUUK5plE4
+    if season == 1 and "umayurufullgate" in keys:
+        return {"umayuru": 3}
+    if season == 3 and "umayuru" in keys:
+        return {"umayurufullgate": 1}
+    return {}
+
+
 def season_overlaps(scope, season, aliases, folders):
     if not isinstance(folders, dict):
         folders = folder_index(folders)
     keys = overlap_lookup_keys(season, aliases)
     others = {str(path) for alias in keys for path, s in folders.get(alias, ())
               if path != scope and (season is None or s in (None, season))}
+    for alias, alternate in alternate_seasons(season, keys).items():
+        others.update(str(path) for path, s in folders.get(alias, ())
+                      if path != scope and s == alternate)
     # The arc was staged as its own S01 but the series uses S02. Only
     # veto recovery across those two labels for an exact arc alias.
     if season in (1, 2):
@@ -521,7 +534,8 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
         if not any(len(sorter.norm(key)) >= 5 for key in aliases):
             return "review", "Title too short for a scoped alias lookup"
         overlap_keys = overlap_lookup_keys(number, aliases | trailing_aliases(scope))
-        folders = folder_reader(overlap_keys)
+        # Search cross-season labels without treating them as same-season aliases.
+        folders = folder_reader(overlap_keys | set(alternate_seasons(number, overlap_keys)))
         if scope not in folders:
             return "deferred", "Scope not found in title snapshot; refresh index before gap review"
         others = season_overlaps(scope, number, overlap_keys, folders)

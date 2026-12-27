@@ -7,6 +7,23 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_umayuru_full_gate_vetoes_s03_gaps_not_original_series(self):
+        full = Path("Umayuru Full Gate! S01 2026 [11of26Ew0]=check")
+        third = Path("Umayuru S03 [12-13of_w0]")
+        original = Path("Umayuru S01 [24Ew0]")
+        folders = [full, third, original]
+        for scope, other, episode in ((full, third, 11), (third, full, 12)):
+            files = [scope / f"Umayuru.S03E{episode}.1080p.YT.mkv"]
+            result = inspect_season(scope, files, [], folders, [], 0)
+            self.assertEqual(result, {"state": "overlap", "others": [str(other)]})
+            with patch("review_indexed_scope.sorter.manual_alias_rows", return_value=[]):
+                def lookup(keys):
+                    self.assertTrue({"umayuru", "umayurufullgate"} <= keys)
+                    return folders
+                self.assertIn(str(other), episodes(scope.name, files, self.fail, scope, lookup)[1])
+        self.assertNotIn("others", inspect_season(original, [original / "Umayuru - 01.mkv"],
+                                                  [], folders, [], 0))
+
     def test_mangirl_recovers_finale_without_counting_ova(self):
         scope = Path("Mangirl! S01 [12-12of_w0]")
         ova = Path("Mangirl!: Asobu Henshuu Girl [14-14of_w0]")
