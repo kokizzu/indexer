@@ -6,8 +6,19 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_hotel_inhumans_local_and_absolute_counts(self):
+        label = "Hotel Inhumans S02 2026 [12of_w0]=check"
+        files = [Path(f"[ASW] Hotel Inhumans S2 - {n:02} [1080p HEVC].mkv") for n in range(1, 13)]
+        self.assertIn("Unqueued: 13", review.episodes(label, files, lambda: [])[1])
+        self.assertIn("qB: 13", review.episodes(label, files, lambda: [{"name": "Hotel Inhumans - 26.mkv"}])[1])
+        files.append(Path("Hotel.Inhumans.S02E13.mkv"))
+        self.assertEqual(review.episodes(label, files, self.fail)[0], "completed")
+        self.assertIn("conflicts", review.episodes("Hotel Inhumans S02 [12Ew0]", files)[1])
+        self.assertEqual(review.season_identity("Hotel Inhumans Special", 2)[2], set())
+        self.assertEqual(review.season_identity("Hotel Inhumans, Special", 2)[2], set())
+
     def test_followup_blocks_cross_root_alias_before_gap_search(self):
-        scope = Path("/anime/Hotel Inhumans S02 [1of2Ew0]")
+        scope = Path("/anime/Hotel Inhumans S02 [1of13Ew0]")
         other = Path("/staging/Other Name S02 [2-2of_w0]")
         rows = [dict(active="yes", mapping_type="alias_append", alias="Intermediate",
                      canonical_title="Hotel Inhumans", season="02"),

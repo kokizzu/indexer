@@ -26,6 +26,10 @@ def season_identity(title, season):
     aliases = {norm(s) for s in [title, *title.split(",")]} - {""}
     totals = set()
     ranges = []
+    # Official boxes: https://hotel-inhumans.com/blu-ray.html (requests 1-13 and 14-26).
+    if norm(title) == "hotelinhumans" and season in (1, 2):
+        ranges.extend(((1, 13, 1, 0), (14, 26, 2, 13)))
+        totals.add(13)
     for needle, display, mapping, total in GLOBAL_ANIME_EPISODE_NUMBERING:
         keys = {norm(s) for s in [needle, display, *display.split(",")]}
         if aliases & keys:
