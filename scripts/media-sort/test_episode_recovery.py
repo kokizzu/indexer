@@ -15,6 +15,20 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_subsplease_batch_hint_requires_matching_members(self):
+        from unittest.mock import Mock
+        client = Mock()
+        client.info.return_value = []
+        row = release("[SubsPlease] I-Chu - Halfway Through the Idol (01-12) (1080p) [Batch]")
+        def preview(group):
+            files = [{"path": f"TV/[{group}] I-Chu - Halfway Through the Idol - 09 (1080p) [ABCDEF12].mkv",
+                      "length": 800}]
+            client.request.return_value = json.dumps({"infohash_v1": "a"*40, "info": {"files": files}})
+            return recovery.batch_preview(client, row, 1, {"ichuhalfwaythroughtheidol"}, [], {9})
+        self.assertEqual(preview("SubsPlease")["priorities"], [1])
+        with self.assertRaises(ValueError):
+            preview("Other")
+
     def test_delayed_add_polls_same_hash(self):
         from unittest.mock import Mock
         client = Mock()

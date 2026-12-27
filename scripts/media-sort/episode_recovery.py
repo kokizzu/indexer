@@ -141,13 +141,21 @@ def batch_priorities(files, season, aliases, ranges, targets):
 def batch_preview(client, row, season, aliases, ranges, targets, resume=""):
     url = row["fileUrl"]
     digest = search._magnet_info_hash(url)
+    # English-release hint only. Still check actual subtitle tracks after download.
+    group = "[SubsPlease] "
+    group_hint = row["fileName"].startswith(group)
     if (len(digest) != 40 or len(parse_qs(urlparse(url).query).get("xt", [])) != 1
-            or int(row["nbSeeders"]) < 1 or not search.ENGLISH_MARKERS.search(row["fileName"])
+            or int(row["nbSeeders"]) < 1 or not (group_hint or search.ENGLISH_MARKERS.search(row["fileName"]))
             or (resume and resume != digest) or (not resume and client.info(digest))):
         raise ValueError("Expected unowned seeded English batch")
+    def checked_priorities(files):
+        if group_hint and any(not Path(f["path"]).name.startswith(group) for f in files):
+            raise ValueError("Batch release group differs from member names")
+        return batch_priorities(files, season, aliases, ranges, targets)
+
     if resume:
         files = [dict(path=f["name"], length=f["size"]) for f in client.files(digest)]
-        priorities = batch_priorities(files, season, aliases, ranges, targets)
+        priorities = checked_priorities(files)
         return dict(hash=digest, files=files, priorities=priorities, resume=True)
     deadline = time.monotonic() + 45
     while True:
@@ -160,7 +168,7 @@ def batch_preview(client, row, season, aliases, ranges, targets, resume=""):
             raise ValueError("Metadata not available yet; no transfer added")
         time.sleep(3)
     files = data["info"]["files"]
-    priorities = batch_priorities(files, season, aliases, ranges, targets)
+    priorities = checked_priorities(files)
     if any(len(Path(f["path"]).parts) != 2 for f in files):
         raise ValueError("Only flat season batches are supported")
     return dict(hash=digest, files=files, priorities=priorities)

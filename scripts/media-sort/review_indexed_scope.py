@@ -225,7 +225,7 @@ VERIFIED_FIRST_SEASONS = {
 
 INSTALLMENT_ALIASES = (
     # https://thetvdb.com/series/a3-season-spring-summer/seasons/official/1
-    (1, 12, {"a3seasonspringsummer"}),
+    (1, 12, {"a3seasonspringsummer", "a3seasonspringandsummer"}),
     # https://thetvdb.com/series/ichu-halfway-through-the-idol
     (1, 12, {"ichuhalfwaythroughtheidol", "ichu", "アイチュウ"}),
     # https://thetvdb.com/series/hortensia-saga/allseasons/official

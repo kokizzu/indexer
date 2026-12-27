@@ -13,6 +13,9 @@ class InventoryTest(unittest.TestCase):
                      for n in range(1, 13) if n != 9]
             self.assertEqual(inspect_season(scope, files, [], [], [], 0)["missing"], [9])
             self.assertIn("Unqueued: 9;", episodes(scope.name, files, lambda: [])[1])
+            if title.startswith("A3!"):
+                self.assertEqual(inspect_season(scope, files, [], [Path("A3 - Season Spring and Summer S01")],
+                                                [], 0)["state"], "overlap")
             self.assertEqual(inspect_season(scope, files, [], [Path(title + " S01 [12Ew0]")],
                                             [], 0)["state"], "overlap")
         for title, other in (("Hortensia Saga", "Hortensia Saga 2021 S01"),
