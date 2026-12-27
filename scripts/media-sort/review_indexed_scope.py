@@ -423,6 +423,8 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://www.aniplex.co.jp/lineup/dandivine/products/detail/?id=5585
+    (1, 12, {"juuoumujindandivine", "juuoubushindandivine", "dandivine"}),
     # https://yushakei-pj.com/episodes/
     (1, 12, {"yuushakei", "yuushakeinishosu", "sentencedtobeahero", "sentencedtobehero"}),
     # https://www.tbs.co.jp/tv/20261224_CAD9.html

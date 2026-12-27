@@ -7,6 +7,20 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_dandivine_batch_review_preserves_local_coverage_without_authorizing_recovery(self):
+        scope = Path("Juuou Mujin Dandivine, Dandivine S01 2026 [12of_w0]")
+        batch = dict(name="[Judas] Juuou Bushin Dandivine (Dandivine) (Season 01) [1080p]", hash="pack")
+        files = [scope / f"[SubsPlease] Juuou Mujin Dandivine - {n:02} (480p).mkv" for n in range(1, 13)]
+        for members, unseen in ((files, []), (files[:-1], [12])):
+            result = inspect_season(scope, members, [batch], [], [], 0)
+            self.assertEqual((result["state"], result["hash"]), ("queue-review", "pack"))
+            self.assertNotIn("missing", result)
+            self.assertEqual(result["local"]["known"], 12)
+            self.assertEqual(result["local"]["owned"], list(range(1, len(members) + 1)))
+            self.assertEqual(result["local"]["unseen"], unseen)
+            self.assertIn("season", report_rows({"season": result}))
+        self.assertEqual(episodes(scope.name, files)[0], "completed")
+
     def test_appraisal_skill_both_batches_use_absolute_episode_numbers(self):
         title = "Tensei Kizoku, Kantei Skill de Nariagaru"
         series = title + ", As a Reincarnated Aristocrat Ill Use My Appraisal Skill to Rise in the World"

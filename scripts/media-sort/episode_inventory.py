@@ -100,7 +100,9 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
                     queued=[], stalled=[], missing=[], repeated=repeated)
     coverage = queue_coverage(queue, season, aliases, ranges, gaps, now)
     if coverage["state"] == "queue-review":
-        return coverage
+        # Unseen locally is not missing: the unresolved batch may own these episodes.
+        return dict(coverage, local=dict(known=known, total=total, owned=sorted(seen),
+                                        unseen=sorted(gaps), repeated=repeated))
     queued, slow = coverage["queued"], coverage["stalled"]
     return dict(state="candidate" if gaps - queued else "covered" if total and not gaps else "pending",
                 total=total, known=known, owned=sorted(seen), queued=sorted(queued),
@@ -112,7 +114,7 @@ def report_rows(results, focus=""):
         return {p: r for p, r in results.items() if focus.casefold() in p.casefold()}
     # A folder marker alone is not evidence of a released, unowned episode.
     return {p: r for p, r in results.items()
-            if r["state"] in ("covered", "total-review") or r.get("stalled") or r.get("coverage")
+            if r["state"] in ("covered", "total-review", "queue-review") or r.get("stalled") or r.get("coverage")
             or r.get("repeated") or (r["state"] == "candidate" and r.get("known") and r.get("missing"))}
 
 
