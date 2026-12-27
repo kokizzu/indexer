@@ -125,6 +125,28 @@ def test_previous_as_batch_results_through_full_planner() -> None:
                 )
                 assert str(anime_final / previous_bad) in row["merge_sources"], row
             replay_planner_mix(infos, manifests, source_by_hash, rows)
+            # Absolute release numbers are not a completed first-season count.
+            digest = "a" * 40
+            name = "[SubsPlease] Kusuriya no Hitorigoto (49-60) (480p)"
+            content = anime_staging / name
+            content.mkdir()
+            entries = []
+            for number in range(49, 61):
+                version = "v3" if number == 49 else ""
+                filename = f"[SubsPlease] Kusuriya no Hitorigoto - {number}{version} (480p) [9184513E].mkv"
+                (content / filename).write_bytes(bytes([number]) * 32)
+                entries.append(dict(name=filename, size=32, priority=1))
+            manifests[digest] = entries
+            info = dict(hash=digest, name=name, progress=1, amount_left=0, size=384,
+                        save_path=str(anime_staging), content_path=str(content))
+            client = PreviousAsResultsQbt()
+            source = content / entries[0]["name"]
+            plan = MODULE.build_plan(client, infos_override=[info], managed_paths_by_hash_override={},
+                                     source_by_hash_override={digest: source}, library_index_ready=True)
+            target = anime_staging / "Kusuriya no Hitorigoto, The Apothecary Diaries S03 2026 [12of_w0]"
+            assert plan[0]["status"] == "apply" and plan[0]["destination_dir"] == str(target), plan
+            entries[-1]["name"] = "[SubsPlease] Kusuriya no Hitorigoto - 48 (480p).mkv"
+            assert MODULE.rule_for(client, info, source) is None
         finally:
             MODULE.reset_library_index()
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging

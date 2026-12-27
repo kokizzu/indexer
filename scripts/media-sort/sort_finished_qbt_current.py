@@ -2192,6 +2192,32 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
                 total=12,
             )
 
+    # Absolute batches need the same season mapping as individual episodes.
+    # Use the multi-video episode route so the last number never implies completion.
+    if "kusuriya no hitorigoto" in lower and (span := re.search(
+        r"\(\s*(\d{1,3})\s*[-–—]\s*(\d{1,3})\s*\)", name
+    )):
+        first, last = map(int, span.groups())
+        if client is None or not 1 <= first < last <= 72 or (first - 1) // 24 != (last - 1) // 24:
+            return None
+        season = (first - 1) // 24 + 1
+        numbers = []
+        for entry in qbt_video_entries(client, info):
+            member = Path(entry["name"]).name
+            match = re.fullmatch(
+                r"(?i)(?:\[[^]]+\]\s*)?Kusuriya no Hitorigoto - (\d{1,3})(?:v\d+)?"
+                r"(?:\s*(?:\(\d+p\)|\[[^]]+\]))*\.\w+", member,
+            )
+            if not match or parse_episode(member, season) is None:
+                return None
+            numbers.append(int(match[1]))
+        if sorted(numbers) != list(range(first, last + 1)):
+            return None
+        aliases = ("Kusuriya no Hitorigoto", "The Apothecary Diaries")
+        return Rule("kusuriya_no_hitorigoto_absolute", "anime_episode", ANIME_STAGING,
+                    ", ".join(aliases), aliases, season, last - (season - 1) * 24,
+                    year=2026 if season == 3 else None)
+
     if "kusuriya" in lower and parsed and parsed[0] == 3:
         title = "Kusuriya no Hitorigoto, The Apothecary Diaries"
         return Rule(
