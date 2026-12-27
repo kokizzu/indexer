@@ -268,14 +268,16 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
             if coverage["state"] == "queue-review":
                 return "review", "qB batch or numbering ambiguous; verify manifest before gap recovery"
             queued = coverage["queued"]
+            hint = ""
             if known and on_gaps is not None:
-                on_gaps(queue, number, aliases, ranges, (set(gaps) - queued) | coverage["stalled"])
+                hint = on_gaps(queue, number, aliases, ranges, (set(gaps) - queued) | coverage["stalled"]) or ""
 
             def display(values):
                 return ",".join(map(str, sorted(values)[:40])) + ("..." if len(values) > 40 else "") or "none"
 
             return "review", (f"Unqueued: {display(set(gaps) - queued)}; qB: {display(queued)}; "
-                              f"stalled 7d: {display(coverage['stalled'])}; verify library aliases and total")
+                              f"stalled 7d: {display(coverage['stalled'])}; "
+                              f"{hint or 'verify library aliases and total'}")
         return "review", "Possible gaps (verify aliases, total and qB): " + ",".join(map(str, gaps[:40]))
     if not total and not known:
         return "review", "Contiguous so far; authoritative total unknown"
@@ -355,14 +357,18 @@ def review(scope, lane, *, on_gaps=None):
         return result
 
 
-if __name__ == "__main__":
+def run_followup(on_gaps=None):
     if os.getenv("MEDIA_REVIEW_STDIN") == "1":
         job = json.load(sys.stdin)
         scope, lane = Path(job["Scope"]), job["Lane"]
     else:
         scope, lane = Path(os.environ["MEDIA_REVIEW_SCOPE"]), os.environ["MEDIA_REVIEW_LANE"]
     try:
-        state, reason = review(scope, lane)
+        state, reason = review(scope, lane, on_gaps=on_gaps)
     except (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
         state, reason = "deferred", f"Check mount, scope or probe before retry: {type(exc).__name__}"
     print(json.dumps({"state": state, "reason": reason}))
+
+
+if __name__ == "__main__":
+    run_followup()

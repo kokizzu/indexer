@@ -505,7 +505,7 @@ media-episode-inventory-test:
 	python3 -B scripts/media-sort/test_episode_inventory.py
 
 media-ops-followup:
-	MEDIA_OPS_URL="$(MEDIA_OPS_URL)" python3 -B scripts/media-sort/review_indexed_scope.py
+	MEDIA_OPS_URL="$(MEDIA_OPS_URL)" MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" python3 -B scripts/media-sort/episode_recovery.py followup
 
 media-ops-followup-test:
 	python3 -B scripts/media-sort/test_review_indexed_scope.py

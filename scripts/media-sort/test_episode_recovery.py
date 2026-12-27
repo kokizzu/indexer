@@ -15,6 +15,36 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_segment_number_alone_cannot_resolve_competing_orders(self):
+        prefix = "Mike.Judges.Beavis.and.Butt.Head.S04E"
+        for ep, title in [(21, "Court.Mandated.AA"), (23, "Cornholiozilla")]:
+            rows = [release(prefix + str(ep) + "." + text, size=10)
+                    for text in ("720p", "Put.Down", "Wrong.Title")]
+            aliases = {"mikejudgesbeavisandbutthead"}
+            self.assertIsNone(select(rows, [], 4, ep, aliases, []))
+            rows.append(release(prefix + str(ep) + "." + title + ".720p", "b"))
+            self.assertEqual(select(rows, [], 4, ep, aliases, [])["index"], 3)
+
+    def test_worker_surfaces_only_fresh_actionable_search_evidence(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(recovery.search, "STATE_DIR", Path(folder)):
+            path = Path(folder) / "123.json"
+            rows = [release("Example.Show.S02E03.English"), release("Example.Show.S02E04 [Error]: 503")]
+            path.write_text(json.dumps({"results": rows}))
+            note = recovery.cached_options([], 2, {"exampleshow"}, [], {3, 4})
+            self.assertIn("E03: search 123", note)
+            self.assertNotIn("E04:", note)
+            self.assertNotIn("magnet", note)
+            with patch.object(recovery, "select") as select_mock:
+                recovery.cached_options([], 2, {"othershow"}, [], {3})
+                select_mock.assert_not_called()
+            other = Path(folder) / "456.json"
+            other.write_text(json.dumps({"results": [release("Example.Show.S02E03", "b")]}))
+            queue = [dict(hash="b"*40, name="Renamed")]
+            self.assertNotIn("search 123", recovery.cached_options(queue, 2, {"exampleshow"}, [], {3}))
+            recovery.os.utime(path, (1, 1))
+            self.assertNotIn("search 123", recovery.cached_options([], 2, {"exampleshow"}, [], {3}))
+            self.assertEqual(recovery.cached_options([], 2, {"exampleshow"}, [], set()), "")
+
     def test_apply_rechecks_evidence_ownership_and_mount_before_post(self):
         scope = recovery.sorter.ANIME_STAGING / "Terror Man S01 [1of_w0]"
         candidate = release("Terror.Man.S01E02.720p.English")

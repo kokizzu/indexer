@@ -23,6 +23,20 @@ def episode(name, season, aliases, ranges):
     return review.member_number(stem, season, aliases, ranges)
 
 
+def rank(candidate):
+    return (not candidate["english_marker"], candidate["size"], -candidate["seeds"], candidate["hash"])
+
+
+def segment_matches(name, season, target, aliases):
+    if season != 4 or "mikejudgesbeavisandbutthead" not in aliases:
+        return True
+    # The library uses individual segments. S04E21 in the other order is Put Down.
+    expected = {21: "courtmandatedaa", 23: "cornholiozilla"}.get(target)
+    if not expected:
+        return False
+    return f"s04e{target}{expected}" in review.norm(name)
+
+
 def select(rows, queue, season, target, aliases, ranges):
     coverage = review.queue_coverage(queue, season, aliases, ranges, {target}, time.time())
     if coverage["state"] != "checked" or coverage["queued"] - coverage["stalled"]:
@@ -33,10 +47,16 @@ def select(rows, queue, season, target, aliases, ranges):
     threshold = max([0] + [max(item.get("num_complete", 0), item.get("num_seeds", 0)) for item in owners])
     choices = []
     for index, row in enumerate(rows):
-        name = row.get("fileName", "")
+        if not isinstance(row, dict) or not isinstance(row.get("fileName"), str):
+            continue
+        name = row["fileName"]
         if UNSAFE.search(name) or episode(name, season, aliases, ranges) != target:
             continue
+        if not segment_matches(name, season, target, aliases):
+            continue
         url = row.get("fileUrl", "")
+        if not isinstance(url, str):
+            continue
         try:
             digest = search._magnet_info_hash(url)
             seeds, size = int(row["nbSeeders"]), int(row["fileSize"])
@@ -52,8 +72,50 @@ def select(rows, queue, season, target, aliases, ranges):
             continue
         choices.append(dict(index=index, name=name, hash=digest, seeds=seeds, size=size,
                             english_marker=bool(search.ENGLISH_MARKERS.search(name))))
-    return min((c for c in choices if c["seeds"] > threshold),
-               key=lambda c: (not c["english_marker"], c["size"], -c["seeds"], c["hash"]), default=None)
+    return min((c for c in choices if c["seeds"] > threshold), key=rank, default=None)
+
+
+def cached_options(queue, season, aliases, ranges, gaps):
+    """Read-only hints for the durable follow-up. Never search or add on worker retry."""
+    if not gaps:
+        return ""
+    now = time.time()
+    # Bound I/O and the size of the UI reason even for very long series.
+    remaining = 8 * 1024 * 1024
+    matches = {ep: [] for ep in sorted(gaps)[:5]}
+    for path in search.STATE_DIR.glob("*.json"):
+        if not path.stem.isdecimal() or path.is_symlink():
+            continue
+        try:
+            info = path.stat()
+            if not 0 <= now - info.st_mtime <= 3600 or info.st_size > remaining or not path.is_file():
+                continue
+            remaining -= info.st_size
+            rows = json.loads(path.read_text())["results"]
+        except (OSError, KeyError, ValueError, TypeError):
+            continue
+        if not isinstance(rows, list) or not rows:
+            continue
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("fileName"), str):
+                continue
+            ep = episode(row["fileName"], season, aliases, ranges)
+            if ep in matches:
+                matches[ep].append((path.stem, row))
+    # Compare all results together so a second search cannot hide a renamed
+    # owner or a better seed count on the already queued release.
+    best = {}
+    for ep, choices in matches.items():
+        if not choices:
+            continue
+        candidate = select([row for _, row in choices], queue, season, ep, aliases, ranges)
+        if candidate:
+            best[ep] = (choices[candidate["index"]][0], candidate)
+    if not best:
+        return "No eligible cached match; verify numbering and refresh search"
+    return "Review " + "; ".join(
+        f"E{ep:02}: search {job}, {item['seeds']} seeds, {item['size'] / 1048576:.1f} MiB"
+        for ep, (job, item) in sorted(best.items()))
 
 
 def recover(scope, job, target, approved=None):
@@ -117,6 +179,9 @@ def main(mode):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["followup"]:
+        review.run_followup(cached_options)
+        sys.exit(0)
     try:
         print(json.dumps(main(sys.argv[1])))
     except (OSError, ValueError, RuntimeError, KeyError, sorter.QbtError) as exc:
