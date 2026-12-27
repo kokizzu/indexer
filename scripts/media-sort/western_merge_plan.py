@@ -1,11 +1,14 @@
 """Preview Western series migration; never move, overwrite or delete media."""
 import json
 import re
+import sqlite3
 import stat
+from collections import Counter, defaultdict
+from contextlib import closing
 from pathlib import Path
 
 from media_mount_guard import PinnedPaths
-from sort_finished_qbt_current import ANIME_FINAL, WESTERN_FINAL, QbtClient
+from sort_finished_qbt_current import ANIME_FINAL, WESTERN_FINAL, QbtClient, REPO
 
 
 LANES = ('_ws', '_ws2sort')
@@ -97,6 +100,42 @@ def managed_paths(client, roots):
     return managed
 
 
+def annotate_indexer(rows, db):
+    # Scan the queue once. A job spanning both sides still counts only once per tree.
+    trees = defaultdict(set)
+    ancestors = defaultdict(set)
+    for index, row in enumerate(rows):
+        for root in (row['source'], row['destination'], *row['aliases']):
+            trees[root].add(index)
+            for parent in Path(root).parents:
+                ancestors[str(parent)].add(index)
+    counts = [Counter() for _ in rows]
+    claims = [set(row.get('managed', ())) for row in rows]
+    for state, source, destination in db.execute("""
+        SELECT i.state, i.source_path, i.destination_path
+        FROM media_ops_items i JOIN media_ops_runs r ON r.id=i.run_id
+        WHERE r.status IN ('queued','running','interrupted')
+          AND i.state IN ('pending','running')
+    """):
+        touched = set()
+        for path in (source, destination):
+            if not path:
+                continue
+            key = path.rstrip('/') or '/'
+            matches = set(ancestors.get(key, ()))
+            while key:
+                matches.update(trees.get(key, ()))
+                key = key.rpartition('/')[0]
+            for index in matches:
+                claims[index].add(path)
+            touched.update(matches)
+        for index in touched:
+            counts[index][state] += 1
+    for row, count, paths in zip(rows, counts, claims):
+        row['indexer'] = dict(count)
+        row['managed'] = sorted(paths)
+
+
 def main():
     old, new = ANIME_FINAL.parent, WESTERN_FINAL.parent
     roots = [root/lane for root in (old, new) for lane in LANES]
@@ -114,6 +153,9 @@ def main():
             return bases[path.parent]/path.name
 
         rows = list(plan(old, new, managed, resolve))
+        database = REPO / 'state/media-sort/progress.sqlite'
+        with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)) as db:
+            annotate_indexer(rows, db)
         pins.recheck()
         print(json.dumps(rows, ensure_ascii=False))
 
