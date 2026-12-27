@@ -477,6 +477,13 @@ media-ops-inventory-review-test:
 	python3 -B scripts/media-sort/test_report_unresolved_mediaops.py
 
 .PHONY: media-ops-followup media-ops-followup-test
+.PHONY: media-episode-inventory media-episode-inventory-test
+media-episode-inventory:
+	MEDIA_OPS_URL="$(MEDIA_OPS_URL)" python3 -B scripts/media-sort/episode_inventory.py
+
+media-episode-inventory-test:
+	python3 -B scripts/media-sort/test_episode_inventory.py
+
 media-ops-followup:
 	python3 -B scripts/media-sort/review_indexed_scope.py
 

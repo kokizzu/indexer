@@ -1,0 +1,44 @@
+from pathlib import Path
+import unittest
+
+from episode_inventory import alias_index, inspect_season, stalled
+
+
+class InventoryTest(unittest.TestCase):
+    def test_unmarked_folders_do_not_inherit_season_aliases(self):
+        self.assertEqual(alias_index([dict(active="yes", mapping_type="alias_append", season="01")], None), {})
+
+    def test_ownership_and_stalled(self):
+        scope = Path("/new/Show, Series S01 [1of5Ew0]")
+        files = [Path("Show.S01E01.mkv")]
+        queue = [dict(name="Series.S01E02.mkv", state="downloading"),
+                 dict(name="Show.S01E03.mkv", state="stalledDL", last_activity=1, progress=.2),
+                 dict(name="Show.S02E04.mkv", state="stalledDL")]
+        result = inspect_season(scope, files, queue, [], [], 700000)
+        self.assertEqual(result["missing"], [4, 5])
+        self.assertEqual(result["queued"], [2, 3])
+        self.assertEqual(result["stalled"], [3])
+        self.assertFalse(stalled(dict(state="stalledDL", last_activity=0), 700000))
+        self.assertFalse(stalled(dict(state="stalledDL", last_activity=699999), 700000))
+
+    def test_other_library_or_batch_prevents_gap(self):
+        scope = Path("/new/Show, Series S01 [1of5Ew0]")
+        files = [Path("Show.S01E01.mkv")]
+        other = Path("/complete/Series S01 [5Ew0]")
+        self.assertEqual(inspect_season(scope, files, [], [other], [], 0)["state"], "overlap")
+        pack = dict(name="[Group] Series Season 1 Complete")
+        self.assertEqual(inspect_season(scope, files, [pack], [], [], 0)["state"], "queue-review")
+
+    def test_unknown_total_and_approved_alias(self):
+        scope = Path("/new/Show S01 [1,3of_w0]")
+        files = [Path("Show.S01E01.mkv"), Path("Show.S01E03.mkv")]
+        result = inspect_season(scope, files, [], [], [], 0)
+        self.assertEqual(result["missing"], [2])
+        self.assertIsNone(result["total"])
+        aliases = [dict(alias="Show", canonical_title="Long Name", active="yes", mapping_type="alias_append", season="1")]
+        other = Path("/complete/Long Name S01 [3Ew0]")
+        self.assertEqual(inspect_season(scope, files, [], [other], aliases, 0)["state"], "overlap")
+
+
+if __name__ == "__main__":
+    unittest.main()
