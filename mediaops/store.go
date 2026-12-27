@@ -147,6 +147,7 @@ type QueueStatus struct {
 	CurrentFFmpegSpeedX     float64 `json:"currentFFmpegSpeedX"`
 	CurrentMediaSeconds     float64 `json:"currentMediaSeconds"`
 	CurrentMoveMiBPerSecond float64 `json:"currentMoveMiBPerSecond"`
+	LastMoveMiBPerSecond    float64 `json:"lastMoveMiBPerSecond"`
 }
 
 func Open(path string) (*Store, error) {
@@ -1470,10 +1471,7 @@ WHERE queue_name=? AND finished_at<>'' AND elapsed_ms>0 ORDER BY elapsed_ms LIMI
 	err = s.db.QueryRow(`SELECT title, activity, media_seconds, speed_x FROM media_ops_items
 WHERE queue_name=? AND state='running' ORDER BY updated_at DESC, item_id LIMIT 1`, queue.Name).Scan(
 		&queue.CurrentItem, &queue.CurrentActivity, &queue.CurrentMediaSeconds, &queue.CurrentFFmpegSpeedX)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	var sizeBytes, elapsedMS int64
@@ -1486,7 +1484,7 @@ WHERE queue_name=? AND state='moved' AND elapsed_ms>0 ORDER BY updated_at DESC, 
 		return err
 	}
 	if sizeBytes > 0 {
-		queue.CurrentMoveMiBPerSecond = float64(sizeBytes) / (float64(elapsedMS) / 1000) / (1024 * 1024)
+		queue.LastMoveMiBPerSecond = float64(sizeBytes) / (float64(elapsedMS) / 1000) / (1024 * 1024)
 	}
 	return nil
 }

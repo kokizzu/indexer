@@ -19,6 +19,14 @@ test('active lanes do not jump when the most recent worker changes', () => {
 const componentPath = new URL('./MediaOpsTabPane.svelte', import.meta.url);
 const source = readFileSync(componentPath, 'utf8');
 
+test('item statistics distinguish live FFmpeg from previous move rate', () => {
+  for (const field of ['currentItems', 'lifetimeItems', 'past24Items', 'minElapsedMs',
+    'medianElapsedMs', 'averageElapsedMs', 'maxElapsedMs', 'currentFFmpegSpeedX',
+    'lastMoveMiBPerSecond', 'currentMoveMiBPerSecond']) {
+    assert.ok(source.includes('queue.' + field), field);
+  }
+});
+
 test('Media Ops pane compiles with queue controls and a phase timeline', () => {
   const compiled = compile(source, { filename: componentPath.pathname, generate: 'client' });
   assert.ok(compiled.js.code.length > 0);

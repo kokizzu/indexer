@@ -230,6 +230,7 @@
   }
 
   function duration(milliseconds) {
+    if (milliseconds > 0 && milliseconds < 1000) return Math.round(milliseconds) + 'ms';
     const seconds = Math.max(0, Math.floor(Number(milliseconds || 0) / 1000));
     const hours = Math.floor(seconds / 3600);
     const minutes = Math.floor((seconds % 3600) / 60);
@@ -352,6 +353,40 @@
     <span>Elapsed {elapsed(viewRun)}</span>
     <span>Updated {timestamp(viewRun.updatedAt)}</span>
   </div>
+
+  <section class="mediaOpsSection">
+    <h2>Item performance</h2>
+    <div class="mediaOpsTableWrap">
+      <table class="mediaOpsTable mediaOpsPerformance">
+        <colgroup><col style="width:19%"><col><col><col><col><col><col><col><col style="width:20%"></colgroup>
+        <thead><tr><th>Lane</th><th>Active</th><th>Done 24h</th><th>Lifetime</th><th>Min</th><th>Median</th><th>Mean</th><th>Max</th><th>Throughput</th></tr></thead>
+        <tbody>
+          {#each queues as queue (queue.name)}
+            <tr>
+              <td>{queueLabel(queue.name)}</td>
+              <td>{queue.currentItems ?? '-'}</td><td>{queue.past24Items ?? '-'}</td><td>{queue.lifetimeItems ?? '-'}</td>
+              {#each [queue.minElapsedMs, queue.medianElapsedMs, queue.averageElapsedMs, queue.maxElapsedMs] as ms}
+                <td>{queue.timingSamples ? duration(ms) : '-'}</td>
+              {/each}
+              <td>
+                {#if queue.currentFFmpegSpeedX > 0}<div>FFmpeg {queue.currentFFmpegSpeedX.toFixed(2)}x</div>{/if}
+                {#if queue.currentMoveMiBPerSecond > 0 && queue.lastMoveMiBPerSecond != null}
+                  <div>Moving {queue.currentMoveMiBPerSecond.toFixed(2)} MiB/s</div>
+                {/if}
+                {#if (queue.lastMoveMiBPerSecond ?? queue.currentMoveMiBPerSecond) > 0}
+                  <div>Last move {(queue.lastMoveMiBPerSecond ?? queue.currentMoveMiBPerSecond).toFixed(2)} MiB/s</div>
+                {:else if !queue.currentFFmpegSpeedX && !queue.currentMoveMiBPerSecond}
+                  -
+                {/if}
+              </td>
+            </tr>
+          {:else}
+            <tr><td colspan="9" class="mediaOpsEmpty">No item history</td></tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  </section>
 
   <section class="mediaOpsSection">
     <h2>Queue lanes</h2>
@@ -492,6 +527,7 @@
   .mediaOpsDiagnosis { display:flex; flex-wrap:wrap; gap:6px 18px; padding:8px 0; font-size:12px; border-bottom:1px solid var(--line); }
   .mediaOpsTableWrap { overflow:auto; max-height:calc(100vh - 310px); border-top:1px solid var(--line); }
   .mediaOpsTable { width:100%; min-width:760px; table-layout:fixed; border-collapse:collapse; font-size:13px; }
+  .mediaOpsPerformance { min-width:1060px; font-variant-numeric:tabular-nums; }
   .mediaOpsTimelineTable, .mediaOpsRunsTable, .mediaOpsItemsTable { min-width:1080px; }
   .mediaOpsTable th, .mediaOpsTable td { padding:9px 10px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; overflow-wrap:anywhere; }
   .mediaOpsTable th { position:sticky; top:0; background:var(--panel); z-index:1; }

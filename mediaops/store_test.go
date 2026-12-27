@@ -97,7 +97,11 @@ func TestQueueStatsWithoutRunningItemsStillReturnsSnapshot(t *testing.T) {
 	defer store.Close()
 	if err := store.UpsertPlan(Run{ID: "finished-only", Task: "completed-qbt-sort", QueueName: "qbt-sort", Status: "completed"}, []PlanItem{
 		{ID: "held", Title: "Held item", State: "held"},
+		{ID: "moved", Title: "Last move", State: "moved", SizeBytes: 5 << 20},
 	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec("UPDATE media_ops_items SET elapsed_ms=2000 WHERE item_id='moved'"); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, err := store.SnapshotForRun("finished-only")
@@ -106,6 +110,9 @@ func TestQueueStatsWithoutRunningItemsStillReturnsSnapshot(t *testing.T) {
 	}
 	if len(snapshot.Queues) != 1 || snapshot.Queues[0].CurrentItems != 0 || snapshot.Queues[0].CurrentItem != "" {
 		t.Fatalf("queue stats with no running item = %+v", snapshot.Queues)
+	}
+	if snapshot.Queues[0].LastMoveMiBPerSecond != 2.5 || snapshot.Queues[0].CurrentMoveMiBPerSecond != 0 {
+		t.Fatalf("idle queue must distinguish previous throughput from live speed: %+v", snapshot.Queues)
 	}
 }
 
