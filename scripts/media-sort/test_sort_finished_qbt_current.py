@@ -335,6 +335,26 @@ def test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate() -> None:
             MODULE.english_subtitle_status = original_english_status
 
 
+def test_exact_plan_keeps_other_owner_paths():
+    selected = "1" * 40
+    rows = [dict(hash=h, name="Show S01E01", progress=1, amount_left=0)
+            for h in (selected, "2" * 40)]
+    with patch.object(MODULE, "source_for", return_value=None) as source, \
+            patch.object(MODULE, "load_library_index"), \
+            patch.object(MODULE, "qbt_paths_by_hash", return_value={}) as owners:
+        client = object()
+        result = MODULE.build_plan(client, infos_override=rows, plan_hashes=selected)
+        assert [r["hash"] for r in result] == [selected]
+        source.assert_called_once_with(client, rows[0])
+        owners.assert_called_once_with(rows, client)
+        for invalid in ("1", "3" * 40, selected + ",", selected + "," + selected):
+            try:
+                MODULE.build_plan(client, infos_override=rows, plan_hashes=invalid)
+            except ValueError:
+                continue
+            raise AssertionError(invalid)
+
+
 def test_hnime_is_held_from_generic_sorter() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -813,6 +833,7 @@ def main() -> None:
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
     test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate()
+    test_exact_plan_keeps_other_owner_paths()
     test_hnime_is_held_from_generic_sorter()
     test_qbt_file_manifest_is_cached_and_invalidated_after_rename_or_delete()
     test_library_snapshot_sends_batched_title_hints_and_requires_scope_ack()

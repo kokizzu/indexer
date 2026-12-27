@@ -4080,6 +4080,7 @@ def build_plan(
     source_by_hash_override: dict[str, Path | None] | None = None,
     library_index_ready: bool = False,
     reset_file_cache: bool = True,
+    plan_hashes: str | None = None,
 ) -> list[dict[str, str]]:
     plan_started = time.perf_counter()
     rows: list[dict[str, str]] = []
@@ -4095,6 +4096,14 @@ def build_plan(
         flush=True,
     )
     complete_infos = [info for info in infos if complete(info)]
+    # Narrow routing only. Retain all infos for the managed-path safety checks.
+    if plan_hashes is not None:
+        requested = [h.strip().lower() for h in plan_hashes.split(",")]
+        if len(set(requested)) != len(requested) or not all(re.fullmatch("[a-f0-9]{40}", h) for h in requested):
+            raise ValueError("Expected distinct full torrent hashes")
+        complete_infos = [info for info in complete_infos if str(info.get("hash")).lower() in requested]
+        if sorted(str(info["hash"]).lower() for info in complete_infos) != sorted(requested):
+            raise ValueError("Selected torrents missing, ambiguous or incomplete")
     stage_started = time.perf_counter()
     source_by_hash: dict[str, Path | None] = (
         source_by_hash_override
@@ -4107,7 +4116,7 @@ def build_plan(
                 continue
             source_by_hash[str(info.get("hash") or "").lower()] = source_for(client, info)
     source_prefetch_seconds = time.perf_counter() - stage_started
-    index_infos = [info for info in infos if complete(info) and not is_hnime_scope(info)]
+    index_infos = [info for info in complete_infos if not is_hnime_scope(info)]
     title_hints = library_title_hints(index_infos, source_by_hash)
     index_started = time.perf_counter()
     if not library_index_ready:
@@ -7040,7 +7049,11 @@ def main(argv: list[str]) -> int:
             preflight_media_paths(qbt_media_paths(infos), False)
             global MEDIA_MOUNT_PREFLIGHT_ACTIVE
             MEDIA_MOUNT_PREFLIGHT_ACTIVE = True
-            rows = build_plan(client) if mode == "plan" else build_plan_stream(client, infos)
+            selected = os.environ.get("QBT_PLAN_HASHES")
+            if selected is not None and (mode != "plan" or STATE_DIR.resolve() == (REPO / "state/media-sort/sorter").resolve()):
+                raise ValueError("QBT_PLAN_HASHES requires plan mode and isolated MEDIA_SORT_STATE_DIR")
+            rows = (build_plan(client, infos_override=infos, plan_hashes=selected)
+                    if mode == "plan" else build_plan_stream(client, infos))
             write_rows(PLAN, rows)
             apply_rows_count = sum(row.get("status") == "apply" for row in rows)
             review_count = len(rows) - apply_rows_count
