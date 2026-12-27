@@ -449,6 +449,8 @@ media-western-merge-test:
 	python3 -B scripts/media-sort/test_western_merge_plan.py
 
 .PHONY: media-ops-inventory-review media-ops-inventory-review-test
+# Optional MEDIA_REVIEW_INTEGRITY_RUN and MEDIA_REVIEW_TITLES='Alias|Other title'
+# return all matching path states (including verified) for that integrity run only.
 media-ops-inventory-review:
 	python3 -B scripts/media-sort/report_unresolved_mediaops.py "$(MEDIA_OPS_DB)"
 

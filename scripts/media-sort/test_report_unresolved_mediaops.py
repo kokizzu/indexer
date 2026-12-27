@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -93,6 +94,23 @@ class UnresolvedMediaOpsReportTests(unittest.TestCase):
                 "mount unavailable",
             )
             self.assertEqual(digest(database_path), before)
+
+    def test_integrity_lookup_includes_completed_and_matches_literal_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "progress.sqlite"
+            self.make_database(path)
+            with sqlite3.connect(path) as db:
+                db.execute("UPDATE media_ops_runs SET queue_name='integrity-check' WHERE id='live-run'")
+                db.execute("UPDATE media_ops_items SET source_path='/_as-new/Test_1/E01.mkv', state='verified' WHERE item_id='pending-1'")
+                db.execute("UPDATE media_ops_items SET source_path='/_as-new/TestX1/E02.mkv' WHERE item_id='running-1'")
+            before = digest(path)
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), str(path)], text=True, capture_output=True,
+                env=dict(os.environ, MEDIA_REVIEW_INTEGRITY_RUN="live-run", MEDIA_REVIEW_TITLES="other|test_1"),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["counts"]["by_state"], {"verified": 1})
+            self.assertEqual(digest(path), before)
 
     def test_missing_database_is_not_created(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
