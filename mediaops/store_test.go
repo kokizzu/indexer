@@ -832,6 +832,12 @@ func TestRecordMergedDuplicateQueuesEveryChangedPathForIndexSync(t *testing.T) {
 	if err != nil || snapshot.Run.Deleted != 1 || snapshot.PendingSync != 4 {
 		t.Fatalf("snapshot=%+v err=%v", snapshot, err)
 	}
+	if len(snapshot.FollowUps) != 0 {
+		t.Fatal("unindexed merge queued follow-ups")
+	}
+	if err := store.MarkMovesIndexed(moves); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.MarkMovesIndexed(moves); err != nil {
 		t.Fatal(err)
 	}
@@ -841,6 +847,52 @@ func TestRecordMergedDuplicateQueuesEveryChangedPathForIndexSync(t *testing.T) {
 	snapshot, err = store.Snapshot()
 	if err != nil || snapshot.PendingSync != 0 {
 		t.Fatalf("after sync snapshot=%+v err=%v", snapshot, err)
+	}
+	if len(snapshot.FollowUps) != 2 {
+		t.Fatalf("expected two follow-up lanes: %+v", snapshot.FollowUps)
+	}
+	for _, job := range snapshot.FollowUps {
+		if job.Scopes != 1 || job.State != "pending" || job.Reason == "" {
+			t.Fatalf("merge was not coalesced: %+v", job)
+		}
+	}
+	var generation int
+	if err := store.db.QueryRow("SELECT MAX(generation) FROM media_ops_followups").Scan(&generation); err != nil || generation != 1 {
+		t.Fatalf("replayed sync generation=%d err=%v", generation, err)
+	}
+}
+
+func TestIndexedMoveRetainsBlockedFollowUp(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	const scope = "/library/Example S01"
+	if err := store.UpsertPlan(Run{ID: "sort", Task: "qbt-sort", Status: "running"},
+		[]PlanItem{{ID: "one", State: "pending"}, {ID: "two", State: "pending"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"one", "two"} {
+		if err := store.RecordMoveScoped("sort", id, "/incoming/"+id, scope+"/"+id, scope); err != nil {
+			t.Fatal(err)
+		}
+		moves, err := store.PendingMoves(10)
+		if err != nil || len(moves) != 1 {
+			t.Fatalf("pending=%v err=%v", moves, err)
+		}
+		if err := store.MarkMovesIndexed(moves); err != nil {
+			t.Fatal(err)
+		}
+		if id == "one" {
+			if _, err := store.db.Exec("UPDATE media_ops_followups SET state='blocked' WHERE lane='episode-coverage'"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var blocked, pending int
+	if err := store.db.QueryRow("SELECT SUM(state='blocked' AND generation=1), SUM(state='pending' AND generation=2) FROM media_ops_followups").Scan(&blocked, &pending); err != nil || blocked != 1 || pending != 1 {
+		t.Fatalf("blocked=%d pending=%d err=%v", blocked, pending, err)
 	}
 }
 

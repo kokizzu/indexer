@@ -1,3 +1,13 @@
+CREATE TABLE IF NOT EXISTS media_ops_followups (
+  scope TEXT NOT NULL,
+  lane TEXT NOT NULL,
+  generation INTEGER NOT NULL DEFAULT 1,
+  state TEXT NOT NULL DEFAULT 'pending',
+  reason TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(scope, lane)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS media_ops_runs (
   id TEXT PRIMARY KEY,
   task TEXT NOT NULL,

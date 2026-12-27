@@ -354,6 +354,24 @@
     <span>Updated {timestamp(viewRun.updatedAt)}</span>
   </div>
 
+  {#if snapshot?.followUps?.length}
+    <section class="mediaOpsSection">
+      <h2>After index sync</h2>
+      <div class="mediaOpsTableWrap">
+        <table class="mediaOpsTable">
+          <colgroup><col style="width:24%"><col style="width:14%"><col style="width:12%"><col></colgroup>
+          <thead><tr><th>Check</th><th>Status</th><th>Folders</th><th>Reason</th></tr></thead>
+          <tbody>
+            {#each snapshot.followUps as job}
+              <tr><td>{job.lane === 'episode-coverage' ? 'Episode coverage' : 'English subtitles'}</td>
+                <td>{job.state}</td><td>{job.scopes}</td><td>{job.reason}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {/if}
+
   <section class="mediaOpsSection">
     <h2>Item performance</h2>
     <div class="mediaOpsTableWrap">

@@ -114,15 +114,23 @@ type Delete struct {
 	SourcePath string `json:"sourcePath"`
 }
 
+type FollowUpSummary struct {
+	Lane   string `json:"lane"`
+	State  string `json:"state"`
+	Reason string `json:"reason"`
+	Scopes int    `json:"scopes"`
+}
+
 type Snapshot struct {
-	Run         Run           `json:"run"`
-	Runs        []Run         `json:"runs"`
-	Queues      []QueueStatus `json:"queues"`
-	Items       []PlanItem    `json:"items"`
-	Steps       []RunStep     `json:"steps"`
-	PendingSync int           `json:"pendingIndexSync"`
-	SyncError   string        `json:"syncError,omitempty"`
-	Message     string        `json:"message,omitempty"`
+	FollowUps   []FollowUpSummary `json:"followUps"`
+	Run         Run               `json:"run"`
+	Runs        []Run             `json:"runs"`
+	Queues      []QueueStatus     `json:"queues"`
+	Items       []PlanItem        `json:"items"`
+	Steps       []RunStep         `json:"steps"`
+	PendingSync int               `json:"pendingIndexSync"`
+	SyncError   string            `json:"syncError,omitempty"`
+	Message     string            `json:"message,omitempty"`
 }
 
 type QueueStatus struct {
@@ -1210,13 +1218,37 @@ func (s *Store) MarkMovesIndexed(moves []Move) error {
 		return err
 	}
 	defer tx.Rollback()
+	scopes := map[string]bool{}
 	for _, move := range moves {
-		var err error
+		var scope string
 		if move.ChangeIndex > 0 {
-			_, err = tx.Exec(`UPDATE media_ops_path_changes SET indexed=1 WHERE run_id=? AND item_id=? AND change_index=?`, move.RunID, move.ItemID, move.ChangeIndex)
+			err = tx.QueryRow(`UPDATE media_ops_path_changes SET indexed=1 WHERE run_id=? AND item_id=? AND change_index=?
+AND indexed=0 AND source_path=? AND destination_path=? RETURNING destination_scope`,
+				move.RunID, move.ItemID, move.ChangeIndex, move.SourcePath, move.DestinationPath).Scan(&scope)
 		} else {
-			_, err = tx.Exec(`UPDATE media_ops_moves SET indexed=1 WHERE run_id=? AND item_id=?`, move.RunID, move.ItemID)
+			err = tx.QueryRow(`UPDATE media_ops_moves SET indexed=1 WHERE run_id=? AND item_id=?
+AND indexed=0 AND source_path=? AND destination_path=? RETURNING destination_scope`,
+				move.RunID, move.ItemID, move.SourcePath, move.DestinationPath).Scan(&scope)
 		}
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if scope = cleanDestinationScope(scope); filepath.IsAbs(scope) {
+			scopes[scope] = true
+		}
+	}
+	// Publish only committed inventory changes. A later merge invalidates older
+	// results for that scope, but cannot reopen a policy hold.
+	for scope := range scopes {
+		_, err = tx.Exec(`INSERT INTO media_ops_followups(scope,lane,reason,updated_at) VALUES
+(?1,'episode-coverage','Awaiting season identity and coverage',?2),
+(?1,'english-subtitles','Awaiting subtitle receipt comparison',?2)
+ON CONFLICT(scope,lane) DO UPDATE SET generation=generation+1, state='pending',
+reason=excluded.reason, updated_at=excluded.updated_at WHERE state NOT IN ('blocked','cancelled')`,
+			scope, time.Now().UTC().Format(timeLayout))
 		if err != nil {
 			return err
 		}
@@ -1343,6 +1375,23 @@ FROM media_ops_runs GROUP BY queue_name ORDER BY queue_name`)
 		}
 	}
 	if out.PendingSync, err = s.PendingSyncCount(); err != nil {
+		return out, err
+	}
+	followUps, err := s.db.Query(`SELECT lane,state,reason,COUNT(*) FROM media_ops_followups
+GROUP BY lane,state,reason ORDER BY lane,state,reason`)
+	if err != nil {
+		return out, err
+	}
+	for followUps.Next() {
+		var summary FollowUpSummary
+		if err := followUps.Scan(&summary.Lane, &summary.State, &summary.Reason, &summary.Scopes); err != nil {
+			followUps.Close()
+			return out, err
+		}
+		out.FollowUps = append(out.FollowUps, summary)
+	}
+	followUps.Close()
+	if err := followUps.Err(); err != nil {
 		return out, err
 	}
 	if out.Run.ID == "" {
