@@ -513,6 +513,62 @@ func TestStartMediaOpsSortPersistsMergedDuplicateAndAllIndexChanges(t *testing.T
 	t.Fatal("sort worker did not finish within the test deadline")
 }
 
+func TestMediaOpsPostMoveLanes(t *testing.T) {
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := New(conf.Config{MediaOpsWorkflowDir: root})
+	store, err := mediaops.Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.UpsertPlan(mediaops.Run{ID: "sort", Task: "qbt-sort", Status: "running"},
+		[]mediaops.PlanItem{{ID: "one", State: "pending"}, {ID: "two", State: "pending"}}); err != nil {
+		t.Fatal(err)
+	}
+	for id, scope := range map[string]string{"one": t.TempDir() + "/It's $5 & more [2Ew0]", "two": "/unmarked"} {
+		if err := store.RecordMoveScoped("sort", id, "/incoming/"+id, scope+"/"+id, scope); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moves, err := store.PendingMoves(10)
+	if err != nil || len(moves) != 2 {
+		t.Fatalf("pending=%v err=%v", moves, err)
+	}
+	if err := store.MarkMovesIndexed(moves); err != nil {
+		t.Fatal(err)
+	}
+	d.startMediaFollowUps(store)
+	d.startMediaFollowUps(store)
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		d.mediaOpsWorkerMu.Lock()
+		idle := len(d.mediaOpsWorkers) == 0
+		d.mediaOpsWorkerMu.Unlock()
+		if idle {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("follow-ups still running")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	snapshot, err := store.Snapshot()
+	if err != nil || len(snapshot.FollowUps) != 4 {
+		t.Fatalf("follow-ups: %+v %v", snapshot.FollowUps, err)
+	}
+	for _, result := range snapshot.FollowUps {
+		if result.Scope == "" {
+			t.Fatal("missing review path")
+		}
+		if !(result.State == "deferred" && strings.Contains(result.Reason, "mount") ||
+			result.State == "review" && strings.Contains(result.Reason, "marked title")) {
+			t.Fatalf("unexpected follow-up: %+v", result)
+		}
+	}
+}
+
 func TestMediaOpsPauseBoundary(t *testing.T) {
 	store, err := mediaops.Open(filepath.Join(t.TempDir(), "state.sqlite"))
 	if err != nil {

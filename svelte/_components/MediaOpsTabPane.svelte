@@ -395,7 +395,8 @@
           <tbody>
             {#each snapshot.followUps as job}
               <tr><td>{job.lane === 'episode-coverage' ? 'Episode coverage' : 'English subtitles'}</td>
-                <td>{job.state}</td><td>{job.scopes}</td><td>{job.reason}</td></tr>
+                <td>{job.state}</td><td>{job.scopes}</td>
+                <td>{#if job.scope}<div class="muted">{job.scope}</div>{/if}{job.reason}</td></tr>
             {/each}
           </tbody>
         </table>

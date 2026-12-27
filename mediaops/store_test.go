@@ -900,6 +900,27 @@ func TestIndexedMoveRetainsBlockedFollowUp(t *testing.T) {
 	if err := store.db.QueryRow("SELECT SUM(state='blocked' AND generation=1), SUM(state='pending' AND generation=2) FROM media_ops_followups").Scan(&blocked, &pending); err != nil || blocked != 1 || pending != 1 {
 		t.Fatalf("blocked=%d pending=%d err=%v", blocked, pending, err)
 	}
+	job, err := store.NextFollowUp("english-subtitles")
+	if err != nil || job.Generation != 2 || job.Scope != scope {
+		t.Fatalf("next=%+v err=%v", job, err)
+	}
+	if held, err := store.NextFollowUp("episode-coverage"); err != nil || held.Scope != "" {
+		t.Fatalf("dispatched blocked job %+v: %v", held, err)
+	}
+	stale := job
+	stale.Generation--
+	if err := store.FinishFollowUp(stale, "completed", "old result"); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := store.NextFollowUp(job.Lane); err != nil || next != job {
+		t.Fatal("stale result replaced newer work")
+	}
+	if err := store.FinishFollowUp(job, "review", "unknown coverage"); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := store.NextFollowUp(job.Lane); err != nil || next.Scope != "" {
+		t.Fatal("repeated reviewed work")
+	}
 }
 
 func TestOpenMigratesDestinationScopeColumns(t *testing.T) {

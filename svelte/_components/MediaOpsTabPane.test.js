@@ -27,6 +27,11 @@ test('item statistics distinguish live FFmpeg from previous move rate', () => {
   }
 });
 
+test('follow-up reviews identify the folder and reason', () => {
+  assert.ok(source.includes('{job.scope}'));
+  assert.ok(source.includes('{job.reason}'));
+});
+
 test('pause controls send an explicit state and never pause index sync', () => {
   assert.ok(source.includes("fetch('/api/media-ops/queue/pause'"));
   assert.ok(source.includes("queue.name === 'qbt-sort' || queue.name === 'integrity-check'"));

@@ -237,7 +237,49 @@ func (d *Domain) StartMediaOpsWorkers() error {
 	if pending > 0 {
 		_, err = d.StartMediaOpsIndexSync()
 	}
+	d.startMediaFollowUps(store)
 	return err
+}
+
+func (d *Domain) startMediaFollowUps(store *mediaops.Store) {
+	for _, lane := range []string{"episode-coverage", "english-subtitles"} {
+		d.mediaOpsWorkerMu.Lock()
+		if !d.mediaOpsWorkers[lane] {
+			d.mediaOpsWorkers[lane] = true
+			go d.runMediaFollowUps(store, lane)
+		}
+		d.mediaOpsWorkerMu.Unlock()
+	}
+}
+
+func (d *Domain) runMediaFollowUps(store *mediaops.Store, lane string) {
+	workflow := mediaops.Workflow{Dir: d.Cfg.MediaOpsWorkflowDir}
+	for {
+		// Serialize the empty check with wakeups from newly committed merges.
+		d.mediaOpsWorkerMu.Lock()
+		job, err := store.NextFollowUp(lane)
+		if err != nil || job.Scope == "" {
+			delete(d.mediaOpsWorkers, lane)
+			d.mediaOpsWorkerMu.Unlock()
+			if err != nil {
+				log.Printf("media-ops %s: %v", lane, err)
+			}
+			return
+		}
+		d.mediaOpsWorkerMu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		state, reason, err := workflow.ReviewScope(ctx, job)
+		cancel()
+		if err != nil {
+			log.Printf("media-ops %s: %v", lane, err)
+			state, reason = "deferred", "Scope review unavailable; check worker logs"
+		}
+		if err := store.FinishFollowUp(job, state, reason); err != nil {
+			log.Printf("media-ops %s: save review: %v", lane, err)
+			d.stopMediaOpsQueueWorker(lane)
+			return
+		}
+	}
 }
 
 func newMediaOpsRunID(prefix string) (string, error) {

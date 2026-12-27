@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS media_ops_followups (
   PRIMARY KEY(scope, lane)
 ) WITHOUT ROWID;
 
+CREATE INDEX IF NOT EXISTS media_ops_followups_ready
+  ON media_ops_followups(lane,updated_at,scope) WHERE state='pending';
+
 CREATE TABLE IF NOT EXISTS media_ops_runs (
   id TEXT PRIMARY KEY,
   task TEXT NOT NULL,

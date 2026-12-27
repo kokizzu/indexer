@@ -115,6 +115,7 @@ type Delete struct {
 }
 
 type FollowUpSummary struct {
+	Scope  string `json:"scope,omitempty"`
 	Lane   string `json:"lane"`
 	State  string `json:"state"`
 	Reason string `json:"reason"`
@@ -1378,14 +1379,15 @@ FROM media_ops_runs GROUP BY queue_name ORDER BY queue_name`)
 	if out.PendingSync, err = s.PendingSyncCount(); err != nil {
 		return out, err
 	}
-	followUps, err := s.db.Query(`SELECT lane,state,reason,COUNT(*) FROM media_ops_followups
-GROUP BY lane,state,reason ORDER BY lane,state,reason`)
+	followUps, err := s.db.Query(`SELECT lane,state,reason,COUNT(*),
+CASE WHEN state IN ('review','deferred') THEN scope ELSE '' END AS detail_scope
+FROM media_ops_followups GROUP BY lane,state,reason,detail_scope ORDER BY lane,state,detail_scope,reason`)
 	if err != nil {
 		return out, err
 	}
 	for followUps.Next() {
 		var summary FollowUpSummary
-		if err := followUps.Scan(&summary.Lane, &summary.State, &summary.Reason, &summary.Scopes); err != nil {
+		if err := followUps.Scan(&summary.Lane, &summary.State, &summary.Reason, &summary.Scopes, &summary.Scope); err != nil {
 			followUps.Close()
 			return out, err
 		}

@@ -371,6 +371,7 @@ func (d *Domain) syncMediaOpsMoves(store *mediaops.Store) error {
 			return err
 		}
 		d.invalidateMediaLibrarySnapshot()
+		d.startMediaFollowUps(store)
 	}
 	if len(deletes) > 0 {
 		if _, err := d.CheckMediaMounts(mountPaths, true); err != nil {

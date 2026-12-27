@@ -419,7 +419,7 @@ apply-sort-finished-qbt-current-selected:
 verify-sort-finished-qbt-current-selected:
 	$(MAKE) -s media-sort-sorter-verify-selected
 
-media-ops-test: media-ops-polling-test
+media-ops-test: media-ops-polling-test media-ops-followup-test
 	GOCACHE=$(CURDIR)/_tmp/media-ops-build-cache go test ./conf ./domain ./mediaops ./model ./presentation
 	python3 -B -m unittest scripts/test_media_sort_progress.py
 
@@ -456,6 +456,13 @@ media-ops-inventory-review:
 
 media-ops-inventory-review-test:
 	python3 -B scripts/media-sort/test_report_unresolved_mediaops.py
+
+.PHONY: media-ops-followup media-ops-followup-test
+media-ops-followup:
+	python3 -B scripts/media-sort/review_indexed_scope.py
+
+media-ops-followup-test:
+	python3 -B scripts/media-sort/test_review_indexed_scope.py
 
 media-ops-sort-sync:
 	curl --fail --silent --show-error --request POST "$(MEDIA_OPS_URL)/api/media-ops/sync"
