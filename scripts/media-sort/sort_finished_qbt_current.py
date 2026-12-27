@@ -2893,9 +2893,7 @@ def choose_preferred(source_group: str, source_size: int, existing: list[Path]) 
 
 def release_version(name: str) -> int:
     stem = Path(name).stem
-    match = re.search(r"(?i)\d{1,4}v([2-9]\d*)(?=$|[^0-9])", stem)
-    if match is None:
-        match = re.search(r"(?i)(?:^|[^a-z0-9])v([2-9]\d*)(?=$|[^0-9])", stem)
+    match = re.search(r"(?i)(?:^|[^a-z])v([2-9]|[1-9]\d+)(?!\d)", stem)
     if match:
         return int(match.group(1))
     if re.search(r"(?i)(?:^|[^a-z0-9])repack(?:$|[^a-z0-9])", stem):
@@ -2909,15 +2907,13 @@ def version_candidate(
     by_version: dict[int, list[tuple[str, int, Path | None, bool]]] = {}
     for candidate in candidates:
         by_version.setdefault(release_version(candidate[0]), []).append(candidate)
-    first_version = min(by_version)
-    winner = min(by_version[first_version], key=lambda item: (item[1], item[3], item[0].casefold()))
-    for version in sorted(by_version):
-        if version <= first_version:
-            continue
-        newest = min(by_version[version], key=lambda item: (item[1], item[3], item[0].casefold()))
-        if newest[1] <= winner[1] * 1.10:
-            winner = newest
-    return winner
+    # Never compound the allowance across successive revisions.
+    baseline = min(item[1] for item in candidates)
+    eligible = (
+        min(items, key=lambda item: (item[1], item[3], item[0].casefold()))
+        for _, items in sorted(by_version.items(), reverse=True)
+    )
+    return next(item for item in eligible if item[1] * 100 <= baseline * 110)
 
 
 def english_subtitle_status(path: Path) -> bool | None:
