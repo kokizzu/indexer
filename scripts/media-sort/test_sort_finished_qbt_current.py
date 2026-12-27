@@ -307,6 +307,10 @@ def test_qbt_move_detaches_before_cleanup_sidecars() -> None:
             applied = MODULE.apply_rows(qbt, [row])
             assert applied[0]["result"] == "moved_and_qbt_removed", applied[0]
             assert qbt.removed and destination.is_file() and not sidecar.exists()
+            receipt = json.loads(applied[0]["detail"].split("; removed_extras=")[1])
+            expected = json.loads(row["cleanup_extras"])
+            expected[0]["path"] = str(destination_dir / sidecar.name)
+            assert receipt == expected
             assert MODULE.verify_rows(qbt, [row], applied) == 0
         finally:
             MODULE.verify_media_integrity = original_integrity
@@ -323,6 +327,10 @@ def test_qbt_duplicate_delete_waits_for_async_removal() -> None:
         keeper = root / "library" / "Example S01 [1Ew0]" / "Example.S01E01.mkv"
         keeper.parent.mkdir(parents=True)
         keeper.write_bytes(b"keeper payload")
+        extra = keeper.with_name("Example.S01E01.OV.mkv")
+        extra.write_bytes(b"library duplicate")
+        blocked = keeper.with_name("Example.S01E01.Z.mkv")
+        blocked.write_bytes(b"retained duplicate")
 
         class DelayedDeleteQbt:
             def __init__(self) -> None:
@@ -366,7 +374,7 @@ def test_qbt_duplicate_delete_waits_for_async_removal() -> None:
             "destination": str(keeper),
             "cleanup_path": str(keeper),
             "cleanup_size": str(keeper.stat().st_size),
-            "cleanup_extras": "[]",
+            "cleanup_extras": MODULE.cleanup_snapshot([extra]),
             "merge_plan": "",
             "merge_sources": "",
             "batch_members": "[]",
@@ -391,7 +399,24 @@ def test_qbt_duplicate_delete_waits_for_async_removal() -> None:
             applied = MODULE.apply_rows(qbt, [row])
             assert applied[0]["result"] == "deleted_qbt_and_file", applied[0]
             assert qbt.polls_after_delete >= 3 and not source.exists() and keeper.is_file()
+            assert not extra.exists()
+            assert json.loads(applied[0]["detail"].split("; removed_extras=")[1]) == json.loads(row["cleanup_extras"])
             assert MODULE.verify_rows(qbt, [row], applied) == 0
+            # Simulate a failure after the first unlink. No receipt for the survivor.
+            source.write_bytes(b"larger duplicate payload")
+            extra.write_bytes(b"library duplicate")
+            row["cleanup_extras"] = MODULE.cleanup_snapshot([extra, blocked])
+            unlink = Path.unlink
+
+            def fail_second(path, **kwargs):
+                if path == blocked:
+                    raise OSError("second cleanup failed")
+                unlink(path, **kwargs)
+
+            with patch.object(Path, "unlink", fail_second):
+                failed = MODULE.apply_rows(DelayedDeleteQbt(), [row])[0]
+            assert failed["result"] == "error" and blocked.is_file() and not extra.exists()
+            assert json.loads(failed["detail"].split("; removed_extras=")[1]) == json.loads(row["cleanup_extras"])[:1]
         finally:
             MODULE.verify_media_integrity = original_integrity
             MODULE.time.sleep = original_sleep

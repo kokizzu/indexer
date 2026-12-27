@@ -3685,13 +3685,16 @@ def rebase_cleanup_snapshot(raw: str, old_root: Path, new_root: Path, require_un
     return json.dumps(rebased, separators=(",", ":"))
 
 
-def delete_cleanup_entries(raw: str, client: QbtClient) -> list[Path]:
+def delete_cleanup_entries(raw: str, client: QbtClient, *,
+                           receipts: list[dict[str, Any]] | None = None) -> list[Path]:
     entries = verify_cleanup_entries(raw, current_qbt_paths(client))
     removed: list[Path] = []
     for entry in entries:
         path = Path(str(entry["path"]))
         path.unlink()
         removed.append(path)
+        if receipts is not None:
+            receipts.append({key: entry[key] for key in ("path", "size", "sha256")})
     return removed
 
 
@@ -6239,6 +6242,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
         result = dict(row)
         result["result"] = "error"
         result["detail"] = ""
+        removed_extras: list[dict[str, Any]] = []
         torrent_hash = row["hash"]
         source = Path(row["source"]) if row.get("source") else None
         try:
@@ -6352,7 +6356,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                         )
                         results.append(result)
                         continue
-                    deleted_extras = delete_cleanup_entries(row.get("cleanup_extras", "[]"), client)
+                    deleted_extras = delete_cleanup_entries(row.get("cleanup_extras", "[]"), client, receipts=removed_extras)
                     result["result"] = "removed_qbt_record_retained_file"
                     result["detail"] = (
                         "qB source and preferred keeper are the same physical file; removed only the qB record "
@@ -6374,7 +6378,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                         results.append(result)
                         continue
                     apply_merge_items(merge_plan, merge_sources)
-                    deleted_extras = delete_cleanup_entries(row.get("cleanup_extras", "[]"), client)
+                    deleted_extras = delete_cleanup_entries(row.get("cleanup_extras", "[]"), client, receipts=removed_extras)
                     if merge_sources:
                         apply_merge_items("", merge_sources)
                     merge_verified = True
@@ -6413,7 +6417,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                         f"and removed {len(deleted_extras)} verified duplicate(s)"
                     )
                 else:
-                    deleted_extras = delete_cleanup_entries(row.get("cleanup_extras", "[]"), client)
+                    deleted_extras = delete_cleanup_entries(row.get("cleanup_extras", "[]"), client, receipts=removed_extras)
                     result["result"] = "deleted_qbt_and_file"
                     result["detail"] = (
                         f"exact planned duplicate removed with qB deleteFiles=true; "
@@ -6444,7 +6448,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                 member_receipts = apply_qbt_batch_move(client, row, info)
                 result["member_receipts"] = json.dumps(member_receipts, separators=(",", ":"))
                 deleted_extras = delete_cleanup_entries(
-                    row.get("cleanup_extras", "[]"), client,
+                    row.get("cleanup_extras", "[]"), client, receipts=removed_extras,
                 )
                 if row.get("merge_sources"):
                     apply_merge_items("", row["merge_sources"])
@@ -6558,7 +6562,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                     cleanup = row.get("cleanup_extras", "[]")
                     if cleanup != "[]" and destination_dir != save_path:
                         cleanup = rebase_cleanup_snapshot(cleanup, save_path, destination_dir)
-                    deleted_extras = delete_cleanup_entries(cleanup, client)
+                    deleted_extras = delete_cleanup_entries(cleanup, client, receipts=removed_extras)
                     remove_empty_qbt_source_dirs(info, client)
                     if (
                         not destination.is_file()
@@ -6640,7 +6644,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                     continue
                 cleanup.unlink()
             deleted_extras = delete_cleanup_entries(
-                result.get("cleanup_extras", row.get("cleanup_extras", "[]")), client
+                result.get("cleanup_extras", row.get("cleanup_extras", "[]")), client, receipts=removed_extras
             )
             if row.get("merge_sources"):
                 apply_merge_items("", row["merge_sources"])
@@ -6655,6 +6659,11 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
             )
         except (OSError, QbtError, ValueError) as exc:
             result["detail"] = str(exc)
+        finally:
+            # Indexer retains detail, not the plan. Report only successful unlinks,
+            # including the completed subset if a later operation failed.
+            if removed_extras:
+                result["detail"] += "; removed_extras=" + json.dumps(removed_extras, separators=(",", ":"))
         results.append(result)
         time.sleep(1)
     return results
