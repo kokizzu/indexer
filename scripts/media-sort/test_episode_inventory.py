@@ -6,6 +6,21 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_missing_finales_respect_installment_aliases(self):
+        for name, alias, season, last, gaps in (
+            ("Mashin Creator Wataru", "Mashin Souzouden Wataru", 1, 23, [24]),
+            ("IDOLiSH7", "IDOLiSH7 Second Beat!", 2, 13, [14, 15]),
+        ):
+            with self.subTest(name=name):
+                scope = Path(f"{name} S{season:02} [{last}of_w0]")
+                files = [Path(f"{name} S{season:02}E{i:02}.mkv") for i in range(1, last + 1)]
+                self.assertEqual(inspect_season(scope, files, [], [], [], 0)["missing"], gaps)
+                other = Path(f"/final/{alias} [{gaps[-1]}Ew0]")
+                self.assertEqual(inspect_season(scope, files, [], [other], [], 0)["state"], "overlap")
+                files.append(Path(f"[SubsPlease] {alias} - {last+1} (480p).mkv"))
+                self.assertEqual(inspect_season(scope, files, [], [], [], 0)["missing"], gaps[1:])
+        self.assertIsNone(member_number("IDOLiSH7 - 14", 2, {"idolish7"}, []))
+
     def test_short_seasons_count_unique_episodes_not_resolutions(self):
         for name, season, end in (("Krypto Saves the Day", 1, 4), ("One-Room TA", 1, 7),
                                   ("CoComelon Lane", 8, 3)):

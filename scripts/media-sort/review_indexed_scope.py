@@ -31,6 +31,10 @@ def season_identity(title, season):
     exact = SEASON_TOTALS.get((norm(title), season))
     if exact:
         totals.add(exact)
+    for number, total, names in INSTALLMENT_ALIASES:
+        if number == season and aliases.intersection(names):
+            aliases.update(names)
+            totals.add(total)
     # Official boxes: https://hotel-inhumans.com/blu-ray.html (requests 1-13 and 14-26).
     if norm(title) == "hotelinhumans" and season in (1, 2):
         ranges.extend(((1, 13, 1, 0), (14, 26, 2, 13)))
@@ -103,6 +107,8 @@ def member_number(stem, season, aliases, ranges):
         return ep if int(tagged[2]) == season and norm(tagged[1]) in aliases else None
     if norm(plain[1]) not in aliases:
         return None
+    if season == 2 and norm(plain[1]) == "idolish7secondbeat":
+        return ep
     if ranges:
         mapped = {(s, ep - offset) for first, last, s, offset in ranges if first <= ep <= last}
         if len(mapped) != 1:
@@ -209,6 +215,12 @@ def indexed_folders(keys):
                  if int(row.get("is_dir") or 0) == 1]
         pins.recheck()
         return paths
+
+
+INSTALLMENT_ALIASES = (
+    (1, 24, {"mashincreatorwataru", "mashinsouzoudenwataru"}),  # https://www.wataru-anime.net/story/
+    (2, 15, {"idolish7", "idolish7secondbeat"}),  # https://idolish7.com/aninana/story/second/?p=1375
+)
 
 
 SEASON_TOTALS = {
