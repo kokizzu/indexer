@@ -88,9 +88,15 @@ def season_identity(title, season):
 
 SUMMONER_MAIN = {"darksummonertodekiteiru", "imdatingadarksummoner"}
 NIKKO_ARC = {"tougenankinikkokegonnotakihen", "tougenankinikkokegonfallsarc"}
+ALICE_GEAR_TV = {"alicegearaegisexpansion", "alicegearaegisexpansion2023"}
 
 
 def regular_files(title, season, files):
+    if season == 1 and norm(title) in ALICE_GEAR_TV:
+        # Keep episode zero on disk, outside the TV inventory (01-12).
+        zero = re.compile(r"(?i)\[SubsPlease\] Alice Gear Aegis Expansion - 00 "
+                          r"\(\d{3,4}p\) \[[a-f0-9]{8}\]")
+        return [file for file in files if not zero.fullmatch(file.stem)]
     if season == 1 and title_keys(title) & SUMMONER_MAIN:
         short = re.compile(r"(?i)\[SubsPlease\] Dark Summoner to Dekiteiru - Omake Shorts - "
                            r"\d{2}(?:v\d+)? \(\d{3,4}p\) \[[a-f0-9]{8}\]")
@@ -391,6 +397,7 @@ def indexed_folders(keys):
 
 
 VERIFIED_FIRST_SEASONS = {
+    "alicegearaegisexpansion2023",
     "ganbarenakamurakungoforitnakamurakun",
     "dekinnomogura2025",
     "blueorchestraaonoorchestra",  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26296
@@ -399,6 +406,7 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    (1, 12, ALICE_GEAR_TV),  # https://www.b-ch.com/titles/8113/
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26620
     (1, 12, {"boushokunoberserk", "berserkofgluttony"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=10737 groups TV 01-13 in three videos.

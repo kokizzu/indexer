@@ -7,6 +7,25 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_alice_gear_year_alias_and_episode_zero(self):
+        title = "Alice Gear Aegis Expansion"
+        scope = Path(title + " S01 [0-3of_w0]")
+        final = Path(title + " 2023 [12Ew0]")
+        folders = [scope, final, Path(title + " S02"), Path(title + " OVA")]
+
+        def release(folder, number):
+            return folder / f"[SubsPlease] {title} - {number:02} (480p) [02BB9FB2].mkv"
+
+        files = [release(scope, n) for n in range(4)]
+        result = inspect_season(scope, files, [], folders, [], 0, video_reader=lambda folder: [
+            release(folder, n) for n in range(1, 13)])
+        self.assertEqual(result["others"], [str(final)])
+        self.assertEqual(result["coverage"]["unseen"], [])
+        self.assertEqual(result["coverage"]["repeated"], [1, 2, 3])
+        self.assertEqual(inspect_season(scope, files[:1], [], [], [], 0)["state"], "numbering-review")
+        with patch("review_indexed_scope.sorter.manual_alias_rows", return_value=[]):
+            self.assertIn(str(final), episodes(scope.name, files, self.fail, scope, lambda keys: folders)[1])
+
     def test_repeated_title_finds_both_gluttony_folders_not_berserk(self):
         scope = Path("Boushoku no Berserk (Boushoku no Berserk) S01 [9-9of_w0]")
         english = Path("Berserk of Gluttony S01 [12of_w0]")
