@@ -551,6 +551,10 @@ media-ops-integrity-check:
 MEDIA_OPS_MOVE_SOURCE ?=
 MEDIA_OPS_MOVE_DESTINATION ?=
 MEDIA_OPS_MOVE_SCOPE ?=
+.PHONY: media-ops-import-video
+media-ops-import-video:
+	go run ./cmd/direct-video-import
+
 media-ops-record-external-move:
 	@test -n "$(MEDIA_OPS_MOVE_SOURCE)" || { printf '%s\n' 'Set MEDIA_OPS_MOVE_SOURCE to the old indexed path'; exit 2; }
 	@test -n "$(MEDIA_OPS_MOVE_DESTINATION)" || { printf '%s\n' 'Set MEDIA_OPS_MOVE_DESTINATION to the current path'; exit 2; }
