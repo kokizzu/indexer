@@ -66,6 +66,7 @@ class FollowUpTest(unittest.TestCase):
 
     def test_absolute_numbers_and_conflicting_total(self):
         files = [Path(f"[SubsPlease] Tensei Kizoku - {n}.mkv") for n in range(25, 37)]
+        files[0] = Path("[Judas] Tensei Kizoku - S03E25.mkv")
         self.assertEqual(review.episodes("Tensei Kizoku S03 [12of_w0]", files)[0], "completed")
         self.assertEqual(review.episodes("Tensei Kizoku S01 [12Ew0]", files)[0], "review")
         files = [Path(f"Superman.and.Lois.S01E{n:02}.mkv") for n in range(1, 15)]

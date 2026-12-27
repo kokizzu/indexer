@@ -784,8 +784,20 @@ def global_anime_episode(name: str) -> tuple[str, tuple[str, ...], int, int, int
     """Map a known anime's absolute release number to its season-local episode."""
     loose = loose_episode(name)
     parsed = parse_season_episode(name)
-    mislabelled_s01 = loose is None and parsed is not None and parsed[0] == 1
-    if loose is None and not mislabelled_s01:
+    if loose is None and parsed is None:
+        return None
+    # Some releases tag the correct season but retain the series-wide episode.
+    # Require the exact alias, a known local ceiling and a matching season range.
+    if loose is None and parsed[0] > 1:
+        title = re.split(r"(?i)s\d+e\d+", re.sub(r"^\[[^]]+\]\s*", "", name), maxsplit=1)[0]
+        for needle, display, ranges, total in GLOBAL_ANIME_EPISODE_NUMBERING:
+            if not total or parsed[1] <= total or norm(title) != norm(needle):
+                continue
+            for first, last, season, offset in ranges:
+                local = parsed[1] - offset
+                if season == parsed[0] and first <= parsed[1] <= last and 1 <= local <= total:
+                    canonical, aliases = known_anime_aliases(display)
+                    return canonical, aliases, season, local, total
         return None
     number = loose[1] if loose is not None else parsed[1]
     normalized = norm(name)
@@ -1965,6 +1977,8 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
     mapped_global = global_anime_episode(name) or global_anime_episode(source.name)
     if mapped_global is not None and (
         parsed is None
+        or (parsed[0] > 1 and mapped_global[2] == parsed[0] and mapped_global[4]
+            and parsed[1] > mapped_global[4])
         or (
             parsed[0] == 1
             and (mapped_global[2] != 1 or mapped_global[3] == parsed[1])
@@ -3773,6 +3787,8 @@ def destination_for(
     total, watch_state, suffix = folder_marker_metadata(old.name) if old else (None, "w0", "")
     if rule.total is not None:
         total = rule.total
+        if all_eps and max(all_eps) > total:
+            raise ValueError(f"episode {max(all_eps)} exceeds known season total {total}; verify numbering")
     elif rule.kind == "anime_episode" and total is not None and rule.episode > total:
         # A new episode invalidates an older folder's completion claim.
         total = None
@@ -3993,9 +4009,15 @@ def coalesce_new_episode_destinations(
 
         _, first_rule, first_source = group[0]
         additional = set(episodes) - {first_rule.episode}
-        target, _, _, _, _ = destination_for(
-            first_rule, first_source, additional_episodes=additional,
-        )
+        try:
+            target, _, _, _, _ = destination_for(
+                first_rule, first_source, additional_episodes=additional,
+            )
+        except ValueError as exc:
+            for row, _, _ in group:
+                row["status"] = "review"
+                row["reason"] = f"review required: {exc}"
+            continue
 
         rename_from_text, merge_sources_text = next(iter(merge_signatures))
         merge_sources = list(dict.fromkeys(filter(None, merge_sources_text.split(";"))))

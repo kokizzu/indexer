@@ -2202,6 +2202,13 @@ def main() -> None:
     tensei_rule = MODULE.rule_for(empty_qbt, {"name": tensei_source.name}, tensei_source)
     assert tensei_rule is not None
     assert (tensei_rule.season, tensei_rule.episode, tensei_rule.total) == (3, 12, 12)
+    for number, local in ((25, 1), (36, 12)):
+        path = tensei_source.with_name(f"[Judas] Tensei Kizoku - S03E{number}.mkv")
+        absolute_rule = MODULE.rule_for(empty_qbt, {"name": path.name}, path)
+        assert (absolute_rule.season, absolute_rule.episode, absolute_rule.total) == (3, local, 12)
+    assert MODULE.global_anime_episode("Tensei Kizoku - S03E12.mkv") is None
+    assert MODULE.global_anime_episode("Tensei Kizoku - S02E25.mkv") is None
+    assert MODULE.global_anime_episode("Tensei Kizoku no Isekai Boukenroku S03E25.mkv") is None
 
     returners_source = Path(
         "/media/kyz/sshflashtor/_as-new/"
@@ -2329,6 +2336,12 @@ def main() -> None:
             assert merge_sources == [alternate]
             assert "Chiramune" in destination.name
             assert "23of24Ew0" in destination.name
+            try:
+                MODULE.destination_for(chiramune_rule, source, additional_episodes={25})
+            except ValueError as exc:
+                assert "exceeds known season total" in str(exc)
+            else:
+                raise AssertionError("must not plan impossible episode ranges")
         finally:
             MODULE.existing_season_folders.cache_clear()
             for name, value in original_roots.items():

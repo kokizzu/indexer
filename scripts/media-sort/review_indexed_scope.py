@@ -69,7 +69,10 @@ def member_number(stem, season, aliases, ranges):
             return None
         if re.match(r"(?i)[ ._-]+(?:E?\d{1,3}\b|E\d+)", suffix):
             return None
-        return int(ep) if norm(name) in aliases else None
+        if norm(name) not in aliases:
+            return None
+        mapped = sorter.global_anime_episode(stem) if season > 1 and ranges else None
+        return mapped[3] if mapped and mapped[2] == season else int(ep)
     plain = re.fullmatch(
         r"(?i)(.+?)\s+[-–—]\s+(\d{1,4})(?:v\d+)?"
         r"(?:\s*(?:\[(?:[a-f0-9]{8}|\d{3,4}p[^]]*)\]|\(\d{3,4}p\)))*", stem)
