@@ -3096,10 +3096,13 @@ def choose_existing_episode_keeper(existing: list[Path]) -> tuple[Path, list[Pat
 
 def judas_has_expanded_title(name: str, aliases: Iterable[str]) -> bool:
     normalized_name = norm(name)
-    return any(
-        len(alias_key := norm(alias)) >= 12 and alias_key in normalized_name
-        for alias in aliases
-    )
+    keys = {norm(alias) for alias in aliases}
+    # Full titles can be short in both languages. Do not extend the exception
+    # to arbitrary short release aliases or titles containing the same words.
+    title = norm(display_title(name))
+    if title in {"aonohako", "bluebox"} and title in keys:
+        return True
+    return any(len(key) >= 12 and key in normalized_name for key in keys)
 
 
 def episode_rule_title_keys(rule: Rule) -> frozenset[str]:

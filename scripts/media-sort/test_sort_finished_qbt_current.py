@@ -344,6 +344,15 @@ def test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate() -> None:
             MODULE.english_subtitle_status = original_english_status
 
 
+def test_complete_short_judas_titles():
+    aliases = ("Ao no Hako", "Blue Box")
+    assert MODULE.judas_has_expanded_title("[Judas] Ao no Hako - S02E12.mkv", aliases)
+    assert not MODULE.judas_has_expanded_title("[Judas] Hako - S02E12.mkv", aliases)
+    assert not MODULE.judas_has_expanded_title("[Judas] Ao no Hako - S02E12.mkv", ("Other",))
+    assert not MODULE.judas_has_expanded_title("[Judas] Ao no Hako Omake - S02E12.mkv", aliases)
+    assert not MODULE.judas_has_expanded_title("[Judas] Shinja Zero - S01E12.mkv", ("Shinja Zero",))
+
+
 def test_exact_plan_keeps_other_owner_paths():
     selected = "1" * 40
     rows = [dict(hash=h, name="Show S01E01", progress=1, amount_left=0)
@@ -842,6 +851,7 @@ def main() -> None:
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
     test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate()
+    test_complete_short_judas_titles()
     test_exact_plan_keeps_other_owner_paths()
     test_hnime_is_held_from_generic_sorter()
     test_qbt_file_manifest_is_cached_and_invalidated_after_rename_or_delete()
