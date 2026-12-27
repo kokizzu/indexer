@@ -331,6 +331,10 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29225
+    (1, 12, {"fxsenshikurumichan", "fxfighterkurumichan"}),
+    # https://animedepartment.com/ghostconcert/
+    (1, 12, {"ghostconcertmissingsongs"}),
     # https://thetvdb.com/series/b-project-kodou-ambitious/allseasons/official
     (3, 12, {"bproject"}),
     # https://cf-vanguard.com/wordpress/wp-content/uploads/weekly_vg_20231010.pdf#page=12

@@ -99,6 +99,9 @@ class InventoryTest(unittest.TestCase):
                                      ("Isekai wa Smartphone to Tomo ni", 2, 12),
                                      ("Kage no Jitsuryokusha ni Naritakute!", 2, 12),
                                      ("Kakkou no Iinazuke", 2, 12), ("Obey Me!", 2, 12),
+                                     ("FX Senshi Kurumi-chan", 1, 12),
+                                     ("FX Fighter Kurumi-chan", 1, 12),
+                                     ("GHOST CONCERT missing Songs", 1, 12),
                                      ("Yowamushi Pedal", 5, 25),
                                      ("KanColle", 2, 8), ("Major 2nd", 2, 25), ("Radiant", 2, 21),
                                      ("Sparks of Tomorrow", 1, 13), ("Tsurune", 2, 13), ("Vinland Saga", 2, 24)):
