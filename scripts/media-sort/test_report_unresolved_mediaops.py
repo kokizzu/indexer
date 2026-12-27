@@ -22,6 +22,27 @@ def digest(path: Path) -> str:
 
 
 class UnresolvedMediaOpsReportTests(unittest.TestCase):
+    def test_history_matches_exact_filename_on_both_sides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "progress.sqlite"
+            self.make_database(path)
+            with sqlite3.connect(path) as db:
+                db.executescript("""
+                    CREATE TABLE media_ops_path_changes (
+                        run_id, item_id, source_path, destination_path, indexed, created_at
+                    );
+                    INSERT INTO media_ops_path_changes VALUES
+                        ('old-run','a','/src/E11.mkv','/dst/other.mkv',1,'3'),
+                        ('old-run','b','/x','/dst/E11.mkv',0,'4'),
+                        ('old-run','c','/src/NOT-E11.mkv','',1,'1');
+                """)
+            before = digest(path)
+            result = subprocess.run([sys.executable, str(SCRIPT), str(path)],
+                                    env=dict(os.environ, MEDIA_REVIEW_FILENAME="E11.mkv"),
+                                    check=True, capture_output=True, text=True)
+            self.assertEqual([r["item_id"] for r in json.loads(result.stdout)["history"]], ["a", "b"])
+            self.assertEqual(before, digest(path))
+
     def make_database(self, path: Path) -> None:
         with sqlite3.connect(path) as database:
             database.executescript("""
