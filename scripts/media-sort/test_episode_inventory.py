@@ -44,7 +44,10 @@ class InventoryTest(unittest.TestCase):
 
     def test_stall_requires_every_copy_and_a_week_since_add(self):
         scope = Path("/new/Show, Series S01 [1of2Ew0]")
-        slow = dict(name="Show.S01E02.mkv", state="stalledDL", last_activity=1, progress=.2)
+        slow = dict(name="Show.S01E02.mkv", state="stalledDL", added_on=1, last_activity=1, progress=.2)
+        self.assertTrue(stalled(slow, 604801))
+        for unknown in (None, -1, 0):
+            self.assertFalse(stalled(dict(slow, added_on=unknown), 700000))
         for state in ("downloading", "uploading", "pausedDL", "metaDL"):
             other = dict(name="Series.S01E02.mkv", state=state)
             for queue in ([slow, other], [other, slow]):
@@ -60,7 +63,7 @@ class InventoryTest(unittest.TestCase):
         scope = Path("/new/Show, Series S01 [1of5Ew0]")
         files = [Path("Show.S01E01.mkv")]
         queue = [dict(name="Series.S01E02.mkv", state="downloading"),
-                 dict(name="Show.S01E03.mkv", state="stalledDL", last_activity=1, progress=.2),
+                 dict(name="Show.S01E03.mkv", state="stalledDL", last_activity=1, added_on=1, progress=.2),
                  dict(name="Show.S02E04.mkv", state="stalledDL")]
         result = inspect_season(scope, files, queue, [], [], 700000)
         self.assertEqual(result["missing"], [4, 5])

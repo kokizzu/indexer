@@ -101,7 +101,7 @@ def member_number(stem, season, aliases, ranges):
 def stalled(item, now):
     last = int(item.get("last_activity") or 0)
     return (item.get("state") == "stalledDL" and 0 < last <= now - 7 * 86400
-            and int(item.get("added_on") or 0) <= now - 7 * 86400
+            and 0 < int(item.get("added_on") or 0) <= now - 7 * 86400
             and item.get("progress", 1) < 1 and not item.get("dlspeed"))
 
 
