@@ -6,6 +6,22 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_short_seasons_count_unique_episodes_not_resolutions(self):
+        for name, season, end in (("Krypto Saves the Day", 1, 4), ("One-Room TA", 1, 7),
+                                  ("CoComelon Lane", 8, 3)):
+            with self.subTest(name=name):
+                scope = Path(f"{name} S{season:02} [{end}of_w0]")
+                files = [Path(f"{name.replace(' ', '.')}.S{season:02}E{i:02}.{res}p.mkv")
+                         for i in range(1, end + 1) for res in (720, 1080)]
+                result = inspect_season(scope, files, [], [], [], 0)
+                self.assertEqual(result["state"], "covered")
+                self.assertEqual(result["known"], end)
+                self.assertEqual(episodes(scope.name, files, lambda: [])[0], "completed")
+                self.assertEqual(inspect_season(scope, files[:-2], [], [], [], 0)["missing"], [end])
+                next_scope = Path(f"{name} S{season+1:02} [1of_w0]")
+                first = Path(f"{name} S{season+1:02}E01.mkv")
+                self.assertIsNone(inspect_season(next_scope, [first], [], [], [], 0)["known"])
+
     def test_coming_out_is_not_a_regular_episode(self):
         scope = Path("/new/I'm a Celebrity, Get Me Out of Here! S26 2026 [-2,22of22Ew0]=check")
         prefix = "Im.A.Celebrity.Get.Me.Out.Of.Here.S26E"

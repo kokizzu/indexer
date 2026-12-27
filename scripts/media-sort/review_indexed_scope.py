@@ -28,11 +28,9 @@ def season_identity(title, season):
     ranges = []
     if season is None and norm(title) in NAMED_TOTALS:
         totals.add(NAMED_TOTALS[norm(title)])
-    # https://thetvdb.com/series/tereomaen/seasons/official/1
-    if season == 1 and norm(title) == "terrorman":
-        totals.add(8)
-    if season == 26 and norm(title) == "imacelebritygetmeoutofhere":
-        totals.add(22)
+    exact = SEASON_TOTALS.get((norm(title), season))
+    if exact:
+        totals.add(exact)
     # Official boxes: https://hotel-inhumans.com/blu-ray.html (requests 1-13 and 14-26).
     if norm(title) == "hotelinhumans" and season in (1, 2):
         ranges.extend(((1, 13, 1, 0), (14, 26, 2, 13)))
@@ -211,6 +209,15 @@ def indexed_folders(keys):
                  if int(row.get("is_dir") or 0) == 1]
         pins.recheck()
         return paths
+
+
+SEASON_TOTALS = {
+    ("terrorman", 1): 8,  # https://thetvdb.com/series/tereomaen/seasons/official/1
+    ("imacelebritygetmeoutofhere", 26): 22,
+    ("kryptosavestheday", 1): 4,  # https://dcanimated.com/krypto-saves-the-day/
+    ("oneroomta", 1): 7,  # https://www.viki.com/tv/41668c-one-room-
+    ("cocomelonlane", 8): 3,  # https://thetvdb.com/series/cocomelon-lane/seasons/official/8
+}
 
 
 # Exact installment names, not season numbers inferred from trailing digits.
