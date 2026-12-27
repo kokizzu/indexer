@@ -21,9 +21,17 @@ def norm(text):
     return "".join(ch for ch in text.casefold() if ch.isalnum())
 
 
+def title_keys(title):
+    parts = title.split(",")
+    # The leading shelf label groups different Gundam series, not aliases.
+    if norm(parts[0]) == "gundam" and any(norm(part) for part in parts[1:]):
+        parts = parts[1:]
+    return {norm(s) for s in [title, *parts]} - {""}
+
+
 def season_identity(title, season):
     # Use exact names, not the sorter's substring hints: a spin-off can share the prefix.
-    aliases = {norm(s) for s in [title, *title.split(",")]} - {""}
+    aliases = title_keys(title)
     totals = set()
     ranges = []
     if season is None and norm(title) in NAMED_TOTALS:
@@ -188,7 +196,9 @@ def alias_index(rows, season):
                 and row.get("season") in (None, "", "0", str(season), f"{season:02}")):
             canonical = row.get("canonical_title") or ""
             if canonical:
-                groups[canonical].update(norm(s) for s in [row["alias"], *canonical.split(",")] if norm(s))
+                groups[canonical].update(title_keys(canonical))
+                if norm(row["alias"]):
+                    groups[canonical].add(norm(row["alias"]))
     lookup = defaultdict(set)
     for group in groups.values():
         for key in group:
@@ -233,6 +243,10 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://www.tvmaze.com/shows/82402/mobile-suit-gundam-gquuuuuux/episodeguide
+    (1, 12, {"mobilesuitgundamgquuuuuux", "gquuuuuux"}),
+    # https://hotaru-anime.com/episodes/
+    (1, 12, {"hotarunoyomeiri", "fireflywedding"}),
     # https://thetvdb.com/series/ugoku-neko-mukashi-banashi
     (1, 50, {"cattales", "ugokunekomukashibanashi"}),
     # https://thetvdb.com/series/a3-season-spring-summer/seasons/official/1

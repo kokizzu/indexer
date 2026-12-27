@@ -6,6 +6,29 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_gundam_shelf_prefix_is_not_a_shared_series_alias(self):
+        scope = Path("Gundam, Mobile Suit Gundam GQuuuuuuX S01 [12of_w0]=missing1,2")
+        files = [Path(f"Mobile.Suit.Gundam.GQuuuuuuX.S01E{ep:02}.720p.mkv") for ep in range(1, 13)]
+        others = [Path("Gundam, Build Divers Re-RISE [4-4,14-26of_w0]"),
+                  Path("Gundam, Mobile Suit Gundam GQuuuuuuX Beginning Movie 2025 [w0]")]
+        rows = [{"active": "yes", "mapping_type": "alias_append", "alias": "GQuuuuuuX",
+                 "canonical_title": "Gundam, Mobile Suit Gundam GQuuuuuuX"}]
+        result = inspect_season(scope, files, [], others, rows, 0)
+        self.assertEqual(result["state"], "covered")
+        self.assertEqual(result["known"], 12)
+        other = Path("GQuuuuuuX S01 [12Ew0]")
+        result = inspect_season(scope, files, [], others + [other], rows, 0)
+        self.assertEqual(result["others"], [str(other)])
+
+    def test_firefly_wedding_counts_mixed_alias_finale_once(self):
+        scope = Path("Hotaru no Yomeiri, Firefly Wedding S01 2026 [12of_w0]")
+        files = [Path(f"[Trix] Firefly Wedding S01E{ep:02} [WEBRip 1080p AV1].mkv")
+                 for ep in range(1, 13)]
+        files.append(Path("[SubsPlease] Hotaru no Yomeiri - 12 (480p) [60961556].mkv"))
+        result = inspect_season(scope, files, [], [], [], 0)
+        self.assertEqual(result["state"], "covered")
+        self.assertEqual(result["owned"], list(range(1, 13)))
+
     def test_cartoon_coverage_in_western_staging(self):
         for name, season, last, other, missing in (
             ("Futurama", 14, 9, 10, []),
