@@ -265,6 +265,20 @@ def trailing_aliases(path):
     return title_keys(match[1]) if match else set()
 
 
+def overlap_lookup_keys(season, aliases):
+    # Only veto gap recovery. Legacy batches can use absolute numbering,
+    # so these keys must not authorize per-file matches or moves.
+    keys = set(aliases)
+    for number, names in (
+        (1, {"003sevenmortalsins", "sevenmortalsins"}),
+        (2, {"hitorinoshita", "hitorinoshitatheoutcast"}),
+        (5, {"goldenkamuy", "goldenkamuy2018"}),
+    ):
+        if season == number and keys & names:
+            keys.update(names)
+    return keys
+
+
 def folder_index(folders):
     index = defaultdict(set)
     for path in folders:
@@ -279,14 +293,12 @@ def folder_index(folders):
                 title = f"{legacy[1]}, {legacy[2]}"
                 season = int(legacy[3])
         keys = season_identity(title, season)[0] | trailing_aliases(path)
-        # Veto recovery across legacy folder names without trusting their
-        # numbering for individual files, specials or alternate editions.
-        if season == 1 and keys & {"003sevenmortalsins", "sevenmortalsins"}:
-            keys.update({"003sevenmortalsins", "sevenmortalsins"})
-        if season is None and norm(path.name.split("[", 1)[0]) == "hitorinoshitas02theoutcasts02":
-            season = 2
-        if season == 2 and keys & {"hitorinoshita", "hitorinoshitatheoutcast"}:
-            keys.update({"hitorinoshita", "hitorinoshitatheoutcast"})
+        if season is None:
+            repeated = re.fullmatch(r"hitorinoshitas(\d+)theoutcasts(\d+)", norm(path.name.split("[", 1)[0]))
+            if repeated:
+                if repeated[1] != repeated[2]:
+                    continue
+                season = int(repeated[1])
         for key in keys:
             index[key].add((path, season))
     return index
@@ -323,7 +335,8 @@ def expand_aliases(aliases, lookup):
 def season_overlaps(scope, season, aliases, folders):
     if not isinstance(folders, dict):
         folders = folder_index(folders)
-    others = {str(path) for alias in aliases for path, s in folders.get(alias, ())
+    keys = overlap_lookup_keys(season, aliases)
+    others = {str(path) for alias in keys for path, s in folders.get(alias, ())
               if path != scope and (season is None or s in (None, season))}
     return others
 
@@ -484,7 +497,7 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
         expand_aliases(aliases, lookup)
         if not any(len(sorter.norm(key)) >= 5 for key in aliases):
             return "review", "Title too short for a scoped alias lookup"
-        overlap_keys = aliases | trailing_aliases(scope)
+        overlap_keys = overlap_lookup_keys(number, aliases | trailing_aliases(scope))
         folders = folder_reader(overlap_keys)
         if scope not in folders:
             return "deferred", "Scope not found in title snapshot; refresh index before gap review"

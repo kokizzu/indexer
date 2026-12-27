@@ -7,6 +7,21 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_legacy_overlap_aliases_reach_scoped_query(self):
+        cases = [
+            ("003 - Seven Mortal Sins S01 [3-3of_w0]", "Sin Nanatsu no Taizai, Seven Mortal Sins S01 2017 [12E+1SPw0]", "sevenmortalsins"),
+            ("Hitori no Shita - The Outcast S02 [22-22of_w0]", "Hitori no Shita S02 The Outcast S02 [24Ew0]=dup4.4GB", "hitorinoshita"),
+            ("Golden Kamuy S05 [13-13of_w0]", "Golden Kamuy 2018 [62Ew0]", "goldenkamuy2018"),
+        ]
+        for name, other, key in cases:
+            with self.subTest(name=name), patch.object(review.sorter, "manual_alias_rows", return_value=[]):
+                scope = Path(name)
+                result = review.episodes(name, [scope / "episode.mkv"], self.fail, scope,
+                                         lambda keys: [scope, Path(other)] if key in keys else [scope])
+                self.assertIn("overlap", result[1])
+        self.assertFalse(review.season_overlaps(Path("Golden Kamuy S04"), 4,
+                                                {"goldenkamuy"}, [Path("Golden Kamuy 2018 [62Ew0]")]))
+
     def test_extras_preserve_review_without_hiding_main_subtitle_results(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(review, "PinnedPaths") as pins:
             scope = Path(temp).resolve() / "Season [1Ew0]=unc"
