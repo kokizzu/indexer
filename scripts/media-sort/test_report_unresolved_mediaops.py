@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 
 
 SCRIPT = Path(__file__).with_name("report_unresolved_mediaops.py")
@@ -115,6 +116,36 @@ class UnresolvedMediaOpsReportTests(unittest.TestCase):
                 "mount unavailable",
             )
             self.assertEqual(digest(database_path), before)
+
+    def test_historical_failure_requires_matching_size_and_unambiguous_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "progress.sqlite"
+            self.make_database(path)
+            with sqlite3.connect(path) as db:
+                db.executescript("""
+                    UPDATE media_ops_runs SET queue_name='integrity-check';
+                    CREATE TABLE file_receipt_identities(path, size, sha256);
+                    CREATE TABLE decode_diagnostics(hash, stage, exit_code, content_zlib, uncompressed_bytes, sha256);
+                    INSERT INTO file_receipt_identities VALUES
+                        ('/offline/path',20,'a'),('/offline/path',21,'b');
+                """)
+                raw = b"Error while decoding"
+                db.execute("INSERT INTO decode_diagnostics VALUES ('a','decode',0,?,?,?)",
+                           (zlib.compress(raw), len(raw), hashlib.sha256(raw).hexdigest()))
+            for expected in (["decode:0:error while decoding"], ["ambiguous"]):
+                before = digest(path)
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), str(path)], text=True, capture_output=True,
+                    env=dict(os.environ, MEDIA_REVIEW_INTEGRITY_RUN="old-run",
+                             MEDIA_REVIEW_STATE="failed", MEDIA_REVIEW_RECEIPTS=str(path)),
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                item = json.loads(result.stdout)["items"][0]
+                self.assertEqual(item["historical_diagnostics"], expected)
+                self.assertEqual(item["state"], "failed")
+                self.assertEqual(digest(path), before)
+                with sqlite3.connect(path) as db:
+                    db.execute("UPDATE file_receipt_identities SET size=20")
 
     def test_failed_integrity_only_in_selected_run(self):
         with tempfile.TemporaryDirectory() as tmp:

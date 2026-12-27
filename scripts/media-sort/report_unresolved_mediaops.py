@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import sqlite3
 import sys
+import zlib
 from urllib.parse import quote
 
 
@@ -69,6 +71,50 @@ def report(database_path: Path, run: str = "", titles: str = "", state: str = ""
     }
 
 
+def diagnostic_hint(blob: bytes, size: int, digest: str) -> str:
+    """Summarize trusted, bounded stderr without publishing raw filenames or logs."""
+    if not 0 <= size <= 1024 * 1024:
+        return "oversize"
+    decoder = zlib.decompressobj()
+    try:
+        raw = decoder.decompress(blob, size + 1)
+    except zlib.error:
+        return "invalid"
+    if not decoder.eof or len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
+        return "invalid"
+    message = raw.lower()
+    for token in (b"input/output error", b"invalid data", b"error while decoding",
+                  b"corrupt", b"premature", b"non monotonically increasing",
+                  b"non-monotonous", b"timestamp", b"invalid nal", b"missing picture"):
+        if token in message:
+            return token.decode()
+    return "other"
+
+
+def annotate_failures(database: Path, items: list[dict]) -> None:
+    """Historical hints only: never issue a playback verdict from path and size."""
+    with sqlite3.connect(database.resolve(strict=True).as_uri() + "?mode=ro", uri=True) as db:
+        db.execute("BEGIN")
+        for item in items:
+            hashes = db.execute("""
+                SELECT DISTINCT sha256 FROM file_receipt_identities
+                WHERE path=? AND size=? LIMIT 2
+            """, (item["source_path"], item["size_bytes"])).fetchall()
+            if len(hashes) > 1:
+                item["historical_diagnostics"] = ["ambiguous"]
+            elif hashes:
+                item["historical_diagnostics"] = [
+                    f"{stage}:{code}:{diagnostic_hint(blob, size, digest)}"
+                    for stage, code, blob, size, digest in db.execute(
+                        """SELECT stage, exit_code, substr(content_zlib,1,1050000), uncompressed_bytes, sha256
+                           FROM decode_diagnostics WHERE hash=? ORDER BY stage""",
+                        hashes[0],
+                    )
+                ]
+            else:
+                item["historical_diagnostics"] = []
+
+
 def history(database_path: Path, filename: str) -> dict[str, object]:
     """Report recorded events, not inferred file disposition."""
     if not filename or filename in (".", "..") or Path(filename).name != filename:
@@ -102,7 +148,12 @@ def main(argv: list[str]) -> int:
         state = os.getenv("MEDIA_REVIEW_STATE", "")
         if filename is not None and (run or titles or state):
             raise ValueError("filename history cannot be combined with integrity filters")
+        receipts = os.getenv("MEDIA_REVIEW_RECEIPTS")
+        if receipts is not None and state != "failed":
+            raise ValueError("receipt hints require MEDIA_REVIEW_STATE=failed")
         data = history(Path(argv[0]), filename) if filename is not None else report(Path(argv[0]), run, titles, state)
+        if receipts is not None:
+            annotate_failures(Path(receipts), data["items"])
         print(json.dumps(data, ensure_ascii=False, indent=2))
     except (OSError, sqlite3.Error, ValueError) as exc:
         print(f"read-only Media Ops report failed: {exc}", file=sys.stderr)
