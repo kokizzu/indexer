@@ -513,6 +513,51 @@ func TestStartMediaOpsSortPersistsMergedDuplicateAndAllIndexChanges(t *testing.T
 	t.Fatal("sort worker did not finish within the test deadline")
 }
 
+func TestStartMediaOpsSortRefreshesSiblingsBeforeNextApply(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"state/media-sort/sorter", "scripts/media-sort"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "scripts/media-sort/sort_finished_qbt_current.py"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first, sibling, other := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	row := func(hash, title, folder string) map[string]string {
+		return map[string]string{"action": "move", "status": "apply", "hash": hash, "qbt_name": title,
+			"source": "/incoming/" + title + ".mkv", "source_size": "123", "destination_dir": folder,
+			"destination": folder + "/" + title + ".mkv"}
+	}
+	initial := planGroupCommand(t, row(first, "Example S01E01", "/media/_as/Old"), row(sibling, "Example S01E02", "/media/_as/Old"))
+	independent := planGroupCommand(t, row(other, "Another S01E03", "/media/_as/Another"))
+	refresh := planGroupCommand(t, row(sibling, "Example S01E02", "/media/_as/New"))
+	makefile := "plan-sort-finished-qbt-current-stream:\n" +
+		"\t@if test ! -f applied; then " + initial + "; " + independent + "; else " + refresh + "; fi\n" +
+		"apply-sort-finished-qbt-current-selected:\n" +
+		"\t@echo \"$$QBT_SORT_HASHES\" >> applied\n" +
+		"\t@printf 'hash\\tresult\\tdetail\\n%s\\tmoved_and_qbt_removed\\tverified\\n' \"$$QBT_SORT_HASHES\" > state/media-sort/sorter/sort_finished_qbt_current_results.tsv\n" +
+		"verify-sort-finished-qbt-current-selected:\n\t@printf 'verify PASS\\n'\n"
+	if err := os.WriteFile(filepath.Join(root, "Makefile"), []byte(makefile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := New(conf.Config{MediaOpsDB: filepath.Join(root, "progress.sqlite"), MediaOpsWorkflowDir: root})
+	started, err := d.StartMediaOpsSort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := waitMediaOpsRun(t, d, started.Run.ID)
+	order, err := os.ReadFile(filepath.Join(root, "applied"))
+	if err != nil || string(order) != first+"\n"+other+"\n"+sibling+"\n" || snapshot.Run.Moved != 3 {
+		t.Fatalf("apply order %q: %v, run %+v", order, err, snapshot.Run)
+	}
+	for _, item := range snapshot.Items {
+		if item.ID == sibling && item.DestinationPath != "/media/_as/New/Example S01E02.mkv" {
+			t.Fatalf("stale sibling: %+v", item)
+		}
+	}
+}
+
 func TestStartMediaOpsSortRefreshesAStaleTitlePlanAfterApplyGuard(t *testing.T) {
 	root := t.TempDir()
 	planDir := filepath.Join(root, "state", "media-sort", "sorter")

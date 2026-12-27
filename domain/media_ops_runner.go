@@ -852,6 +852,12 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 				if itemErr != "" {
 					runErrors = append(runErrors, itemErr)
 				}
+				// A move or merge can invalidate every sibling's destination or
+				// keeper. Continue independent groups; passActions already ensures
+				// a fresh streaming plan before any remaining sibling is applied.
+				if changed {
+					break
+				}
 			}
 			return nil
 		})
