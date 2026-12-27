@@ -7,6 +7,25 @@ from western_merge_plan import managed_paths, plan
 
 
 class WesternPlanTest(unittest.TestCase):
+    def test_staging_alias_with_release_extras_only(self):
+        from western_transfer import release_extras
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)/'Rooster.S01E06.Cop.Hawk.720p.HEVC.x265-MeGusta'
+            screens = folder/'Screens'
+            screens.mkdir(parents=True)
+            (folder/(folder.name + '.nfo')).write_text('notes')
+            (folder/'Torrent Downloaded From     UIndex.org      .txt').write_text('source')
+            (screens/'screen0001.jpg').write_bytes(b'jpeg')
+            self.assertTrue(release_extras(folder))
+            for extra in ('episode.mkv', 'English.srt', 'Screens/secret.mp4', 'unknown.txt'):
+                with self.subTest(extra=extra):
+                    (folder/extra).write_text('keep')
+                    self.assertFalse(release_extras(folder))
+                    (folder/extra).unlink()
+            (screens/'screen0002.jpg').symlink_to('screen0001.jpg')
+            with self.assertRaises(ValueError):
+                release_extras(folder)
+
     def test_transfer_review_and_byte_comparison(self):
         from western_transfer import transfer
         with tempfile.TemporaryDirectory() as temp:

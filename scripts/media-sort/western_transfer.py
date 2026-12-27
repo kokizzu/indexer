@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 from contextlib import ExitStack
@@ -11,8 +12,26 @@ from season_pair import apply, consumers, digest, inventory, tree
 from western_merge_plan import ANIME_FINAL, WESTERN_FINAL, LANES, identity, related
 
 
+def release_extras(folder):
+    """Allow only known metadata left behind by detached single-episode releases."""
+    if not re.search(r'(?i)\bS\d+E\d+\b', folder.name):
+        return None
+    members = tree(folder)
+    if folder.name + '.nfo' not in members:
+        return None
+    for name, (size, *_) in members.items():
+        if size is None:
+            if name not in ('.', 'Screens'):
+                return None
+        elif not (name == folder.name + '.nfo'
+                  or re.fullmatch(r'Screens/screen\d+\.jpg', name)
+                  or re.fullmatch(r'Torrent Downloaded From +[\w.-]+ *\.txt', name)):
+            return None
+    return members
+
+
 def transfer(src, dst, action, key, guard, recheck=lambda: None):
-    guard()
+    preserved = guard()
     before = tree(src)
     if any(len(Path(name).parts) != 1 or info[0] is None
            for name, info in before.items() if name != '.'):
@@ -22,14 +41,21 @@ def transfer(src, dst, action, key, guard, recheck=lambda: None):
     else:
         review = dict(action='copy', source=str(src.resolve(strict=True)),
                       destination=str(dst.resolve()), members=before)
+    if preserved:
+        review['preserved'] = preserved
     token = digest(review)
     if action == 'plan':
         return dict(review, review=token)
     if action != review['action'] or key != token:
         raise ValueError('stale selection or wrong stage')
     if action == 'retire':
-        pair = {k: v for k, v in review.items() if k != 'action'}
-        apply(src, dst, pair, digest(pair), guard, recheck)
+        pair = {k: v for k, v in review.items() if k not in ('action', 'preserved')}
+
+        def unchanged():
+            if guard() != preserved:
+                raise ValueError('alias changed during verification')
+
+        apply(src, dst, pair, digest(pair), unchanged, recheck)
         return dict(action='retired', destination=pair['keeper'], files=len(before)-1)
     if shutil.disk_usage(dst.parent).free < sum(v[0] or 0 for v in before.values()):
         raise ValueError('insufficient free space')
@@ -79,11 +105,16 @@ def main(action):
 
         def guard():
             pins.recheck()
+            preserved = {}
             for root, base in bases.items():
                 for child in base.iterdir():
                     if root/child.name not in (source, dest) and related(identity(source.name), identity(child.name)):
-                        raise ValueError(f'alias needs review: {root/child.name}')
-            busy = consumers([source, dest])
+                        extras = release_extras(child) if root.name == '_ws2sort' else None
+                        if not extras:
+                            raise ValueError(f'alias needs review: {root/child.name}')
+                        preserved[str(root/child.name)] = extras
+            watched = [source, dest, *map(Path, preserved)]
+            busy = consumers(watched)
             if busy:
                 raise ValueError(str(busy))
             for entry in Path('/proc').glob('[0-9]*/fd/*'):
@@ -91,9 +122,10 @@ def main(action):
                     path = Path(os.readlink(entry))
                 except (FileNotFoundError, PermissionError, ProcessLookupError):
                     continue
-                if path.is_relative_to(source) or path.is_relative_to(dest):
+                if any(path.is_relative_to(folder) for folder in watched):
                     raise ValueError(f'open handle: {entry}')
             pins.recheck()
+            return preserved
 
         result = transfer(bases[source.parent]/source.name, bases[dest.parent]/dest.name,
                           action, os.getenv('MEDIA_WESTERN_REVIEW'), guard, pins.recheck)
