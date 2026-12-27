@@ -7,6 +7,21 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_repeated_title_finds_both_gluttony_folders_not_berserk(self):
+        scope = Path("Boushoku no Berserk (Boushoku no Berserk) S01 [9-9of_w0]")
+        english = Path("Berserk of Gluttony S01 [12of_w0]")
+        bilingual = Path("Boushoku no Berserk, Berserk of Gluttony S01 2023 [12Ew0]")
+        folders = [scope, english, bilingual, Path("Berserk S01 2016 [12Ew0]"),
+                   Path("Boushoku no Berserk (Special) S01"), Path("Berserk of Gluttony S02")]
+        files = [scope / "[Judas] Boushoku no Berserk - S01E09.mkv"]
+        result = inspect_season(scope, files, [], folders, [], 0, video_reader=lambda folder: [
+            folder / f"[ASW] Boushoku no Berserk - {n:02} [1080p HEVC][AFB3A728].mkv"
+            for n in range(1, 13)])
+        self.assertEqual(result["state"], "overlap")
+        self.assertEqual(result["others"], [str(english), str(bilingual)])
+        self.assertEqual(result["coverage"]["unseen"], [])
+        self.assertEqual(result["coverage"]["folders"][str(scope)], [9])
+
     def test_umayuru_full_gate_vetoes_s03_gaps_not_original_series(self):
         full = Path("Umayuru Full Gate! S01 2026 [11of26Ew0]=check")
         third = Path("Umayuru S03 [12-13of_w0]")

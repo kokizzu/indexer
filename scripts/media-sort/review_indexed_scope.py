@@ -31,6 +31,9 @@ def title_keys(title):
         joined = re.sub(r"(?i)\bSpring, Summer, Fall, Winter And Spring\b",
                         "Spring Summer Fall Winter And Spring", joined)
     parts = joined.split(",")
+    # Some batches repeat the exact release title instead of a translated alias.
+    if len(parts) == 1 and (repeat := re.fullmatch(r"([^()]+?) \(\1\)", joined)):
+        parts = [repeat[1]]
     # The leading shelf label groups different Gundam series, not aliases.
     if norm(parts[0]) == "gundam" and any(norm(part) for part in parts[1:]):
         parts = parts[1:]
@@ -396,6 +399,8 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26620
+    (1, 12, {"boushokunoberserk", "berserkofgluttony"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=10737 groups TV 01-13 in three videos.
     (1, 13, {"mangirl", "まんがーる"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27182 (01-13)
