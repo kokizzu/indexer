@@ -46,6 +46,20 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(result["coverage"]["unseen"], missing)
             self.assertEqual(result["coverage"]["folders"][str(alias)], [other])
 
+    def test_lockdown_combined_order_requires_episode_anchors(self):
+        scope = Path("/new/Lockdown Zone Level X S01 [7-12of_w0]")
+        files = [scope / f"Lockdown.Zone.Level.X.S01E{i:02}.{name}.1080p.mkv"
+                 for i, name in enumerate(("Inheritance", "Signpost", "Witch", "Foreknowledge",
+                                           "Blank.paper", "Future"), 7)]
+        result = inspect_season(scope, files, [], [], [], 0)
+        self.assertEqual(result["known"], 12)
+        self.assertEqual(result["missing"], list(range(1, 7)))
+        for title in ("Kankin Kuiki Level X", "監禁区域レベルX"):
+            other = Path(f"/final/{title} S01 [6Ew0]")
+            self.assertEqual(inspect_season(scope, files, [], [other], [], 0,
+                                            video_reader=lambda _: [])["state"], "overlap")
+        self.assertIsNone(inspect_season(scope, files[:-1], [], [], [], 0)["known"])
+
     def test_prodigy_explicit_two_part_premiere_only_in_overlap_report(self):
         new = Path("/new/Star Trek Prodigy S01 2021 [20-20of20Ew0]=check")
         old = Path("/final/Star Trek Prodigy S01 [20Ew0]")

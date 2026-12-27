@@ -29,9 +29,14 @@ def title_keys(title):
     return {norm(s) for s in [title, *parts]} - {""}
 
 
+LOCKDOWN_TITLES = {"lockdownzonelevelx", "kankinkuikilevelx", "監禁区域レベルx"}
+
+
 def season_identity(title, season):
     # Use exact names, not the sorter's substring hints: a spin-off can share the prefix.
     aliases = title_keys(title)
+    if season == 1 and aliases & LOCKDOWN_TITLES:
+        aliases.update(LOCKDOWN_TITLES)
     totals = set()
     ranges = []
     if season is None and norm(title) in NAMED_TOTALS:
@@ -71,6 +76,13 @@ def regular_files(title, season, files):
 
 
 def check_segment_order(title, season, files, totals):
+    # Prime groups both six-episode installments: https://www.primevideo.com/detail/0LVKWL34PKL45I6KZD3XYMIW4X
+    if season == 1 and norm(title) == "lockdownzonelevelx":
+        stems = {norm(file.stem) for file in files}
+        if all(any(stem.startswith("lockdownzonelevelx" + anchor) for stem in stems)
+               for anchor in ("s01e07inheritance", "s01e12future")):
+            totals.add(12)
+        return True
     # TheTVDB's split segments differ from TVmaze (Put Down is 16 vs 21).
     # Only infer the two-part finale from this revival's matching aired order.
     if season != 4 or norm(title) != "mikejudgesbeavisandbutthead":
