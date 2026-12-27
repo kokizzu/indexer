@@ -6,6 +6,25 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_overlap_records_numbers_without_combining_editions(self):
+        for title, alias, season, total, ep in (
+            ("B-Project", "B-Project", 3, 12, 7),
+            ("Cardfight!! Vanguard will+Dress", "Cardfight!! Vanguard will+Dress", 3, 13, 7),
+            ("Daemons of the Shadow Realm", "Yomi no Tsugai", 1, 24, 22),
+            ("Chained Soldier", "Mato Seihei no Slave", 2, 12, 9),
+        ):
+            with self.subTest(title=title):
+                scope = Path(f"{title} S{season:02} [{ep}-{ep}of_w0]")
+                other = Path(f"{alias} S{season:02} [{total}Ew0]=unc")
+                files = [other / f"[ASW] {alias} S{season} - {n:02} [1080p HEVC].mkv"
+                         for n in range(1, total + 1)]
+                staged = scope / f"{title}.S{season:02}E{ep:02}.1080p.WEB-DL.mkv"
+                result = inspect_season(scope, [staged], [], [other], [], 0, video_reader=lambda _: files)
+                self.assertEqual(result["state"], "overlap")
+                self.assertEqual(result["coverage"]["unseen"], [])
+                self.assertEqual(result["coverage"]["repeated"], [ep])
+                self.assertEqual(result["coverage"]["folders"][str(scope)], [ep])
+
     def test_collision_suffix_preserves_explicit_season(self):
         scope = Path("Shiguang Dailiren, Link Click S03 2026 [12of24Ew0]")
         files = [scope / f"[ASW] Link Click S3 - {n:02} [1080p HEVC][6A77E348].mkv"
