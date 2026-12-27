@@ -63,6 +63,11 @@ class InventoryTest(unittest.TestCase):
         local = [summer / "_summer.S01E01.mkv", summer / "_summer.S01E02.mkv"]
         result = inspect_season(summer, local, [batch], [movie], [], 0)
         self.assertEqual(result["owned"], [1, 2])
+        self.assertEqual((result["state"], result["known"]), ("covered", 2))
+        generic = summer / "Summer.S01E01.mkv"
+        for files in ([generic], [generic, local[1]]):
+            self.assertIsNone(inspect_season(summer, files, [], [], [], 0)["known"])
+        self.assertEqual(inspect_season(summer, local[:1], [], [], [], 0)["missing"], [2])
         ambiguous = {"name": "[Group] _summer - 01 ~ 02"}
         self.assertEqual(inspect_season(summer, local, [ambiguous], [], [], 0)["state"], "queue-review")
 

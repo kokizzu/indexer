@@ -84,6 +84,10 @@ def regular_files(title, season, files):
 
 
 def check_segment_order(title, season, files, totals):
+    # Only the OVA retains the leading underscore: https://www.b-ch.com/titles/3247/
+    if season == 1 and norm(title) == "summer" and files and all(
+            re.match(r"(?i)^_summer\.S01E\d+(?:\.|$)", file.stem) for file in files):
+        totals.add(2)
     # Prime groups both six-episode installments: https://www.primevideo.com/detail/0LVKWL34PKL45I6KZD3XYMIW4X
     if season == 1 and norm(title) == "lockdownzonelevelx":
         stems = {norm(file.stem) for file in files}
