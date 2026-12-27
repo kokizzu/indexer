@@ -6,6 +6,32 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_split_and_overlapping_release_numbers(self):
+        for title, season, total, staged, existing, repeated in (
+            ("Blue Lock", 2, 14, "[EMBER] Blue Lock S2 - {:02}", "[SubsPlease] Blue Lock - {:02}", [13, 14]),
+            ("365 Days To The Wedding", 1, 12, "365.Days.To.The.Wedding.S01E{:02}",
+             "[EMBER] Kekkon suru tte, Hontou desu ka - {:02} V2", [5, 6]),
+            ("7th Time Loop", 1, 12, "[HR] 7th.Time.Loop.S01E{:02}", "[ASW] 7th Time Loop - {:02}", [1, 2]),
+            ("Elegy for the Henchmen Fist of the North Star", 1, 24,
+             "Elegy.for.the.Henchmen.Fist.of.the.North.Star.S01E{:02}",
+             "Elegy.for.the.Henchmen.Fist.of.the.North.Star.S01E{:02}", []),
+        ):
+            with self.subTest(title=title):
+                scope = Path("incoming") / f"{title} S{season:02} [2of_w0]"
+                other = Path("library") / scope.name
+                numbers = range(25, 39) if season == 2 else range(1, 13)
+                files = [scope / (staged.format(n) + ".mkv") for n in (repeated or range(13, 25))]
+                members = [other / (existing.format(n) + ".mkv") for n in numbers]
+                result = inspect_season(scope, files, [], [other], [], 0, video_reader=lambda _: members)
+                self.assertEqual(result["state"], "overlap")
+                self.assertEqual(result["coverage"]["total"], total)
+                self.assertEqual(result["coverage"]["unseen"], [])
+                self.assertEqual(result["coverage"]["repeated"], repeated)
+        ambiguous = Path("Blue Lock S02 [1of_w0]")
+        for ep in (1, 24, 39):
+            self.assertEqual(inspect_season(ambiguous, [Path(f"Blue Lock - {ep}.mkv")],
+                                            [], [], [], 0)["state"], "numbering-review")
+
     def test_elusive_samurai_absolute_batch_and_recap(self):
         first = Path("Nige Jouzu no Wakagimi, The Elusive Samurai S01 2024 [12EwE]")
         second = Path("The Elusive Samurai S02 [12Ew0]")

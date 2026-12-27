@@ -48,6 +48,10 @@ def season_identity(title, season):
         aliases.update(LOCKDOWN_TITLES)
     totals = set()
     ranges = []
+    # https://tv.bluelock-pr.com/tv2nd/news/623/ ends the second season at 38.
+    if season == 2 and "bluelock" in aliases:
+        ranges.append((25, 38, 2, 24))
+        totals.add(14)
     if season is None and norm(title) in NAMED_TOTALS:
         totals.add(NAMED_TOTALS[norm(title)])
     exact = SEASON_TOTALS.get((norm(title), season))
@@ -139,7 +143,7 @@ def member_number(stem, season, aliases, ranges):
         mapped = sorter.global_anime_episode(stem) if season > 1 and ranges else None
         return mapped[3] if mapped and mapped[2] == season else int(ep)
     plain = re.fullmatch(
-        r"(?i)(.+?)\s+[-–—]\s+(\d{1,4})(?:v\d+)?"
+        r"(?i)(.+?)\s+[-–—]\s+(\d{1,4})(?:\s*v\d+)?"
         r"(?:\s*(?:\[(?:[a-f0-9]{8}|\d{3,4}p[^]]*)\]|\(\d{3,4}p\)))*", stem)
     if not plain:
         return None
@@ -281,6 +285,12 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27374
+    (1, 12, {"365daystothewedding", "kekkonsurutte", "kekkonsuruttehontoudesuka"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26739
+    (1, 12, {"7thtimeloop", "loop7kaimenoakuyakureijouwa"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28593
+    (1, 24, {"elegyforthehenchmenfistofthenorthstar"}),
     # https://nigewaka.run/story/ lists 01-12 and 13-24, plus the 9.5 recap.
     (1, 12, NIGEWAKA_TITLES),
     (2, 12, NIGEWAKA_TITLES),
