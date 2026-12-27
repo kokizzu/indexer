@@ -430,9 +430,13 @@ def main() -> None:
             "sha256": digest,
             "decode_exit": 0,
             "probe": {
+                "format": {"duration": "1542.124000"},
                 "streams": [
                     {"index": 0, "codec_type": "video"},
                     {"index": 1, "codec_type": "subtitle", "tags": {"language": "eng"}},
+                    {"index": 2, "codec_type": "audio", "codec_name": "opus",
+                     "tags": {"LANGUAGE": "jpn"}, "disposition": {"default": 1}},
+                    {"index": 3, "codec_type": "audio", "tags": {"language": "eng"}},
                 ]
             },
         }
@@ -461,6 +465,9 @@ def main() -> None:
             inspected = MODULE.inspect_cached_receipt(source)
             assert inspected["full_decode"] == "pass"
             assert inspected["english_subtitle_streams"][0]["index"] == 1
+            assert inspected["duration"] == "1542.124000"
+            assert [s["language"] for s in inspected["audio_streams"]] == ["jpn", "eng"]
+            assert inspected["audio_streams"][0]["default"]
         finally:
             MODULE.content_hash = old_hash
             MODULE.ROOT = old_root
@@ -814,6 +821,8 @@ def main() -> None:
             content_match = MODULE.inspect_content_receipt(current)
             assert content_match["receipt_status"] == "reusable_by_content_hash"
             assert content_match["sha256"] == digest
+            assert content_match["duration"] is None
+            assert content_match["audio_streams"] == []
             assert hash_calls == [current]
             ffmpeg_calls = []
             old_run = MODULE.subprocess.run

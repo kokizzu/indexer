@@ -260,6 +260,23 @@ def subtitle_stream_summary(metadata):
             english.append(item)
     return {'subtitle_streams':subtitles,'english_subtitle_streams':english}
 
+def receipt_stream_summary(metadata):
+    """Expose edition evidence already collected by the full check."""
+    audio=[]
+    for stream in metadata.get('streams',[]):
+        if stream.get('codec_type')!='audio':
+            continue
+        tags=stream.get('tags') or {}
+        audio.append({
+            'index':stream.get('index'),
+            'codec':stream.get('codec_name'),
+            'language':tags.get('language') or tags.get('LANGUAGE') or '',
+            'title':tags.get('title') or tags.get('TITLE') or '',
+            'default':bool((stream.get('disposition') or {}).get('default')),
+        })
+    return {'duration':(metadata.get('format') or {}).get('duration'),
+            'audio_streams':audio, **subtitle_stream_summary(metadata)}
+
 def inspect_cached_receipt(path):
     media=Path(path)
     if media.is_symlink() or not media.is_file():
@@ -285,7 +302,7 @@ def inspect_cached_receipt(path):
                 'size':before.st_size,
                 'sha256':digest,
                 'full_decode':'pass',
-                **subtitle_stream_summary(receipt['probe']),
+                **receipt_stream_summary(receipt['probe']),
             }
     with sqlite3.connect(database,timeout=30) as connection:
         rows=connection.execute('SELECT size,result FROM receipts WHERE size=?',(before.st_size,)).fetchall()
@@ -307,7 +324,7 @@ def inspect_cached_receipt(path):
             'size':before.st_size,
             'sha256':digest,
             'full_decode':'pass',
-            **subtitle_stream_summary(receipt['probe']),
+            **receipt_stream_summary(receipt['probe']),
         }
     raise ValueError('no successful full-decode receipt matches this file: '+str(media))
 
@@ -420,8 +437,7 @@ def inspect_content_receipt(path):
         result.update({
             'checked':receipt.get('checked'),
             'decode_profile':receipt.get('decode_profile'),
-            'duration':receipt['probe'].get('format',{}).get('duration'),
-            **subtitle_stream_summary(receipt['probe']),
+            **receipt_stream_summary(receipt['probe']),
         })
     return result
 
