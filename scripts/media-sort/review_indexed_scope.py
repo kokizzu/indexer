@@ -418,7 +418,11 @@ def subtitles(scope, files):
 
 
 def review(scope, lane, *, on_gaps=None, queue_reader=None):
-    if not scope.is_absolute() or ".." in scope.parts or not re.search(r"\[[^]]*w[^]]*\]", scope.name):
+    # A subtitle receipt applies only to the selected leaf, never its parent season.
+    batch = lane == "english-subtitles" and re.search(
+        r"\[\d+Ew(?:\d+|X|E)\]", scope.parent.name)
+    marked = re.search(r"\[[^]]*w[^]]*\]", scope.name)
+    if not scope.is_absolute() or ".." in scope.parts or not (marked or batch):
         return "review", "Not a marked title directory; do not scan a library root"
     with PinnedPaths([scope]) as pins:
         path = pins.resolve(scope)

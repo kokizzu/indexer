@@ -6,6 +6,19 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_subtitle_check_accepts_only_direct_batch_under_marked_title(self):
+        batch = Path("/library/Zan S03 [13Ew0]/[gg] Zan - 01-13 Batch")
+        with patch.object(review, "PinnedPaths", side_effect=RuntimeError("pin")) as pin:
+            for scope, lane in ((batch, "episode-coverage"),
+                                (batch / "child", "english-subtitles"),
+                                (Path("/library/[raw]/batch"), "english-subtitles"),
+                                (batch / "../other", "english-subtitles")):
+                self.assertEqual(review.review(scope, lane)[0], "review")
+            pin.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError, "pin"):
+                review.review(batch, "english-subtitles")
+            pin.assert_called_once_with([batch])
+
     def test_named_installments_without_season_tags(self):
         for title, total in (("PSYCHO-PASS 3", 8), ("Higurashi no Naku Koro ni Sotsu", 15)):
             label = f"{title} [{total}of_w0]"
