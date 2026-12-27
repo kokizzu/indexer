@@ -46,6 +46,29 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(result["coverage"]["unseen"], missing)
             self.assertEqual(result["coverage"]["folders"][str(alias)], [other])
 
+    def test_prodigy_explicit_two_part_premiere_only_in_overlap_report(self):
+        new = Path("/new/Star Trek Prodigy S01 2021 [20-20of20Ew0]=check")
+        old = Path("/final/Star Trek Prodigy S01 [20Ew0]")
+        other = Path("/staging/Star Trek Prodigy S01 [2of_w0]")
+        library = {old: [old / f"Star.Trek.Prodigy.S01E{i:02}.mkv" for i in [1, *range(3, 21)]],
+                   other: [other / "Star.Trek.Prodigy.S01E01-E02.Lost-Found.720p.mkv"]}
+
+        def inspect():
+            return inspect_season(new, [new / "Star.Trek.Prodigy.S01E20.Supernova.Part.2.mkv"],
+                                  [], list(library), [], 0, video_reader=library.get)
+
+        result = inspect()
+        self.assertEqual(result["state"], "overlap")
+        self.assertEqual(result["coverage"]["unseen"], [])
+        self.assertEqual(result["coverage"]["repeated"], [1, 20])
+        self.assertNotIn("missing", result)
+        library[other] = [other / "Star.Trek.Prodigy.S01E01.mkv"]
+        self.assertEqual(inspect()["coverage"]["unseen"], [2])
+        for bad in ("Star.Trek.Prodigy.S01E01-E03", "Other.S01E01-E02",
+                    "Star.Trek.Prodigy.S02E01-E02", "Star.Trek.Prodigy.S01E01-E02-E03"):
+            library[other] = [other / (bad + ".mkv")]
+            self.assertNotIn("coverage", inspect())
+
     def test_overlap_evidence_is_not_a_download_or_merge_decision(self):
         old = Path("/final/B King S01 [12Ew0]")
         new = Path("/new/B King S01 [13-18of_w0]")

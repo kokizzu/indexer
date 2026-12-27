@@ -27,7 +27,16 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
         members = files if path == scope else video_reader(path)
         if not members or any(file.parent != path for file in members):
             return None
-        numbers = [member_number(file.stem, season, aliases, ranges) for file in members]
+        numbers = []
+        for file in members:
+            if season == 1 and "startrekprodigy" in aliases and re.fullmatch(
+                r"(?i)Star[ ._-]+Trek[ ._-]+Prodigy[ ._-]+S01E01-E02\.Lost-Found"
+                r"(?:\.\d{3,4}p(?:\.HEVC\.x265-MeGusta)?)?",
+                file.stem,
+            ):
+                numbers.extend((1, 2))
+            else:
+                numbers.append(member_number(file.stem, season, aliases, ranges))
         if any(not number or number > total for number in numbers):
             return None
         folders[str(path)] = sorted(set(numbers))
@@ -54,6 +63,9 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
     others = season_overlaps(scope, season, aliases | trailing_aliases(scope), folders)
     if others:
         result = dict(state="overlap", others=sorted(others))
+        # ITVX numbers Supernova Part 2 as S01E20. Only use this order for overlap evidence.
+        if norm(title) == "startrekprodigy" and season == 1 and not totals:
+            totals = {20}
         if season and totals:
             coverage = overlap_coverage(scope, files, result["others"], video_reader, season,
                                         aliases, ranges, next(iter(totals)))
