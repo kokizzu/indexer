@@ -169,7 +169,7 @@ def member_number(stem, season, aliases, ranges):
         return mapped[3] if mapped and mapped[2] == season else int(ep)
     plain = re.fullmatch(
         r"(?i)(.+?)\s+[-–—]\s+(\d{1,4})(?:\s*v\d+)?"
-        r"(?:\s*(?:\[(?:[a-f0-9]{8}|\d{3,4}p[^]]*)\]|\(\d{3,4}p\)))*", stem)
+        r"(?:\s*(?:\[(?:[a-f0-9]{8}|MultiSub|\d{3,4}p[^]]*)\]|\(\d{3,4}p\)))*", stem)
     if not plain:
         return None
     ep = int(plain[2])

@@ -6,6 +6,16 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_multisub_release_tag_keeps_title_and_season_checks(self):
+        title = "Marronnier Oukoku no Shichinin no Kishi"
+        aliases = {"marronnieroukokunoshichininnokishi"}
+        for episode in (4, 8, 10):
+            stem = f"[Erai-raws] {title} - {episode:02} [540p AMZN WEB-DL AVC EAC3][MultiSub][906C0A0E]"
+            self.assertEqual(member_number(stem, 1, aliases, []), episode)
+            self.assertIsNone(member_number(stem, 2, aliases, []))
+            self.assertIsNone(member_number(stem, 1, {"other"}, []))
+            self.assertIsNone(member_number(stem.replace("MultiSub", "Special"), 1, aliases, []))
+
     def test_revision_cannot_fill_missing_season_episode(self):
         scope = Path("12-sai, Chicchana Mune no Tokimeki S02 [-6,8-12of12Ew0]")
         files = [scope / f"[DeadFish] 12-sai.: Chicchana Mune no Tokimeki 2nd Season - {n} [720p][AAC].mp4"
