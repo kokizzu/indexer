@@ -6,6 +6,21 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_elusive_samurai_absolute_batch_and_recap(self):
+        first = Path("Nige Jouzu no Wakagimi, The Elusive Samurai S01 2024 [12EwE]")
+        second = Path("The Elusive Samurai S02 [12Ew0]")
+        regular = [first / f"[Trix] Nige Jouzu no Wakagimi - {n:02} v2 (WEB 1080p AV1 E-AC3) [Multi Subs] [11A55143].mkv"
+                   for n in range(1, 13)]
+        recap = first / "[Trix] Nige Jouzu no Wakagimi - 09.5 (480p) [07D2E36A].mkv"
+        self.assertEqual(episodes(first.name, regular + [recap])[0], "completed")
+        missing = regular[:8] + regular[9:] + [recap, first / "[Judas] Nigewaka - S01E9.5.mkv"]
+        self.assertEqual(inspect_season(first, missing, [], [], [], 0)["missing"], [9])
+        batch = [second / f"[Judas] Nigewaka - S02E{n}.mkv" for n in range(13, 25)]
+        self.assertEqual(episodes(second.name, batch)[0], "completed")
+        self.assertEqual(inspect_season(second, batch[:-1], [], [], [], 0)["missing"], [12])
+        for bad in ("Nigewaka - S02E25", "Nigewaka - S01E13", "Other - S02E13"):
+            self.assertEqual(episodes(second.name, batch + [Path(bad + ".mkv")])[0], "review")
+
     def test_gundam_shelf_prefix_is_not_a_shared_series_alias(self):
         scope = Path("Gundam, Mobile Suit Gundam GQuuuuuuX S01 [12of_w0]=missing1,2")
         files = [Path(f"Mobile.Suit.Gundam.GQuuuuuuX.S01E{ep:02}.720p.mkv") for ep in range(1, 13)]

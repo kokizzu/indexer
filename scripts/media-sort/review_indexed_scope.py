@@ -38,6 +38,7 @@ def title_keys(title):
 
 
 LOCKDOWN_TITLES = {"lockdownzonelevelx", "kankinkuikilevelx", "監禁区域レベルx"}
+NIGEWAKA_TITLES = {"nigejouzunowakagimi", "theelusivesamurai", "nigewaka"}
 
 
 def season_identity(title, season):
@@ -75,6 +76,10 @@ def season_identity(title, season):
 
 
 def regular_files(title, season, files):
+    if season == 1 and title_keys(title) & NIGEWAKA_TITLES:
+        recap = re.compile(r"(?i)(?:\[Judas\] Nigewaka - S01E0?9\.5|"
+                           r"\[Trix\] Nige Jouzu no Wakagimi - 09\.5 \(480p\) \[[a-f0-9]{8}\])")
+        return [file for file in files if not recap.fullmatch(file.stem)]
     # TVDB 12115375 is special 0x38; retain unlabelled E23 for numbering review.
     if season != 26 or norm(title) != "imacelebritygetmeoutofhere":
         return files
@@ -114,6 +119,12 @@ def check_segment_order(title, season, files, totals):
 
 def member_number(stem, season, aliases, ranges):
     stem = re.sub(r"^\[[^]]+\]\s*", "", stem)
+    if aliases & NIGEWAKA_TITLES:
+        if season == 2 and (absolute := re.fullmatch(r"(?i)Nigewaka - S02E(1[3-9]|2[0-4])", stem)):
+            return int(absolute[1]) - 12
+        if season == 1:
+            stem = re.sub(r"(?i)^(Nige Jouzu no Wakagimi - \d{2})(?: v\d+)? "
+                          r"\(WEB 1080p AV1 E-AC3\) \[Multi Subs\] ", r"\1 ", stem)
     explicit = re.fullmatch(r"(?i)(.+?)[ ._-]+S(\d{1,3})E(\d{1,4})(?:v\d+)?((?:[ ._\[].*)?)", stem)
     if explicit:
         name, number, ep, suffix = explicit.groups()
@@ -270,6 +281,9 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://nigewaka.run/story/ lists 01-12 and 13-24, plus the 9.5 recap.
+    (1, 12, NIGEWAKA_TITLES),
+    (2, 12, NIGEWAKA_TITLES),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28878
     (1, 12, {"tadaimaojamasaremasu", "pardontheintrusionimhome", "ただいまおじゃまされます"}),
     # https://www.tvmaze.com/shows/82402/mobile-suit-gundam-gquuuuuux/episodeguide
