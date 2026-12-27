@@ -290,13 +290,35 @@ def load_library_index(
             EASTERN_MOVIE_ROOT,
         )
     }
+    anchors = []
     for info in infos:
+        if is_hnime_scope(info):
+            continue
         anchor = Path(str(info.get("content_path") or info.get("save_path") or ""))
+        if not anchor.is_absolute() or ".." in anchor.parts:
+            continue
+        anchors.append(anchor)
         for parent in (anchor, *anchor.parents):
             if parent.name.casefold() == "downloads":
                 roots.update(str(parent / name) for name in ("_ws2sort", "_w2sort"))
                 break
-    normalized_hints = sorted({norm(str(hint)) for hint in (title_hints or ()) if len(norm(str(hint))) >= 5})
+    hints = {norm(str(hint)) for hint in (title_hints or ()) if len(norm(str(hint))) >= 5}
+    # A renamed torrent can have a completely unrelated on-disk wrapper.
+    # The title API returns whole top-level subtrees for matching basenames.
+    exact = set()
+    if hints:
+        for anchor in anchors:
+            top = next((p for p in (anchor, *anchor.parents) if str(p.parent) in roots), None)
+            if top is None:
+                continue
+            key = norm(top.name)
+            if any(hint in key for hint in hints):
+                continue
+            if 5 <= len(key) <= 256 and len(hints) < 512:
+                hints.add(key)
+            elif top.name == top.name.strip():
+                exact.add(str(top))
+    normalized_hints = sorted(hints)
     payload_data: dict[str, Any] = {"roots": sorted(roots)}
     if normalized_hints:
         payload_data["titleHints"] = normalized_hints
@@ -320,6 +342,22 @@ def load_library_index(
             raise QbtError("Indexer did not confirm the requested title-scoped library snapshot")
         if legacy_full_snapshot and not entries:
             raise QbtError("Legacy Indexer library snapshot was empty; refusing unscoped planning")
+        total_bytes = len(response_body)
+        if exact and not legacy_full_snapshot and entries:
+            # Short or non-ASCII keys cannot be represented by titleHints.
+            # Request only those paths, never an unscoped library root.
+            missing = sorted(exact.difference(row["path"] for row in entries))
+            for start in range(0, len(missing), 64):
+                subset = missing[start:start + 64]
+                query = Request(request.full_url, data=json.dumps({"roots": subset}).encode(),
+                                headers={"Content-Type": "application/json"}, method="POST")
+                with urlopen(query, timeout=60) as response:
+                    body = response.read()
+                total_bytes += len(body)
+                extra = json.loads(body).get("entries")
+                if not isinstance(extra, list):
+                    raise QbtError("Invalid exact-source snapshot")
+                entries.extend(extra)
         count = install_library_index(entries)
         if count:
             mode = "clickhouse-full-compat" if legacy_full_snapshot else (
@@ -327,7 +365,7 @@ def load_library_index(
             )
             print(
                 f"LIBRARY_INDEX mode={mode} entries={count} roots={len(roots)} "
-                f"title_hints={len(normalized_hints)} response_bytes={len(response_body)} "
+                f"title_hints={len(normalized_hints)} response_bytes={total_bytes} "
                 f"elapsed_s={time.perf_counter() - started:.3f}",
                 flush=True,
             )

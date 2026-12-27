@@ -151,6 +151,10 @@ def replay_planner_mix(batches, manifests, sources, expected):
     root = MODULE.ANIME_FINAL
     entries = [dict(path=str(p), dir=str(p.parent), base=p.name, root=str(root), is_dir=1,
                     modifiedAt=p.stat().st_mtime_ns // 1_000_000) for p in [root, *root.iterdir()]]
+    for batch in batches:
+        folder = Path(batch["content_path"])
+        entries.append(dict(path=str(folder), dir=str(folder.parent), base=folder.name, root=str(folder.parent),
+                            is_dir=1, modifiedAt=folder.stat().st_mtime_ns // 1_000_000))
     for n in range(1000):
         name = f"Unrelated Show {n} S01 [12Ew0]"
         entries.append(dict(path=str(root / name), dir=str(root), base=name, root=str(root), is_dir=1))
@@ -188,7 +192,8 @@ def replay_planner_mix(batches, manifests, sources, expected):
             rows = MODULE.build_plan_stream(client, infos) if scoped else MODULE.build_plan(client, infos)
             timings[scoped].append(time.perf_counter() - start)
             assert 4 <= client._files_calls <= 6
-            assert responses == ([5] if scoped else [1005]), responses
+            assert responses == ([9] if scoped else [1009]), responses
+            assert all(MODULE.indexed_entry(Path(info["content_path"])) for info in batches)
             if scoped:
                 assert save.call_args.args[1] == rows
             result = decisions(rows)
@@ -579,6 +584,31 @@ def test_qbt_file_manifest_is_cached_and_invalidated_after_rename_or_delete() ->
         "/api/v2/torrents/renameFile",
         "/api/v2/torrents/delete",
     ]
+
+
+def test_source_subtree_lookup_is_bounded_and_excludes_reserved_paths():
+    root = MODULE.ANIME_STAGING
+    paths = [root / name for name in ("短編", "X", "release-folder", "_hnime", "../outside")]
+    infos = [{"content_path": str(p / "video.mkv")} for p in paths]
+    infos.append({"content_path": str(root / "ignored"), "category": "Hnime"})
+    requests = []
+
+    def snapshot(request, timeout):
+        payload = json.loads(request.data)
+        requests.append(payload)
+        body = {"entries": [{"path": r, "dir": str(Path(r).parent)} for r in payload["roots"]]}
+        if "titleHints" in payload:
+            body["titleScoped"] = True
+        return io.BytesIO(json.dumps(body).encode())
+
+    try:
+        with patch.dict(os.environ, MEDIA_OPS_URL="http://fixture.invalid"), patch.object(MODULE, "urlopen", snapshot):
+            MODULE.load_library_index(infos, [f"title{i}" for i in range(512)])
+            assert requests[0]["titleHints"] == sorted(f"title{i}" for i in range(512))
+            assert requests[1:] == [{"roots": sorted(map(str, paths[:3]))}]
+            assert all(MODULE.indexed_entry(p) for p in paths[:3])
+    finally:
+        MODULE.reset_library_index()
 
 
 def test_library_snapshot_sends_batched_title_hints_and_requires_scope_ack() -> None:
@@ -978,6 +1008,7 @@ def main() -> None:
     test_exact_plan_keeps_other_owner_paths()
     test_hnime_is_held_from_generic_sorter()
     test_qbt_file_manifest_is_cached_and_invalidated_after_rename_or_delete()
+    test_source_subtree_lookup_is_bounded_and_excludes_reserved_paths()
     test_library_snapshot_sends_batched_title_hints_and_requires_scope_ack()
     test_legacy_library_snapshot_without_scope_ack_is_accepted_as_full_snapshot()
     test_library_snapshot_explicitly_denied_title_scope_is_rejected()
