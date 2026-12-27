@@ -129,6 +129,13 @@ def member_number(stem, season, aliases, ranges):
     stem = re.sub(r"^\[[^]]+\]\s*", "", stem)
     # A collision suffix identifies a copy, not an additional episode.
     stem = re.sub(r"(?i)(?<=\])\.dup-[0-9a-f]{12}$", "", stem)
+    if season == 1 and "tobeisami" in aliases:
+        # Soldado uses both titles in the listing but just one in the payload.
+        stem = re.sub(r"(?i)^Soar High! Isami \(Tobe! Isami\) - ", "Tobe! Isami - ", stem)
+        single = re.fullmatch(r"(?i)(?:_Tobe!_Isami_(\d{2})_\[DVD\]|"
+                              r"Tobe! Isami - (\d{2}) \[1080p\]\[WEB\])\[[0-9a-f]{8}\]", stem)
+        if single:
+            return int(single[1] or single[2])
     repeated = re.fullmatch(
         r"(?i)(.+?) - (\d{2,3}) \(S(\d{2})E(\d{2,3})\) "
         r"\(AMZN \d{3,4}p H264 E-AC3\) \[[0-9a-f]{8}\]", stem)

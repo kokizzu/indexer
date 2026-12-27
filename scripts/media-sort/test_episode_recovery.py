@@ -15,6 +15,20 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_isami_singles_match_only_the_first_season(self):
+        aliases = {"soarhighisami", "tobeisami"}
+        dvd = "[Soldado-Subs]_Tobe!_Isami_01_[DVD][846E0CDB].mkv"
+        web = "[Soldado-Subs] Tobe! Isami - 02 [1080p][WEB][D1D3DE07].mkv"
+        both = "[Soldado-Subs] Soar High! Isami (Tobe! Isami) - 04 (S01E04) (AMZN 1080p H264 E-AC3) [3EDA1371]"
+        for ep, name in ((1, dvd), (2, web), (4, both)):
+            rows = [release(name)]
+            self.assertIsNotNone(select(rows, [], 1, ep, aliases, []))
+            self.assertIsNone(select(rows, [], 2, ep, aliases, []))
+            self.assertIsNone(select(rows, [], 1, ep, {"other"}, []))
+            self.assertIsNone(select(rows, [dict(name=name, hash="b"*40)], 1, ep, aliases, []))
+        self.assertIsNone(select([release(both.replace("S01E04", "S01E06"))], [], 1, 4, aliases, []))
+        self.assertIsNone(select([release("Tobe! Isami vol 01-10")], [], 1, 1, aliases, []))
+
     def test_chicchana_second_season_excludes_ova_and_first_season(self):
         name = "[Doremi].12-Sai.Chicchana.Mune.no.Tokimeki.S2.Episode.07.[1280x720].[C6D5156A].mkv"
         rows = [release(name.replace(".S2.", ".OAV."), size=10),
