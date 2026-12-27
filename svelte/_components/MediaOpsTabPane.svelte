@@ -18,6 +18,33 @@
   let runDetailsLoading = false;
   let runDetailsError = '';
   let progressRequest = null;
+  let changingLane = '';
+  let laneError = '';
+
+  async function changePause(queue) {
+    if (changingLane) return;
+    changingLane = queue.name;
+    laneError = '';
+    try {
+      const response = await fetch('/api/media-ops/queue/pause', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ queue: queue.name, paused: !queue.paused })
+      });
+      if (!response.ok) throw new Error('Queue update failed: HTTP ' + response.status);
+      const result = await response.json();
+      progressRequest?.abort();
+      progressRequest = null;
+      refreshing = false;
+      snapshot = { ...snapshot, queues: snapshot.queues.map(q =>
+        q.name === result.queue ? { ...q, paused: result.paused } : q) };
+      await refresh();
+    } catch (err) {
+      laneError = String(err?.message || err);
+    } finally {
+      changingLane = '';
+    }
+  }
 
   async function refresh(runId = selectedRunId) {
     if (!isMediaOpsPollingEnabled($activeTab, document.visibilityState, document.hasFocus()) || refreshing) return;
@@ -309,7 +336,11 @@
     {#if activeRuns.length}
       {#each activeRuns as active (active.id)}
         <div class="mediaOpsActiveRun">
-          <strong>{currentRunLabel(active)}</strong>
+          <strong>{currentRunLabel(active)}
+            {#if queues.some(q => q.name === active.queueName && q.paused)}
+              · {active.running ? 'Pausing after current work' : 'Paused'}
+            {/if}
+          </strong>
           <span class="currentTitle">{active.currentItem || 'Queue worker active'}</span>
           <span class="muted">{active.lastError || active.activity || 'Waiting for worker activity'} · {elapsed(active)}</span>
         </div>
@@ -408,6 +439,7 @@
 
   <section class="mediaOpsSection">
     <h2>Queue lanes</h2>
+    {#if laneError}<div class="mediaOpsError" role="alert">{laneError}</div>{/if}
     <div class="mediaOpsTableWrap mediaOpsQueueWrap">
       <table class="mediaOpsTable mediaOpsQueueTable">
         <colgroup><col style="width:25%"><col style="width:10%"><col style="width:10%"><col style="width:14%"><col style="width:13%"><col style="width:13%"><col style="width:15%"></colgroup>
@@ -418,7 +450,17 @@
           {:else}
             {#each queues as queue (queue.name)}
               <tr>
-                <td>{queueLabel(queue.name)}</td><td>{queue.queued}</td><td>{queue.running}</td>
+                <td>
+                  <div class="laneControl">
+                    {queueLabel(queue.name)}
+                    {#if queue.name === 'qbt-sort' || queue.name === 'integrity-check'}
+                      <button class="detailsButton" type="button" disabled={Boolean(changingLane)}
+                        aria-label={(queue.paused ? 'Resume ' : 'Pause ') + queueLabel(queue.name)}
+                        title={queue.paused ? 'Resume this queue' : 'Finish active items before pausing this queue'}
+                        onclick={() => changePause(queue)}>{queue.paused ? 'Resume' : 'Pause'}</button>
+                    {/if}
+                  </div>
+                </td><td>{queue.queued}</td><td>{queue.running}</td>
                 <td>{queue.completed}</td><td>{queue.partial}</td><td>{queue.failed}</td><td>{queue.interrupted}</td>
               </tr>
             {/each}
@@ -524,6 +566,7 @@
   .mediaOpsActions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
   .startButton { min-height:36px; padding:0 12px; }
   .detailsButton { min-height:30px; padding:0 9px; }
+  .laneControl { display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; }
   .muted, .mediaOpsMeta, .mediaOpsMetrics span { color:var(--muted); }
   .refreshButton { width:36px; height:36px; padding:0; font-size:20px; line-height:1; }
   .mediaOpsCurrent { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px 14px; min-height:38px; padding:8px 0 12px; border-bottom:1px solid var(--line); }

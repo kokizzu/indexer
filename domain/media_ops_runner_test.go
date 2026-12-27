@@ -513,6 +513,35 @@ func TestStartMediaOpsSortPersistsMergedDuplicateAndAllIndexChanges(t *testing.T
 	t.Fatal("sort worker did not finish within the test deadline")
 }
 
+func TestMediaOpsPauseBoundary(t *testing.T) {
+	store, err := mediaops.Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.SetQueuePaused(mediaOpsIntegrityQueue, true); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if err := waitMediaOpsResume(ctx, store, mediaOpsSortQueue); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- waitMediaOpsResume(ctx, store, mediaOpsIntegrityQueue) }()
+	select {
+	case err := <-done:
+		t.Fatalf("paused queue admitted the next file: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if err := store.SetQueuePaused(mediaOpsIntegrityQueue, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStartMediaOpsSortRefreshesSiblingsBeforeNextApply(t *testing.T) {
 	root := t.TempDir()
 	for _, dir := range []string{"state/media-sort/sorter", "scripts/media-sort"} {

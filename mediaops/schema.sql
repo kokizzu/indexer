@@ -1,3 +1,9 @@
+CREATE TABLE IF NOT EXISTS media_ops_queue_controls (
+  queue_name TEXT PRIMARY KEY,
+  paused INTEGER NOT NULL DEFAULT 0,
+  revision INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS media_ops_followups (
   scope TEXT NOT NULL,
   lane TEXT NOT NULL,

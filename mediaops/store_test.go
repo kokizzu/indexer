@@ -668,6 +668,12 @@ func TestInterruptedSortRunIsRequeuedExactlyOnceAfterRestart(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.SetQueuePaused("qbt-sort", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetQueuePaused("index-sync", true); err == nil {
+		t.Fatal("index sync must not be pausable")
+	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -689,7 +695,7 @@ func TestInterruptedSortRunIsRequeuedExactlyOnceAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.Runs) != 2 || snapshot.Queues[0].Queued != 1 {
+	if len(snapshot.Runs) != 2 || snapshot.Queues[0].Queued != 1 || !snapshot.Queues[0].Paused {
 		t.Fatalf("recovery snapshot = %+v", snapshot)
 	}
 }

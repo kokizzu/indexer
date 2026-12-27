@@ -27,6 +27,13 @@ test('item statistics distinguish live FFmpeg from previous move rate', () => {
   }
 });
 
+test('pause controls send an explicit state and never pause index sync', () => {
+  assert.ok(source.includes("fetch('/api/media-ops/queue/pause'"));
+  assert.ok(source.includes("queue.name === 'qbt-sort' || queue.name === 'integrity-check'"));
+  assert.ok(source.includes('JSON.stringify({ queue: queue.name, paused: !queue.paused })'));
+  assert.ok(source.includes("queue.paused ? 'Resume' : 'Pause'"));
+});
+
 test('Media Ops pane compiles with queue controls and a phase timeline', () => {
   const compiled = compile(source, { filename: componentPath.pathname, generate: 'client' });
   assert.ok(compiled.js.code.length > 0);

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"indexer/mediaops"
 )
@@ -81,6 +82,32 @@ func (d *Domain) StartMediaOpsHnimeSort() (mediaops.Snapshot, error) {
 	}
 	d.startMediaOpsQueueWorker(mediaOpsSortQueue)
 	return store.SnapshotForRun(run.ID)
+}
+
+func (d *Domain) SetMediaOpsQueuePaused(name string, paused bool) error {
+	store, err := d.mediaOpsStore()
+	if err != nil {
+		return err
+	}
+	return store.SetQueuePaused(name, paused)
+}
+
+// Wait between operations, never while holding a device lock or a transaction.
+func waitMediaOpsResume(ctx context.Context, store *mediaops.Store, lane string) error {
+	for {
+		paused, _, err := store.QueueControl(lane)
+		if err != nil {
+			return err
+		}
+		if !paused {
+			return ctx.Err()
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func (d *Domain) RequestMediaOpsHnimeReplan(runID string) (mediaops.Snapshot, error) {
@@ -302,6 +329,12 @@ func (d *Domain) runMediaOpsQueue(ctx context.Context, queueName string) {
 			d.mediaOpsWorkerMu.Unlock()
 		}
 
+		if queueName == mediaOpsSortQueue || queueName == mediaOpsIntegrityQueue {
+			if err := waitMediaOpsResume(ctx, store, queueName); err != nil {
+				d.finishMediaOpsRun(store, run.ID, "failed", "dispatch", "Could not read queue control", err.Error())
+				continue
+			}
+		}
 		switch {
 		case queueName == mediaOpsSortQueue && run.Task == mediaOpsSortTask:
 			d.runMediaOpsSort(ctx, workflow, store, run.ID)
@@ -449,6 +482,9 @@ func (d *Domain) runMediaOpsIntegrityGroup(
 ) []string {
 	var failures []string
 	for index, item := range items {
+		if err := waitMediaOpsResume(ctx, store, mediaOpsIntegrityQueue); err != nil {
+			return append(failures, err.Error())
+		}
 		if err := store.UpdateItem(runID, item.ID, "running", "", ""); err != nil {
 			failures = append(failures, fmt.Sprintf("%s: could not persist running state: %v", item.Title, err))
 			continue
@@ -568,6 +604,10 @@ func (d *Domain) runMediaOpsHnimeSort(ctx context.Context, workflow mediaops.Wor
 	var failures []string
 	moved := 0
 	for index, item := range items {
+		if err := waitMediaOpsResume(ctx, store, mediaOpsSortQueue); err != nil {
+			failures = append(failures, err.Error())
+			break
+		}
 		if replanned, err := d.completeRequestedHnimeReplan(store, runID); err != nil {
 			d.finishMediaOpsRun(store, runID, "failed", "replanned", "Could not safely replace the Hnime plan", err.Error())
 			return
@@ -804,6 +844,18 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 	attempts := map[string]int{}
 	var runErrors []string
 	for pass := 1; ; pass++ {
+		if err := waitMediaOpsResume(ctx, store, mediaOpsSortQueue); err != nil {
+			runErrors = append(runErrors, err.Error())
+			break
+		}
+		paused, revision, err := store.QueueControl(mediaOpsSortQueue)
+		if err != nil {
+			runErrors = append(runErrors, err.Error())
+			break
+		}
+		if paused {
+			continue
+		}
 		passActions := 0
 		passRetries := 0
 		_ = store.UpdateRun(runID, mediaops.Run{
@@ -837,6 +889,16 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 				}
 				if item.State != "pending" {
 					continue
+				}
+				// Drain the planner without applying stale paths, even if the user
+				// resumed while the previous operation was still finishing.
+				paused, currentRevision, err := store.QueueControl(mediaOpsSortQueue)
+				if err != nil {
+					return err
+				}
+				if paused || currentRevision != revision {
+					passRetries++
+					break
 				}
 				activity("applying", []mediaops.PlanItem{item}, "Starting selected qBittorrent action")
 				processed, changed, retryable, itemErr := d.applyMediaOpsSortItem(ctx, workflow, store, runID, item, activity)

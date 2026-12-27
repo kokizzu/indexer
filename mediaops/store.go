@@ -134,6 +134,7 @@ type Snapshot struct {
 }
 
 type QueueStatus struct {
+	Paused                  bool    `json:"paused"`
 	Name                    string  `json:"name"`
 	Queued                  int     `json:"queued"`
 	Running                 int     `json:"running"`
@@ -1464,10 +1465,33 @@ func (s *Store) populateRunCounts(run *Run) error {
 FROM media_ops_items WHERE run_id=?`, run.ID).Scan(&run.Total, &run.Pending, &run.Running, &run.Moved, &run.Deleted, &run.Verified, &run.Held, &run.Failed, &run.Superseded)
 }
 
+func (s *Store) SetQueuePaused(name string, paused bool) error {
+	if name != "qbt-sort" && name != "integrity-check" {
+		return errors.New("only qB sorting and integrity queues support pause")
+	}
+	_, err := s.db.Exec(`INSERT INTO media_ops_queue_controls(queue_name, paused, revision) VALUES (?, ?, 1)
+ON CONFLICT(queue_name) DO UPDATE SET paused=excluded.paused, revision=revision+1
+WHERE paused<>excluded.paused`, name, paused)
+	return err
+}
+
+func (s *Store) QueueControl(name string) (paused bool, revision int64, err error) {
+	err = s.db.QueryRow("SELECT paused, revision FROM media_ops_queue_controls WHERE queue_name=?", name).Scan(&paused, &revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, 0, nil
+	}
+	return
+}
+
 func (s *Store) populateQueueStats(queue *QueueStatus) error {
 	if queue == nil || strings.TrimSpace(queue.Name) == "" {
 		return nil
 	}
+	paused, _, controlErr := s.QueueControl(queue.Name)
+	if controlErr != nil {
+		return controlErr
+	}
+	queue.Paused = paused
 	cutoff := time.Now().UTC().Add(-24 * time.Hour).Format(timeLayout)
 	var timingSamples int64
 	err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(state='running'),0),

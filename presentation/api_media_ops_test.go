@@ -121,6 +121,42 @@ func TestMediaOpsHnimeStartRouteRejectsNonLoopback(t *testing.T) {
 	}
 }
 
+func TestMediaOpsQueuePause(t *testing.T) {
+	dom := domain.New(conf.Config{MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite")})
+	app := (&WebServer{Domain: dom}).App()
+	server := httptest.NewServer((&WebServer{Domain: dom}).Handler())
+	defer server.Close()
+	const path = "/api/media-ops/queue/pause"
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{"queue":"qbt-sort"}`, 400},
+		{`{"queue":"index-sync","paused":true}`, 400},
+		{`{"queue":"integrity-check","paused":true}`, 200},
+		{`{"queue":"integrity-check","paused":false}`, 200},
+	} {
+		resp, err := http.Post(server.URL+path, "application/json", strings.NewReader(tc.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Fatalf("%s: status %d want %d", tc.body, resp.StatusCode, tc.want)
+		}
+	}
+	req := httptest.NewRequest(http.MethodPost, path, nil)
+	req.RemoteAddr = "192.0.2.20:9382"
+	res, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 403 {
+		t.Fatalf("nonlocal request: %d", res.StatusCode)
+	}
+}
+
 func TestMediaOpsHnimeReplanRouteRequiresRunID(t *testing.T) {
 	dom := domain.New(conf.Config{MediaOpsDB: filepath.Join(t.TempDir(), "progress.sqlite")})
 	server := httptest.NewServer((&WebServer{Domain: dom}).Handler())

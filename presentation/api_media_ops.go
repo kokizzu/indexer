@@ -184,6 +184,26 @@ func mediaOpsHnimeStartHandler(d *domain.Domain) fiber.Handler {
 	}
 }
 
+func mediaOpsQueuePauseHandler(d *domain.Domain) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		if !mediaOpsLoopbackPeer(c) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "loopback access required"})
+		}
+		var req struct {
+			Queue  string `json:"queue"`
+			Paused *bool  `json:"paused"`
+		}
+		if err := c.BodyParser(&req); err != nil || req.Paused == nil ||
+			(req.Queue != "qbt-sort" && req.Queue != "integrity-check") {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "expected qbt-sort or integrity-check and a boolean paused value"})
+		}
+		if err := d.SetMediaOpsQueuePaused(req.Queue, *req.Paused); err != nil {
+			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": "could not persist queue state"})
+		}
+		return c.JSON(req)
+	}
+}
+
 func mediaOpsHnimeReplanHandler(d *domain.Domain) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		if !mediaOpsLoopbackPeer(c) {
