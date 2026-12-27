@@ -83,7 +83,14 @@ def season_identity(title, season):
     return aliases, ranges, totals
 
 
+SUMMONER_MAIN = {"darksummonertodekiteiru", "imdatingadarksummoner"}
+
+
 def regular_files(title, season, files):
+    if season == 1 and title_keys(title) & SUMMONER_MAIN:
+        short = re.compile(r"(?i)\[SubsPlease\] Dark Summoner to Dekiteiru - Omake Shorts - "
+                           r"\d{2}(?:v\d+)? \(\d{3,4}p\) \[[a-f0-9]{8}\]")
+        return [file for file in files if not short.fullmatch(file.stem)]
     if season == 1 and title_keys(title) & NIGEWAKA_TITLES:
         recap = re.compile(r"(?i)(?:\[Judas\] Nigewaka - S01E0?9\.5|"
                            r"\[Trix\] Nige Jouzu no Wakagimi - 09\.5 \(480p\) \[[a-f0-9]{8}\])")
@@ -269,6 +276,10 @@ def overlap_lookup_keys(season, aliases):
     # Only veto gap recovery. Legacy batches can use absolute numbering,
     # so these keys must not authorize per-file matches or moves.
     keys = set(aliases)
+    # Main folders may also contain shorts. Never use the reverse lookup
+    # or treat the main episode numbers as evidence of short coverage.
+    if season == 1 and "darksummonertodekiteiruomakeshorts" in keys:
+        keys.update(SUMMONER_MAIN)
     for number, names in (
         (1, {"003sevenmortalsins", "sevenmortalsins"}),
         (2, {"hitorinoshita", "hitorinoshitatheoutcast"}),

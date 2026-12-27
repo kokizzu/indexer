@@ -1,11 +1,33 @@
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from episode_inventory import alias_index, inspect_season, report_rows, stalled
 from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_shorts_can_live_in_main_folder_but_do_not_fill_main_gaps(self):
+        title = "Dark Summoner to Dekiteiru"
+        main = Path(title + ", I'm Dating a Dark Summoner S01 2026 [12of_w0]=check")
+        shorts = Path(title + " - Omake Shorts S01 [7-8of_w0]")
+        def short(number):
+            return f"[SubsPlease] {title} - Omake Shorts - {number:02} (480p) [9585C937].mkv"
+
+        files = [shorts / short(i) for i in (7, 8)]
+        result = inspect_season(shorts, files, [], [main, shorts], [], 0)
+        self.assertEqual(result, {"state": "overlap", "others": [str(main)]})
+        def lookup(keys):
+            return [shorts, main] if "darksummonertodekiteiru" in keys else [shorts]
+
+        with patch("review_indexed_scope.sorter.manual_alias_rows", return_value=[]):
+            self.assertIn("overlap", episodes(shorts.name, files, self.fail, shorts, lookup)[1])
+        regular = [main / short(1), main / (title + " - 02.mkv")]
+        result = inspect_season(main, regular, [], [main, shorts], [], 0)
+        self.assertEqual(result["owned"], [2])
+        self.assertEqual(result["missing"], [1])
+        self.assertNotIn("owned", inspect_season(main, regular[:1], [], [main], [], 0))
+
     def test_overlap_coverage_for_legacy_season_folders(self):
         for name, episode, folder, member, number, total in (
             ("Hortensia Saga", "Hortensia Saga - 03", "Hortensia Saga 2021 S01",
