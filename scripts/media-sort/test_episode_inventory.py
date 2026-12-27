@@ -6,6 +6,30 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_overlap_coverage_for_legacy_season_folders(self):
+        for name, episode, folder, member, number, total in (
+            ("Hortensia Saga", "Hortensia Saga - 03", "Hortensia Saga 2021 S01",
+             "S01E03-Repose of Souls ~To the Quarantined Village~ [4F51225B]", 3, 12),
+            ("Heion Sedai no Idaten-tachi", "Heion Sedai no Idaten-tachi - 01",
+             "Heion Sedai no Idaten-tachi S01 2021 The Idaten Deities Know Only Peace",
+             "S01E01-Peacetime [A36EFB96]", 1, 11),
+            ("Human Bug Daigaku S01", "Human Bug Daigaku - 07", "Human Bug Daigaku, The Human Crazy University",
+             "Human Bug Daigaku - 07v2 (480p) [057DE642]", 7, 12),
+            ("Isekai Nonbiri Nouka S02", "Isekai Nonbiri Nouka S2 - 06", "Isekai Nonbiri Nouka S02 Farming Life in Another World",
+             "Isekai Nonbiri Nouka S2 - 06v2 (480p) [784DE375]", 6, 12),
+        ):
+            with self.subTest(name=name):
+                scope = Path(name + " [1of_w0]")
+                other = Path(folder + " [12Ew0]")
+                def inspect(stem):
+                    return inspect_season(scope, [scope / (episode + ".mkv")], [], [other], [], 0,
+                                          video_reader=lambda p: [p / (stem + ".mkv")])
+                result = inspect(member)
+                self.assertEqual(result["coverage"]["total"], total)
+                self.assertEqual(result["coverage"]["repeated"], [number])
+                self.assertNotIn("coverage", inspect("S02E01-Another Season [12345678]"))
+                self.assertNotIn("coverage", inspect("S01E01-E02 [12345678]"))
+
     def test_library_aliases_veto_recovery_without_assuming_edition_equivalence(self):
         for staged, member, existing in (
             ("003 - Seven Mortal Sins S01 [3-3of_w0]", "003 - Seven Mortal Sins - S01E03.mkv",

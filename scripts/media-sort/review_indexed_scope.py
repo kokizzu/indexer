@@ -446,6 +446,8 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("humanbugdaigaku", 1): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27668
+    ("isekainonbirinouka", 2): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28871
     ("12saichicchanamunenotokimeki", 2): 12,  # https://www.tvmaze.com/shows/14693/12-sai-chicchana-mune-no-tokimeki/episodeguide
     ("hypnosismicdivisionrapbattlerhymeanima", 2): 13,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26625
     ("isekaiwasmartphonetotomoni", 2): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26331

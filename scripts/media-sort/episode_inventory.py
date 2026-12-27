@@ -28,7 +28,15 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
         if not members or any(file.parent != path for file in members):
             return None
         numbers = []
+        # Older library encodes omit the series name. Only describe their
+        # numbering in overlap reports, never in queue or move decisions.
+        legacy = season == 1 and path != scope and aliases.intersection(
+            {"hortensiasaga", "heionsedainoidatentachi"})
         for file in members:
+            if legacy and (bare := re.fullmatch(
+                    r"S01E(\d{2})-(?!E\d|.*S\d+E\d)[A-Z][^\[\]]+ \[[0-9A-F]{8}\]", file.stem)):
+                numbers.append(int(bare[1]))
+                continue
             if season == 1 and "startrekprodigy" in aliases and re.fullmatch(
                 r"(?i)Star[ ._-]+Trek[ ._-]+Prodigy[ ._-]+S01E01-E02\.Lost-Found"
                 r"(?:\.\d{3,4}p(?:\.HEVC\.x265-MeGusta)?)?",
