@@ -668,7 +668,7 @@ def test_stream_plan_batches_index_fetch_and_persists_each_title_group() -> None
         raise AssertionError(f"unexpected streamed plan rows: events={events!r} rows={rows!r}")
 
 
-def test_stream_plan_holds_one_title_failure_and_continues() -> None:
+def test_stream_plan_holds_one_title_failure_and_continues(fail_lookup=False) -> None:
     infos = [
         {"hash": "broken", "name": "Broken Show S01E01", "size": 10, "progress": 1, "amount_left": 0,
          "content_path": "/downloads/Broken.Show.S01E01.mkv"},
@@ -694,9 +694,14 @@ def test_stream_plan_holds_one_title_failure_and_continues() -> None:
             raise ValueError("fixture title failure")
         return [{"hash": item["hash"], "status": "apply", "qbt_name": item["name"]} for item in current]
 
+    def lookup(group, _client):
+        if fail_lookup and group[0]["hash"] == "broken":
+            raise OSError("fixture title failure at manifest lookup")
+        return {item["hash"]: [Path(item["content_path"])] for item in group}
+
     MODULE.write_rows = lambda _path, _rows: None
     MODULE.load_library_index = lambda _infos, _hints: 1
-    MODULE.qbt_paths_by_hash = lambda group, _client: {item["hash"]: [Path(item["content_path"])] for item in group}
+    MODULE.qbt_paths_by_hash = lookup
     MODULE.build_plan = fake_build_plan
     MODULE.source_for = lambda _client, info: Path(str(info["content_path"]))
     try:
@@ -787,6 +792,7 @@ def main() -> None:
     test_library_title_hints_drop_per_episode_release_noise()
     test_stream_plan_batches_index_fetch_and_persists_each_title_group()
     test_stream_plan_holds_one_title_failure_and_continues()
+    test_stream_plan_holds_one_title_failure_and_continues(fail_lookup=True)
     test_remove_empty_qbt_source_directory_is_non_recursive_and_scoped()
     with tempfile.TemporaryDirectory() as temp:
         plan = Path(temp) / "sort_finished_qbt_current_plan.tsv"

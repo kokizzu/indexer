@@ -4791,14 +4791,13 @@ def build_plan_stream(
         group_sources: dict[str, Path | None] = {}
         try:
             exact_paths = qbt_paths_by_hash(group, client)
+            managed_by_hash.update(exact_paths)
             for info in group:
                 torrent_hash = str(info.get("hash") or "").lower()
                 group_sources[torrent_hash] = source_for(client, info)
-            managed_for_group = dict(managed_by_hash)
-            managed_for_group.update(exact_paths)
             rows = build_plan(
                 client, infos_override=group,
-                managed_paths_by_hash_override=managed_for_group,
+                managed_paths_by_hash_override=dict(managed_by_hash),
                 source_by_hash_override=group_sources,
                 library_index_ready=True,
                 reset_file_cache=False,
@@ -4811,8 +4810,6 @@ def build_plan_stream(
                 row["reason"] = f"title-group planning failed: {type(exc).__name__}: {exc}"
                 rows.append(row)
         emit_plan_group(rows, cumulative)
-        for torrent_hash, paths in exact_paths.items():
-            managed_by_hash[torrent_hash] = paths
         print(
             f"SORT_TITLE_GROUP index={group_number}/{len(groups)} qbt_rows={len(group)} "
             f"plan_rows={len(rows)} bytes={sum(max(0, int(item.get('size') or 0)) for item in group)} "
