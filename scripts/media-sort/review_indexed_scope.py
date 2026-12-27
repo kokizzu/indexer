@@ -408,6 +408,8 @@ def indexed_folders(keys):
 
 
 VERIFIED_FIRST_SEASONS = {
+    "hyoukennomajutsushigasekaiwosuberutheicebladesorcerershallruletheworld",
+    "mahoutsukainoyometheancientmagusbride",
     "alicegearaegisexpansion2023",
     "ganbarenakamurakungoforitnakamurakun",
     "dekinnomogura2025",
@@ -417,6 +419,10 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://www.tbs.co.jp/tv/20261224_CAD9.html
+    (2, 12, {"hyoukennomajutsushigasekaiwosuberu", "theicebladesorcerershallruletheworld", "hyouken"}),
+    # https://mahoyome.jp/story/detail.html?id=1964
+    (2, 24, {"mahoutsukainoyome", "theancientmagusbride"}),
     # https://www.iq.com/wiki/en_us/album/who-made-me-a-princess-2025-1m47mcr8vyh
     (1, 16, {"thefatedmagicalprincesswhomademeaprincess", "thefatedmagicalprincesswhomademeaprincess2025",
              "whomademeaprincess", "mofagongzhudexiaofannao"}),

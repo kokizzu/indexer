@@ -7,6 +7,29 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_iceblade_explicit_second_season_is_not_legacy_first(self):
+        title = "Hyouken no Majutsushi ga Sekai wo Suberu"
+        series = title + ", The Iceblade Sorcerer Shall Rule the World"
+        first = Path(series + " [12Ew10]")
+        second = Path(series + " S02 2026 [12of_w0]=check")
+        files = [second / f"[Judas] Hyouken - S02E{n:02}.mkv" for n in range(1, 6)]
+        files += [second / f"[SubsPlease] {title} S2 - {n:02} (480p).mkv" for n in range(6, 13)]
+        result = inspect_season(second, files, [], [first], [], 0)
+        self.assertEqual(result["state"], "covered")
+        self.assertEqual(result["known"], 12)
+        self.assertEqual(inspect_season(second, files, [], [Path(title)], [], 0)["state"], "overlap")
+
+    def test_magus_bride_excludes_first_season_but_keeps_second_overlap(self):
+        stage = Path("Mahoutsukai no Yome S02 [7-7of_w0]=missing4,5,6")
+        first = Path("Mahoutsukai no Yome, The Ancient Magus' Bride [24Ew0]")
+        second = Path("Mahoutsukai no Yome S02, The Ancient Magus' Bride [24EwX]")
+        files = [stage / "[SubsPlease] Mahoutsukai no Yome S2 - 07 (480p).mkv"]
+        batch = [second / f"[ASW] Mahoutsukai no Yome S2 - {n:02} [1080p HEVC].mkv" for n in range(1, 25)]
+        result = inspect_season(stage, files, [], [first, second], [], 0, video_reader=lambda _: batch)
+        self.assertEqual(result["others"], [str(second)])
+        self.assertEqual(result["coverage"]["unseen"], [])
+        self.assertEqual(result["coverage"]["repeated"], [7])
+
     def test_princess_legacy_folder_covers_staged_dubs(self):
         stage = Path("The Fated Magical Princess Who Made Me a Princess, Mofa Gongzhu De Xiao Fannao S01 [1,12of_w0]")
         final = Path("The Fated Magical Princess, Who Made Me a Princess 2025 [16EwX]")
