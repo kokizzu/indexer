@@ -25,21 +25,20 @@ binary_path="$binary_dir/indexer-backup-helper"
 sudoers_path="/etc/sudoers.d/indexer-backup-helper"
 
 mkdir -p "$binary_dir"
-install -o root -g root -m 0755 "$source_binary" "$binary_path"
 
 cat > "$helper_path" <<EOF_HELPER
 #!/usr/bin/env sh
 set -eu
 
-if [ "\$#" -lt 1 ] || [ "\$#" -gt 2 ]; then
-  echo "usage: indexer-backup-sudo-helper <backup/estimate|backup/run> [json-payload]" >&2
+if [ "\$#" -lt 2 ] || [ "\$#" -gt 3 ] || [ "\$1" != "backup-helper" ]; then
+  echo "usage: indexer-backup-sudo-helper backup-helper <backup/estimate|backup/run|backup/archive-sources|backup/archive-stream> [json-payload]" >&2
   exit 2
 fi
 
-action="\$1"
-payload="\${2:-{}}"
+action="\$2"
+payload="\${3:-{}}"
 case "\$action" in
-  backup/estimate|backup/run) ;;
+  backup/estimate|backup/run|backup/archive-sources|backup/archive-stream) ;;
   *)
     echo "unsupported backup helper action: \$action" >&2
     exit 2
@@ -54,11 +53,14 @@ chown root:root "$helper_path"
 chmod 0755 "$helper_path"
 
 tmp_sudoers="$(mktemp)"
-printf '%s ALL=(root) NOPASSWD: %s\n' "$backup_user" "$binary_path" > "$tmp_sudoers"
+printf '%s ALL=(root) NOPASSWD: %s\n' "$backup_user" "$helper_path" > "$tmp_sudoers"
 chmod 0440 "$tmp_sudoers"
 visudo -cf "$tmp_sudoers" >/dev/null
 install -o root -g root -m 0440 "$tmp_sudoers" "$sudoers_path"
 rm -f "$tmp_sudoers"
+
+# Replace the binary only after sudoers points at the fixed-action wrapper.
+install -o root -g root -m 0755 "$source_binary" "$binary_path"
 
 echo "installed $helper_path"
 echo "installed $binary_path"

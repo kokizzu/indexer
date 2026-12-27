@@ -2,6 +2,7 @@
 .PHONY: backup-sshfs-access-plan backup-sshfs-access-configure
 .PHONY: backup-sshfs-access-remount backup-sshfs-access-verify backup-sshfs-access-verify-user
 .PHONY: backup-sshfs-access-diagnose backup-sshfs-access-users backup-sshfs-access-test
+.PHONY: backup-archive-test
 .PHONY: backup-scheduler-test backup-scheduler-status backup-scheduler-runtime-status
 .PHONY: backup-scheduler-disable-plan backup-scheduler-disable backup-scheduler-config-test
 .PHONY: backup-scheduler-service-status-test
@@ -50,3 +51,7 @@ backup-scheduler-config-test:
 
 backup-scheduler-service-status-test:
 	python3 -I scripts/test_backup_scheduler_service_status.py
+
+backup-archive-test:
+	sh -n scripts/install-backup-sudoers.sh
+	go test ./domain ./presentation -run 'TestBackupArchive|TestStreamBackupArchive'

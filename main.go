@@ -111,9 +111,32 @@ func main() {
 		os.Exit(cli.Run(os.Args[2:]))
 	case "backup-helper":
 		if len(os.Args) < 3 {
-			log.Fatal("usage: indexer-backup-helper backup-helper <backup/estimate|backup/run> [json-payload]")
+			log.Fatal("usage: indexer-backup-helper backup-helper <backup/estimate|backup/run|backup/archive-sources|backup/archive-stream> [json-payload]")
 		}
 		action := os.Args[2]
+		switch action {
+		case domain.BackupArchiveSourcesAction:
+			manifest, rc := dom.BackupArchiveManifestResult()
+			if rc.HasError() {
+				log.Fatal("backup archive sources are unavailable")
+			}
+			if err := json.NewEncoder(os.Stdout).Encode(manifest); err != nil {
+				log.Fatal("backup archive manifest output failed")
+			}
+			return
+		case domain.BackupArchiveStreamAction:
+			if len(os.Args) != 4 {
+				log.Fatal("backup archive stream request is invalid")
+			}
+			var input domain.BackupArchiveStreamIn
+			if err := json.Unmarshal([]byte(os.Args[3]), &input); err != nil || len(input.SourceID) != 24 {
+				log.Fatal("backup archive stream request is invalid")
+			}
+			if err := dom.BackupArchiveStreamResult(input.SourceID, os.Stdout); err != nil {
+				log.Fatal("backup archive stream failed")
+			}
+			return
+		}
 		if action != domain.BackupEstimateAction && action != domain.BackupRunAction {
 			log.Fatalf("unsupported backup helper action %q", action)
 		}

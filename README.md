@@ -132,8 +132,9 @@ Frontend notes:
 - [x] Build the backup helper binary before sudo, as the normal user.
 - [x] Install the compiled backup helper binary under `/usr/local/lib/indexer/indexer-backup-helper`.
 - [x] Stop using `go run main.go backup-helper` inside the installed helper path.
-- [x] Make the web app sudo-run the compiled helper binary directly.
-- [x] Make the sudoers rule authorize the compiled helper binary path.
+- [x] Make the web app sudo-run only the fixed action wrapper, which executes the compiled helper binary.
+- [x] Restrict sudoers to the root-owned fixed-action wrapper; keep the compiled helper binary from being an unrestricted sudo command.
+- [x] Add loopback-only source-manifest and compressed archive-stream endpoints. The root helper accepts IDs derived from the current configured sources, applies the existing exclusions, writes a zstd-compressed tar stream to stdout, and never opens the backup destination.
 - [x] Capture sudo helper stderr/stdout in backup API errors.
 - [x] Detect stale installed helpers that still contain `go run`.
 - [x] Return clearer errors when the sudo helper binary is not installed.
@@ -171,6 +172,13 @@ make backup-sshfs-access-remount
 make backup-sshfs-access-verify
 make backup-sshfs-access-verify-user
 ```
+
+The loopback archive endpoints are the read side for Mastermind. They return
+source metadata and zstd streams only to a process connected over loopback; the
+helper reads configured sources and writes archive bytes to stdout. The paired
+Mastermind worker owns destination writes and latest-only retention. After
+changing the helper, refresh the installed wrapper and binary with `make
+install-backup-sudoers` before enabling this archive path.
 
 ## Configuration
 

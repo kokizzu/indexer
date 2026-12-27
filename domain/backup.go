@@ -738,7 +738,13 @@ func backupSudoPreflight() error {
 			}
 		}
 	}
-	for _, path := range []string{"/etc/sudo.conf", "/etc/sudoers", "/etc/sudoers.d/indexer-backup-helper"} {
+	for _, path := range []string{
+		"/etc/sudo.conf",
+		"/etc/sudoers",
+		"/etc/sudoers.d/indexer-backup-helper",
+		"/usr/local/sbin/indexer-backup-sudo-helper",
+		"/usr/local/lib/indexer/indexer-backup-helper",
+	} {
 		if err := backupRequireRootOwned(path); err != nil {
 			return err
 		}
@@ -747,9 +753,12 @@ func backupSudoPreflight() error {
 }
 
 func backupRequireRootOwned(path string) error {
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return fmt.Errorf("sudo preflight failed: %s: %v", path, err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("sudo preflight failed: %s is not a protected regular file", path)
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
@@ -793,17 +802,16 @@ func backupJSONError(raw []byte) string {
 }
 
 func backupSudoHelperBinaryPath() (string, error) {
-	const binary = "/usr/local/lib/indexer/indexer-backup-helper"
-	if info, err := os.Stat(binary); err == nil && !info.IsDir() {
-		return binary, nil
-	}
-	const installed = "/usr/local/sbin/indexer-backup-sudo-helper"
-	if info, err := os.Stat(installed); err == nil && !info.IsDir() {
-		body, readErr := os.ReadFile(installed)
+	const helper = "/usr/local/sbin/indexer-backup-sudo-helper"
+	if info, err := os.Lstat(helper); err == nil && info.Mode().IsRegular() {
+		body, readErr := os.ReadFile(helper)
 		if readErr == nil && strings.Contains(string(body), "go run") {
 			return "", errors.New("backup sudo helper is stale; run make install-backup-sudoers to install the compiled helper")
 		}
-		return "", errors.New("backup helper binary is not installed; run make install-backup-sudoers")
+		if readErr != nil {
+			return "", errors.New("backup sudo helper cannot be inspected")
+		}
+		return helper, nil
 	}
 	return "", errors.New("backup sudo helper is not installed; run make install-backup-sudoers")
 }
