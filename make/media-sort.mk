@@ -440,6 +440,17 @@ media-ops-sort-status:
 	curl --fail --silent --show-error "$(MEDIA_OPS_URL)/api/media-ops/progress$(if $(strip $(MEDIA_OPS_RUN_ID)),?runId=$(MEDIA_OPS_RUN_ID))"
 
 MEDIA_OPS_DB ?= state/media-sort/progress.sqlite
+# Detached season pairs: preview both exact trees before byte-verified cleanup.
+.PHONY: media-season-pair-plan media-season-pair-apply media-season-pair-test
+media-season-pair-plan:
+	python3 -B scripts/media-sort/season_pair.py plan
+
+media-season-pair-apply:
+	python3 -B scripts/media-sort/season_pair.py apply
+
+media-season-pair-test:
+	python3 -B scripts/media-sort/test_season_pair.py
+
 # Western series: inspect misplaced trees before any migration.
 .PHONY: media-western-merge-plan media-western-merge-test
 media-western-merge-plan:
