@@ -9,14 +9,8 @@ import sys
 import time
 
 from media_mount_guard import PinnedPaths, preflight
-from review_indexed_scope import member_number, norm, season_identity
+from review_indexed_scope import member_number, norm, season_identity, queue_coverage, stalled
 import sort_finished_qbt_current as sorter
-
-
-def stalled(item, now):
-    last = int(item.get("last_activity") or 0)
-    return (item.get("state") == "stalledDL" and 0 < last <= now - 7 * 86400
-            and item.get("progress", 1) < 1 and not item.get("dlspeed"))
 
 
 def split_title(path):
@@ -81,23 +75,10 @@ def inspect_season(scope, files, queue, folders, rows, now):
     if (known and recorded and known != recorded) or not max(seen) <= (total or max(seen)) <= 5000:
         return dict(state="total-review")
     gaps = set(range(1, (total or max(seen)) + 1)) - seen
-    queued, slow = set(), set()
-    for item in queue:
-        name = item["name"]
-        normalized = item.get("_key") or norm(name)
-        if not any(key in normalized for key in aliases):
-            continue
-        stem = Path(name).stem if Path(name).suffix.lower() in sorter.VIDEO_EXTENSIONS else name
-        ep = member_number(stem, season, aliases, ranges)
-        if ep is None:
-            explicit = sorter.parse_season_episode(name)
-            if explicit and explicit[0] != season and not sorter.global_anime_episode(name):
-                continue
-            return dict(state="queue-review", hash=item.get("hash"))
-        if ep in gaps:
-            queued.add(ep)
-            if stalled(item, now):
-                slow.add(ep)
+    coverage = queue_coverage(queue, season, aliases, ranges, gaps, now)
+    if coverage["state"] == "queue-review":
+        return coverage
+    queued, slow = coverage["queued"], coverage["stalled"]
     return dict(state="candidate" if gaps - queued else "covered" if total and not gaps else "pending",
                 total=total, known=known, owned=sorted(seen), queued=sorted(queued),
                 stalled=sorted(slow), missing=sorted(gaps - queued))

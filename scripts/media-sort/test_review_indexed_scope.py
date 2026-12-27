@@ -6,6 +6,19 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_post_move_gap_reasons_use_live_owners(self):
+        files = [Path("Show.S01E01.mkv")]
+        queue = [dict(name="Series.S01E02.mkv", state="downloading"),
+                 dict(name="Show.S01E03.mkv", state="stalledDL", last_activity=1, progress=.2)]
+        state, reason = review.episodes("Show, Series S01 [1of4Ew0]", files, lambda: queue)
+        self.assertEqual(state, "review")
+        self.assertIn("Unqueued: 4", reason)
+        self.assertIn("qB: 2,3", reason)
+        self.assertIn("stalled 7d: 3", reason)
+        queue.append(dict(name="Show Season 1 Complete"))
+        self.assertIn("ambiguous", review.episodes("Show, Series S01 [1of4Ew0]", files, lambda: queue)[1])
+        self.assertEqual(review.episodes("Show S01 [1Ew0]", files, self.fail)[0], "completed")
+
     def test_mixed_groups_use_the_folder_alias_not_the_release_tag(self):
         alias = "Shinja Zero no Megami-sama to Hajimeru Isekai Kouryaku"
         title = alias + ", Full Clearing Another World under a Goddess with Zero Believers S01 2026 [12Ew0]=check"

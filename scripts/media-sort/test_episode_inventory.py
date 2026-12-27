@@ -5,6 +5,17 @@ from episode_inventory import alias_index, inspect_season, stalled
 
 
 class InventoryTest(unittest.TestCase):
+    def test_stall_requires_every_copy_and_a_week_since_add(self):
+        scope = Path("/new/Show, Series S01 [1of2Ew0]")
+        slow = dict(name="Show.S01E02.mkv", state="stalledDL", last_activity=1, progress=.2)
+        for state in ("downloading", "uploading", "pausedDL", "metaDL"):
+            other = dict(name="Series.S01E02.mkv", state=state)
+            for queue in ([slow, other], [other, slow]):
+                result = inspect_season(scope, [Path("Show.S01E01.mkv")], queue, [], [], 700000)
+                self.assertEqual(result["stalled"], [])
+                self.assertEqual(result["missing"], [])
+        self.assertFalse(stalled(dict(slow, added_on=699999), 700000))
+
     def test_unmarked_folders_do_not_inherit_season_aliases(self):
         self.assertEqual(alias_index([dict(active="yes", mapping_type="alias_append", season="01")], None), {})
 

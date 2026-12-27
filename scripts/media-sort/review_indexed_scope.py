@@ -6,8 +6,10 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
 
 import media_integrity_gate as gate
+import sort_finished_qbt_current as sorter
 from media_mount_guard import PinnedPaths
 from sort_finished_qbt_current import GLOBAL_ANIME_EPISODE_NUMBERING, KNOWN_WESTERN_SEASON_TOTALS
 
@@ -62,7 +64,42 @@ def member_number(stem, season, aliases, ranges):
     return ep if season == 1 else None
 
 
-def episodes(title, files):
+def stalled(item, now):
+    last = int(item.get("last_activity") or 0)
+    return (item.get("state") == "stalledDL" and 0 < last <= now - 7 * 86400
+            and int(item.get("added_on") or 0) <= now - 7 * 86400
+            and item.get("progress", 1) < 1 and not item.get("dlspeed"))
+
+
+def queue_coverage(queue, season, aliases, ranges, gaps, now):
+    queued, protected = set(), set()
+    for item in queue:
+        name = item["name"]
+        normalized = item.get("_key") or norm(name)
+        if not any(key in normalized for key in aliases):
+            continue
+        stem = Path(name).stem if Path(name).suffix.lower() in sorter.VIDEO_EXTENSIONS else name
+        ep = member_number(stem, season, aliases, ranges)
+        if ep is None:
+            explicit = sorter.parse_season_episode(name)
+            if explicit and explicit[0] != season and not sorter.global_anime_episode(name):
+                continue
+            return dict(state="queue-review", hash=item.get("hash"))
+        if ep in gaps:
+            queued.add(ep)
+            if not stalled(item, now):
+                protected.add(ep)
+    return dict(state="checked", queued=queued, stalled=queued - protected)
+
+
+def live_queue():
+    rows = sorter.QbtClient().json("/api/v2/torrents/info")
+    if not isinstance(rows, list) or any(not isinstance(row, dict) or not row.get("name") for row in rows):
+        raise ValueError("Invalid qB ownership snapshot")
+    return rows
+
+
+def episodes(title, files, queue_reader=None):
     season = re.findall(r"(?i)\bS(\d{1,3})\b", title)
     if len(season) != 1:
         return "review", "No unique season; verify movie, special or series identity"
@@ -86,6 +123,17 @@ def episodes(title, files):
         return "review", "Episode outside season range; check absolute numbering"
     gaps = sorted(set(range(1, end + 1)) - seen)
     if gaps:
+        if queue_reader is not None:
+            coverage = queue_coverage(queue_reader(), number, aliases, ranges, set(gaps), time.time())
+            if coverage["state"] == "queue-review":
+                return "review", "qB batch or numbering ambiguous; verify manifest before gap recovery"
+            queued = coverage["queued"]
+
+            def display(values):
+                return ",".join(map(str, sorted(values)[:40])) + ("..." if len(values) > 40 else "") or "none"
+
+            return "review", (f"Unqueued: {display(set(gaps) - queued)}; qB: {display(queued)}; "
+                              f"stalled 7d: {display(coverage['stalled'])}; verify library aliases and total")
         return "review", "Possible gaps (verify aliases, total and qB): " + ",".join(map(str, gaps[:40]))
     if not total and not known:
         return "review", "Contiguous so far; authoritative total unknown"
@@ -154,7 +202,7 @@ def review(scope, lane):
             return "review", "No recognized videos; preserve existing inventory"
         files.sort()
         if lane == "episode-coverage":
-            result = episodes(scope.name, files)
+            result = episodes(scope.name, files, live_queue)
         elif lane == "english-subtitles":
             result = subtitles(scope, files)
         else:
