@@ -252,7 +252,7 @@ class HnimeQueueTests(unittest.TestCase):
         self.assertTrue(all("destination" in item["reason"] and "collid" in item["reason"]
                             for item in result["items"]))
 
-    def test_json_entry_point_keeps_regular_torrents_in_qb_after_move(self) -> None:
+    def test_json_entry_point_detaches_regular_torrents_after_verification(self) -> None:
         regular = self.torrent(
             name="Regular", digest="9" * 40,
             folder=self.legacy / "Regular",
@@ -262,9 +262,9 @@ class HnimeQueueTests(unittest.TestCase):
         item = self.json_plan([regular])["items"][0]
 
         self.assertEqual(item["state"], "pending")
-        self.assertFalse(item["payload"]["detach_after_move"])
+        self.assertTrue(item["payload"]["detach_after_move"])
 
-    def test_sukebei_tracker_wf_is_detached_but_nyaa_tracker_is_not(self) -> None:
+    def test_legacy_queue_distinguishes_detach_order_by_tracker(self) -> None:
         sukebei = self.torrent(
             name="Sukebei mirror", digest="8" * 40,
             folder=self.legacy / "Sukebei mirror",

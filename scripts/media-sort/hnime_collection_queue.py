@@ -985,7 +985,6 @@ def plan_json_snapshot(
             size_bytes = 0
         if size_bytes == 0:
             size_bytes = _manifest_size_bytes(manifest)
-        detach_after_move = is_sukebei_tracker(row.get("tracker"))
         payload = {
             "qbt_hash": prepared_item["qbt_hash"],
             "source_path": source_path,
@@ -994,7 +993,8 @@ def plan_json_snapshot(
             "manifest": manifest,
             "manifest_sha256": prepared_item["manifest_sha256"],
             "destinations": prepared_item["destinations"],
-            "detach_after_move": detach_after_move,
+            # The Indexer worker verifies every destination before detaching.
+            "detach_after_move": True,
         }
         results.append({
             "id": prepared_item["item_id"],
@@ -1674,7 +1674,6 @@ def _main(argv: list[str] | None = None) -> int:
                 raise ValueError("live HCollection planner requires exactly one legacy source root")
             client = sorter.QbtClient()
             snapshot = qbt_search_queue.inspect_hnime_collection(client, "HCollection", roots)
-            resolve_live_trackers(snapshot, client.json)
             result = plan_json_snapshot(
                 snapshot, canonical_root=args.canonical_root, legacy_roots=legacy,
                 mount_preflight=default_mount_preflight,
