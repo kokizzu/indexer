@@ -9,28 +9,88 @@ import sys
 
 import media_integrity_gate as gate
 from media_mount_guard import PinnedPaths
+from sort_finished_qbt_current import GLOBAL_ANIME_EPISODE_NUMBERING, KNOWN_WESTERN_SEASON_TOTALS
+
+
+def norm(text):
+    return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+
+def season_identity(title, season):
+    # Use exact names, not the sorter's substring hints: a spin-off can share the prefix.
+    aliases = {norm(s) for s in [title, *title.split(",")]} - {""}
+    totals = set()
+    ranges = []
+    for needle, display, mapping, total in GLOBAL_ANIME_EPISODE_NUMBERING:
+        keys = {norm(s) for s in [needle, display, *display.split(",")]}
+        if aliases & keys:
+            aliases.update(keys)
+            ranges.extend(mapping)
+            if total and any(row[2] == season for row in mapping):
+                totals.add(total)
+    for names, number, total in KNOWN_WESTERN_SEASON_TOTALS:
+        if number == season and aliases.intersection(names):
+            aliases.update(names)
+            totals.add(total)
+    return aliases, ranges, totals
+
+
+def member_number(stem, season, aliases, ranges):
+    stem = re.sub(r"^\[[^]]+\]\s*", "", stem)
+    explicit = re.fullmatch(r"(?i)(.+?)[ ._-]+S(\d{1,3})E(\d{1,4})(?:v\d+)?((?:[ ._\[].*)?)", stem)
+    if explicit:
+        name, number, ep, suffix = explicit.groups()
+        if int(number) != season or re.search(r"(?i)S\d+E\d+", suffix):
+            return None
+        if season == 1 and any(first <= int(ep) <= last and s != 1 for first, last, s, _ in ranges):
+            return None
+        if re.match(r"(?i)[ ._-]+(?:E?\d{1,3}\b|E\d+)", suffix):
+            return None
+        return int(ep) if norm(name) in aliases else None
+    plain = re.fullmatch(
+        r"(?i)(.+?)\s+[-–—]\s+(\d{1,4})(?:v\d+)?"
+        r"(?:\s*(?:\[(?:[a-f0-9]{8}|\d{3,4}p[^]]*)\]|\(\d{3,4}p\)))*", stem)
+    if not plain or norm(plain[1]) not in aliases:
+        return None
+    ep = int(plain[2])
+    if ranges:
+        mapped = {(s, ep - offset) for first, last, s, offset in ranges if first <= ep <= last}
+        if len(mapped) != 1:
+            return None
+        number, local = mapped.pop()
+        return local if number == season else None
+    return ep if season == 1 else None
 
 
 def episodes(title, files):
     season = re.findall(r"(?i)\bS(\d{1,3})\b", title)
     if len(season) != 1:
         return "review", "No unique season; verify movie, special or series identity"
+    number = int(season[0])
+    prefix = re.split(r"(?i)\bS\d{1,3}\b", title)[0].strip()
+    aliases, ranges, totals = season_identity(prefix, number)
+    if len(totals) > 1 or not files:
+        return "review", "Conflicting season totals or empty folder"
     seen = set()
     for file in files:
-        matches = re.findall(r"(?i)(?<![a-z0-9])S(\d+)E(\d+)(?:v\d+)?(?=$|[ _.\[])", file.stem)
-        if len(matches) != 1 or int(matches[0][0]) != int(season[0]) or re.search(
-                r"(?i)E\d+(?:v\d+)?(?:\.\d{1,2}\b|[ _.-]+(?:E?\d{1,3}\b|E\d+))", file.stem):
-            return "review", "Ambiguous numbering; check aliases and episode identity"
-        seen.add(int(matches[0][1]))
+        ep = member_number(file.stem, number, aliases, ranges)
+        if not ep:
+            return "review", f"Ambiguous title or numbering: {file.name}"
+        seen.add(ep)
     total = re.search(r"\[(?:[-,\d]+of)?(\d+)Ew", title)
-    end = int(total[1]) if total else max(seen)
+    known = next(iter(totals), None)
+    if known and total and int(total[1]) != known:
+        return "review", f"Recorded total conflicts with known season total {known}"
+    end = known or (int(total[1]) if total else max(seen))
     if not 1 <= min(seen) <= max(seen) <= end <= 5000:
         return "review", "Episode outside season range; check absolute numbering"
     gaps = sorted(set(range(1, end + 1)) - seen)
     if gaps:
         return "review", "Possible gaps (verify aliases, total and qB): " + ",".join(map(str, gaps[:40]))
-    if not total:
+    if not total and not known:
         return "review", "Contiguous so far; authoritative total unknown"
+    if known:
+        return "completed", f"Local numbering covers known season total {known}"
     return "completed", "Local numbering covers recorded total; not a release-count verification"
 
 

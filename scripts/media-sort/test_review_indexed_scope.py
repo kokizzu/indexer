@@ -6,6 +6,38 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_mixed_groups_use_the_folder_alias_not_the_release_tag(self):
+        alias = "Shinja Zero no Megami-sama to Hajimeru Isekai Kouryaku"
+        title = alias + ", Full Clearing Another World under a Goddess with Zero Believers S01 2026 [12Ew0]=check"
+        files = [Path(f"[ASW] {alias} - {n:02} [1080p HEVC][D30965EE].mkv") for n in range(1, 13)]
+        files[7] = Path(f"[SubsPlease] {alias} - 08v2 (480p) [CD4DA062].mkv")
+        self.assertEqual(review.episodes(title, files)[0], "completed")
+        self.assertIn("8", review.episodes(title, files[:7] + files[8:])[1])
+
+    def test_unrelated_and_ambiguous_files_never_prove_coverage(self):
+        for stem in ("Lanterns.S01E01", "Tougen.Anki.S01E01-02", "Tougen.Anki.S01E01E02",
+                     "Tougen.Anki.S01E01.5", "Tougen Anki - Omake - 01", "Tougen Anki - 01-02"):
+            with self.subTest(stem=stem):
+                self.assertEqual(review.episodes("Tougen Anki S01 [1Ew0]", [Path(stem + ".mkv")])[0], "review")
+        self.assertEqual(review.episodes("Link Click S03 [1Ew0]", [Path("[SubsPlease] Link Click - 01.mkv")])[0], "review")
+
+    def test_non_latin_titles_do_not_collapse_to_the_same_year(self):
+        title = "未来 2026 S01 [1Ew0]"
+        self.assertEqual(review.episodes(title, [Path("昨日.2026.S01E01.mkv")])[0], "review")
+        self.assertEqual(review.episodes(title, [Path("未来.2026.S01E01.mkv")])[0], "completed")
+
+    def test_absolute_s01_mislabel_and_ambiguous_extra(self):
+        label = "Black Clover S01 [183Ew0]"
+        self.assertIn("Ambiguous", review.episodes(label, [Path("Black.Clover.S01E183.mkv")])[1])
+        self.assertEqual(review.episodes("Example S01 [1Ew0]", [Path("Example - 01 (Omake).mkv")])[0], "review")
+
+    def test_absolute_numbers_and_conflicting_total(self):
+        files = [Path(f"[SubsPlease] Tensei Kizoku - {n}.mkv") for n in range(25, 37)]
+        self.assertEqual(review.episodes("Tensei Kizoku S03 [12of_w0]", files)[0], "completed")
+        self.assertEqual(review.episodes("Tensei Kizoku S01 [12Ew0]", files)[0], "review")
+        files = [Path(f"Superman.and.Lois.S01E{n:02}.mkv") for n in range(1, 15)]
+        self.assertIn("15", review.episodes("Superman & Lois S01 [14Ew0]", files)[1])
+
     def test_gap_is_not_an_episode_count_or_download_authorization(self):
         files = [Path(f"Example.S02E{ep:02}.mkv") for ep in (2, 2, 4)]
         state, detail = review.episodes("Example S02 [2-2,4of5Ew0]", files)
