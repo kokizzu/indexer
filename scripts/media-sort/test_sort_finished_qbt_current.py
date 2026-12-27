@@ -8,9 +8,12 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import statistics
 import sys
 import tempfile
+import time
 import zlib
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 
@@ -121,8 +124,81 @@ def test_previous_as_batch_results_through_full_planner() -> None:
                     if release == row["qbt_name"]
                 )
                 assert str(anime_final / previous_bad) in row["merge_sources"], row
+            replay_planner_mix(infos, manifests, source_by_hash, rows)
         finally:
+            MODULE.reset_library_index()
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+
+
+def replay_planner_mix(batches, manifests, sources, expected):
+    """Reproduce the 354 reserved / 2 unresolved / 4 routed workload without a live client."""
+    infos = list(batches)
+    for n in range(4, 360):
+        name = f"Reserved Item {n}" if n >= 6 else f"Unresolved {n}"
+        infos.append(dict(hash=f"{n+1:040x}", name=name, progress=1, amount_left=0,
+                          category="Hnime" if n >= 6 else "", size=1))
+
+    client = object.__new__(MODULE.QbtClient)
+    client._files_cache = {}
+
+    def manifest(endpoint, values):
+        assert endpoint == "/api/v2/torrents/files"
+        key = values["hash"]
+        assert int(key, 16) <= 6, "reserved manifest requested"
+        return manifests.get(key, [])
+
+    client.json = manifest
+    root = MODULE.ANIME_FINAL
+    entries = [dict(path=str(p), dir=str(p.parent), base=p.name, root=str(root), is_dir=1,
+                    modifiedAt=p.stat().st_mtime_ns // 1_000_000) for p in [root, *root.iterdir()]]
+    for n in range(1000):
+        name = f"Unrelated Show {n} S01 [12Ew0]"
+        entries.append(dict(path=str(root / name), dir=str(root), base=name, root=str(root), is_dir=1))
+    responses = []
+
+    def snapshot(request, timeout):
+        hints = json.loads(request.data)["titleHints"]
+        assert hints and not any("reserved" in hint for hint in hints)
+        matches = [e for e in entries if e["path"] == str(root)
+                   or any(h in MODULE.norm(e["base"]) for h in hints)] if scoped else entries
+        responses.append(len(matches))
+        body = {"entries": matches}
+        if scoped:
+            body["titleScoped"] = True
+        return io.BytesIO(json.dumps(body).encode())
+
+    def decisions(rows):
+        assert len(rows) == len({row["hash"] for row in rows}) == 360
+        assert sum(row["status"] == "apply" for row in rows) == 4
+        assert sum("reserved" in row["reason"] for row in rows) == 354
+        return {row["hash"]: row for row in rows}
+
+    def source(client, info):
+        assert info.get("category") != "Hnime"
+        return sources.get(info["hash"])
+
+    timings = {False: [], True: []}
+    baseline = None
+    with patch.object(MODULE, "source_for", source), patch.object(MODULE, "write_rows") as save, \
+            patch.dict(os.environ, MEDIA_OPS_URL="http://fixture.invalid"), \
+            patch.object(MODULE, "urlopen", snapshot), redirect_stdout(io.StringIO()):
+        for scoped in (False, True, True, False, False, True):
+            responses.clear()
+            start = time.perf_counter()
+            rows = MODULE.build_plan_stream(client, infos) if scoped else MODULE.build_plan(client, infos)
+            timings[scoped].append(time.perf_counter() - start)
+            assert 4 <= client._files_calls <= 6
+            assert responses == ([5] if scoped else [1005]), responses
+            if scoped:
+                assert save.call_args.args[1] == rows
+            result = decisions(rows)
+            if baseline is None:
+                baseline = result
+            assert result == baseline
+    for row in expected:
+        assert baseline[row["hash"]]["destination_dir"] == row["destination_dir"]
+    print(f"PLANNER_REPLAY items=360 repeats=3 batch_median_s={statistics.median(timings[False]):.4f} "
+          f"stream_median_s={statistics.median(timings[True]):.4f} identical=360")
 
 
 def test_qbt_move_detaches_before_cleanup_sidecars() -> None:
