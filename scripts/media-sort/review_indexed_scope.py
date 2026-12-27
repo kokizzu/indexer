@@ -128,6 +128,11 @@ def check_segment_order(title, season, files, totals):
 def member_number(stem, season, aliases, ranges):
     stem = re.sub(r"^\[[^]]+\]\s*", "", stem)
     if season == 2 and "12saichicchanamunenotokimeki" in aliases:
+        # The OAV and season one also have an Episode.07 release.
+        tv = re.fullmatch(r"(?i)\.?12-Sai\.Chicchana\.Mune\.no\.Tokimeki\.S2\.Episode\."
+                          r"(\d{2})\.\[\d+x\d+\]\.\[[0-9a-f]{8}\]", stem)
+        if tv:
+            return int(tv[1])
         release = re.fullmatch(r"(?i)12-sai\.: Chicchana Mune no Tokimeki 2nd Season - "
                                r"(\d{2})(?:v\d+)? \[720p\]\[AAC\]", stem)
         if release:

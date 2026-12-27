@@ -15,6 +15,16 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_chicchana_second_season_excludes_ova_and_first_season(self):
+        name = "[Doremi].12-Sai.Chicchana.Mune.no.Tokimeki.S2.Episode.07.[1280x720].[C6D5156A].mkv"
+        rows = [release(name.replace(".S2.", ".OAV."), size=10),
+                release(name.replace(".S2.", "."), size=20), release(name, "c", seeds=3)]
+        aliases = {"12sai", "chicchanamunenotokimeki", "12saichicchanamunenotokimeki"}
+        self.assertIsNone(select(rows[:2], [], 2, 7, aliases, []))
+        self.assertEqual(select(rows, [], 2, 7, aliases, [])["index"], 2)
+        self.assertIsNone(select(rows, [dict(name=name, hash="d"*40)], 2, 7, aliases, []))
+        self.assertIsNone(select(rows, [], 1, 7, aliases, []))
+
     def test_subsplease_batch_hint_requires_matching_members(self):
         from unittest.mock import Mock
         client = Mock()
