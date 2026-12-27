@@ -249,6 +249,8 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("futurama", 14): 10,  # https://www.tvmaze.com/seasons/191017/futurama-season-14
+    ("grimsburg", 3): 13,  # https://thetvdb.com/series/grimsburg/seasons/official/3
     ("bking", 1): 18,  # https://www.tvmaze.com/shows/90635/bking
     ("bladesoftheguardians", 2): 8,  # https://www.youtube.com/watch?v=KWkRc-scN8g
     ("terrorman", 1): 8,  # https://thetvdb.com/series/tereomaen/seasons/official/1

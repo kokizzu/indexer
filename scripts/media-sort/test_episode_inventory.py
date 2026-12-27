@@ -6,6 +6,23 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_cartoon_coverage_in_western_staging(self):
+        for name, season, last, other, missing in (
+            ("Futurama", 14, 9, 10, []),
+            ("Grimsburg", 3, 11, 1, [12, 13]),
+        ):
+            title = f"{name} S{season:02}"
+            scope = Path(f"/anime/{title} 2026 [10of_w0]")
+            alias = Path(f"/western/{title} [{other}-{other}of_w0]")
+            prefix = f"{name}.S{season:02}E"
+            files = [scope / f"{prefix}{i:02}.720p.mkv" for i in range(1, last + 1)]
+            other_files = [alias / f"{prefix}{other:02}.1080p.mkv"]
+            result = inspect_season(scope, files, [], [alias], [], 0,
+                                    video_reader={alias: other_files}.get)
+            self.assertEqual(result["state"], "overlap")
+            self.assertEqual(result["coverage"]["unseen"], missing)
+            self.assertEqual(result["coverage"]["folders"][str(alias)], [other])
+
     def test_overlap_evidence_is_not_a_download_or_merge_decision(self):
         old = Path("/final/B King S01 [12Ew0]")
         new = Path("/new/B King S01 [13-18of_w0]")
