@@ -6,6 +6,29 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_overlap_evidence_is_not_a_download_or_merge_decision(self):
+        old = Path("/final/B King S01 [12Ew0]")
+        new = Path("/new/B King S01 [13-18of_w0]")
+        files = [new / f"B.King.S01E{i:02}.mkv" for i in range(13, 19)]
+        previous = [old / f"B.King.S01E{i:02}.mkv" for i in range(1, 13)]
+
+        def inspect():
+            return inspect_season(new, files, [], [old], [], 0, video_reader={old: previous}.get)
+
+        files.append(new / "B.King.S01E13.720p.mkv")
+        self.assertEqual(inspect()["coverage"]["repeated"], [13])
+        previous.pop()
+        result = inspect()
+        self.assertEqual(result["state"], "overlap")
+        self.assertNotIn("missing", result)
+        self.assertEqual(result["coverage"]["unseen"], [12])
+        self.assertEqual(result["coverage"]["folders"][str(new)], list(range(13, 19)))
+        for bad in ("Other.S01E12.mkv", "B.King.S02E12.mkv", "B.King.S01E19.mkv",
+                    "extras/B.King.S01E12.mkv"):
+            previous.append(old / bad)
+            self.assertNotIn("coverage", inspect())
+            previous.pop()
+
     def test_split_seasons_need_the_union_not_another_download(self):
         for title, season, first, last, old in (
             ("B King", 1, 13, 18, "B King S01 [12Ew0]"),

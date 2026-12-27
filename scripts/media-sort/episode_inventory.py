@@ -15,7 +15,28 @@ from review_indexed_scope import (NAMED_TOTALS, alias_index, check_segment_order
 import sort_finished_qbt_current as sorter
 
 
-def inspect_season(scope, files, queue, folders, rows, now):
+def indexed_files(path):
+    return [Path(row["path"]) for row in sorter.indexed_videos(path)]
+
+
+def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges, total):
+    # Describe indexed numbers only. Neither edition equivalence nor playback is implied.
+    counts = Counter()
+    folders = {}
+    for path in [scope, *map(Path, others)]:
+        members = files if path == scope else video_reader(path)
+        if not members or any(file.parent != path for file in members):
+            return None
+        numbers = [member_number(file.stem, season, aliases, ranges) for file in members]
+        if any(not number or number > total for number in numbers):
+            return None
+        folders[str(path)] = sorted(set(numbers))
+        counts.update(numbers)
+    return dict(total=total, folders=folders, unseen=sorted(set(range(1, total + 1)) - counts.keys()),
+                repeated=sorted(n for n, count in counts.items() if count > 1))
+
+
+def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=indexed_files):
     title, season = split_title(scope)
     named = season is None and norm(title) in NAMED_TOTALS
     if not files or (not season and not named):
@@ -32,7 +53,13 @@ def inspect_season(scope, files, queue, folders, rows, now):
     expand_aliases(aliases, lookup)
     others = season_overlaps(scope, season, aliases | trailing_aliases(scope), folders)
     if others:
-        return dict(state="overlap", others=sorted(others))
+        result = dict(state="overlap", others=sorted(others))
+        if season and totals:
+            coverage = overlap_coverage(scope, files, result["others"], video_reader, season,
+                                        aliases, ranges, next(iter(totals)))
+            if coverage:
+                result["coverage"] = coverage
+        return result
     seen = {member_number(file.stem, season, aliases, ranges) for file in files}
     if None in seen or 0 in seen:
         return dict(state="numbering-review")
@@ -63,7 +90,7 @@ def report_rows(results, focus=""):
         return {p: r for p, r in results.items() if focus.casefold() in p.casefold()}
     # A folder marker alone is not evidence of a released, unowned episode.
     return {p: r for p, r in results.items()
-            if r["state"] in ("covered", "total-review") or r.get("stalled")
+            if r["state"] in ("covered", "total-review") or r.get("stalled") or r.get("coverage")
             or (r["state"] == "candidate" and r.get("known") and r.get("missing"))}
 
 
@@ -91,7 +118,7 @@ def main():
         for path in paths:
             if path.parent not in roots:
                 continue
-            files = [Path(row["path"]) for row in sorter.indexed_videos(path)]
+            files = indexed_files(path)
             if any(file.parent != path for file in files):
                 results[str(path)] = dict(state="nested-review")
             else:
