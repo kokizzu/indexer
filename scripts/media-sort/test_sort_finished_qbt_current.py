@@ -1000,12 +1000,34 @@ def main() -> None:
         "[SubsPlease] Black Clover - 181 (480p) [hash].mkv"
     )
     assert black_clover_181 is not None
-    assert black_clover_181[2:] == (2, 11, 12)
+    assert black_clover_181[2:] == (2, 11, None)
     black_clover_182 = MODULE.global_anime_episode(
         "[SubsPlease] Black Clover - 182 (480p) [hash].mkv"
     )
     assert black_clover_182 is not None
-    assert black_clover_182[2:] == (2, 12, 12)
+    assert black_clover_182[2:] == (2, 12, None)
+    with tempfile.TemporaryDirectory() as tmp:
+        final = Path(tmp) / "_as"
+        staging = Path(tmp) / "_as-new"
+        staging.mkdir()
+        season = final / "Black Clover S02 2026 [12Ew0]=check"
+        season.mkdir(parents=True)
+        for number in range(171, 183):
+            (season / f"[SubsPlease] Black Clover - {number} (480p).mkv").touch()
+        roots = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = final, staging
+        try:
+            for name in (
+                "[SubsPlease] Black Clover - 183 (480p) [A87443EA].mkv",
+                "[Judas] Black Clover - S02E13.mkv",
+            ):
+                rule = MODULE.rule_for(None, {"name": name}, staging / name)
+                assert rule and (rule.season, rule.episode, rule.total) == (2, 13, None), rule
+                target, _, old, existing, merges = MODULE.destination_for(rule)
+                assert old == season and existing == set(range(1, 13)) and not merges
+                assert target == staging / "Black Clover S02 2026 [13of_w0]=check", target
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = roots
 
     uncle_ep12 = MODULE.global_anime_episode(
         "[SubsPlease] Ojisan wa Kawaii Mono ga Osuki. - 12 (480p) [954EEFAB].mkv"

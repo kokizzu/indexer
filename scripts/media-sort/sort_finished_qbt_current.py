@@ -124,8 +124,8 @@ GLOBAL_ANIME_EPISODE_NUMBERING = (
     (
         "black clover",
         "Black Clover",
-        ((171, 182, 2, 170),),
-        12,
+        ((171, 183, 2, 170),),
+        None,  # 183 confirms S02E13, not the season finale.
     ),
     (
         "tensei kizoku",
@@ -780,7 +780,7 @@ def loose_episode(name: str) -> tuple[int, int] | None:
     return None
 
 
-def global_anime_episode(name: str) -> tuple[str, tuple[str, ...], int, int, int] | None:
+def global_anime_episode(name: str) -> tuple[str, tuple[str, ...], int, int, int | None] | None:
     """Map a known anime's absolute release number to its season-local episode."""
     loose = loose_episode(name)
     parsed = parse_season_episode(name)
@@ -1951,6 +1951,13 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
                 total=6,
             )
 
+    if parsed and parsed[0] == 2 and re.match(
+        r"^(?:\[[^\]]+\]\s*)?Black[ ._-]+Clover[ ._-]+S0*2E\d+", name, re.I
+    ):
+        display, aliases = known_anime_aliases("Black Clover")
+        return Rule("black_clover_s02", "anime_episode", ANIME_STAGING,
+                    display, aliases, 2, parsed[1])
+
     mapped_global = global_anime_episode(name) or global_anime_episode(source.name)
     if mapped_global is not None and (
         parsed is None
@@ -1983,7 +1990,10 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
                 title_keys = {norm(needle), norm(canonical), *(norm(alias) for alias in aliases)}
                 if not any(key and key in normalized for key in title_keys):
                     continue
-                first_season_end = max(last for _, last, season, _ in ranges if season == 1)
+                first_season_end = max(
+                    (last for _, last, season, _ in ranges if season == 1),
+                    default=ranges[0][0] - 1,
+                )
                 if parsed[1] > first_season_end:
                     return None
 
@@ -3743,6 +3753,9 @@ def destination_for(
     total, watch_state, suffix = folder_marker_metadata(old.name) if old else (None, "w0", "")
     if rule.total is not None:
         total = rule.total
+    elif rule.kind == "anime_episode" and total is not None and rule.episode > total:
+        # A new episode invalidates an older folder's completion claim.
+        total = None
     anime_complete = (
         rule.kind == "anime_episode"
         and total is not None
