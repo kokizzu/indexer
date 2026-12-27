@@ -1,3 +1,4 @@
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -6,6 +7,24 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_extras_preserve_review_without_hiding_main_subtitle_results(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(review, "PinnedPaths") as pins:
+            scope = Path(temp).resolve() / "Season [1Ew0]=unc"
+            scope.mkdir()
+            (scope / "Extras").mkdir()
+            video = scope / "S01E01.mkv"
+            video.touch()
+            pins.return_value.__enter__.return_value.resolve.return_value = scope
+            with patch.object(review, "subtitles", return_value=("completed", "English found")) as check:
+                self.assertEqual(review.review(scope, "english-subtitles"),
+                                 ("review", "Main videos (1): English found; Extras not checked"))
+                check.assert_called_once_with(scope, [video])
+                self.assertEqual(review.review(scope, "episode-coverage")[0], "review")
+                (scope / "Extras").rename(scope / "Other")
+                (scope / "Extras").symlink_to(scope / "Other")
+                self.assertEqual(review.review(scope, "english-subtitles")[0], "review")
+                self.assertEqual(check.call_count, 1)
+
     def test_subtitle_check_accepts_only_direct_batch_under_marked_title(self):
         batch = Path("/library/Zan S03 [13Ew0]/[gg] Zan - 01-13 Batch")
         with patch.object(review, "PinnedPaths", side_effect=RuntimeError("pin")) as pin:

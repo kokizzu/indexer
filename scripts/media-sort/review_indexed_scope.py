@@ -430,8 +430,14 @@ def review(scope, lane, *, on_gaps=None, queue_reader=None):
             return "review", "Unexpected scope alias"
         before = path.stat()
         files = []
+        skipped_extras = False
         for item in path.iterdir():
-            if item.is_symlink() or not item.is_file() or item.stat().st_dev != before.st_dev:
+            if item.is_symlink() or item.stat().st_dev != before.st_dev:
+                return "review", "Nested or non-regular content; check scope"
+            if lane == "english-subtitles" and item.name == "Extras" and item.is_dir():
+                skipped_extras = True
+                continue
+            if not item.is_file():
                 return "review", "Nested or non-regular content; check scope"
             if item.suffix.lower() in {".mkv", ".mp4", ".avi", ".m4v", ".webm", ".mov", ".ts", ".wmv"}:
                 files.append(item)
@@ -442,6 +448,8 @@ def review(scope, lane, *, on_gaps=None, queue_reader=None):
             result = episodes(scope.name, files, queue_reader or live_queue, scope, on_gaps=on_gaps)
         elif lane == "english-subtitles":
             result = subtitles(scope, files)
+            if skipped_extras:
+                result = "review", f"Main videos ({len(files)}): {result[1]}; Extras not checked"
         else:
             raise ValueError("Unknown lane")
         pins.recheck()
