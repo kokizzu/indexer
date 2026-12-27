@@ -7,6 +7,24 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_edition_probe_reuses_receipt_without_decoding(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(review, "PinnedPaths") as pins:
+            video = Path(temp).resolve() / "[Group] Title S01E01.mkv"
+            video.touch()
+            pins.return_value.__enter__.return_value.resolve.return_value = video
+            data = {"format": {"duration": "1420"}, "streams": [{"codec_type": "video"}]}
+            with patch.object(review, "cached_probe", return_value=data), patch.object(review.subprocess, "run") as run:
+                evidence = review.edition_probe(video)
+                self.assertEqual(evidence["duration"], "1420")
+                self.assertEqual(evidence["source"], "receipt")
+                run.assert_not_called()
+            with patch.object(review, "cached_probe", return_value=None), patch.object(review.subprocess, "run") as run:
+                run.return_value.stdout = review.json.dumps(data)
+                self.assertEqual(review.edition_probe(video)["source"], "ffprobe")
+                self.assertEqual(run.call_args.args[0][0], "ffprobe")
+                self.assertIn("-show_format", run.call_args.args[0])
+            self.assertEqual(pins.return_value.__enter__.return_value.recheck.call_count, 2)
+
     def test_legacy_overlap_aliases_reach_scoped_query(self):
         cases = [
             ("003 - Seven Mortal Sins S01 [3-3of_w0]", "Sin Nanatsu no Taizai, Seven Mortal Sins S01 2017 [12E+1SPw0]", "sevenmortalsins"),

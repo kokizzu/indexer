@@ -55,6 +55,10 @@ media-sort-integrity-gate-test:
 	python3 -B scripts/media-sort/test_media_integrity_gate.py
 
 MEDIA_AUDIT_FILE ?=
+.PHONY: media-sort-edition-probe
+media-sort-edition-probe:
+	MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -B scripts/media-sort/review_indexed_scope.py edition-probe
+
 media-sort-integrity-inspect:
 	@test -n "$(MEDIA_AUDIT_FILE)" || { printf '%s\n' 'Set MEDIA_AUDIT_FILE to an absolute media path'; exit 2; }
 	MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -u scripts/media-sort/media_integrity_gate.py inspect "$(MEDIA_AUDIT_FILE)"

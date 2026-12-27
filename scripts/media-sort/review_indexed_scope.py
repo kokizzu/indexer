@@ -637,20 +637,40 @@ def cached_probe(original, info):
     return None
 
 
-def tracks(original, file):
+def probe_metadata(original, file):
     before = file.stat()
     metadata = cached_probe(original, before)
+    cached = metadata is not None
     if metadata is None:
         with file.open("rb") as stream:
             fd = stream.fileno()
             result = subprocess.run(
                 ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_streams",
-                 "-of", "json", f"/proc/self/fd/{fd}"],
+                 "-show_format", "-of", "json", f"/proc/self/fd/{fd}"],
                 capture_output=True, check=True, timeout=20, pass_fds=(fd,))
             metadata = json.loads(result.stdout)
     if gate.stat_identity(original, before) != gate.stat_identity(original, file.stat()):
         raise ValueError("File changed during check")
+    return metadata, cached
+
+
+def tracks(original, file):
+    metadata, _ = probe_metadata(original, file)
     return gate.subtitle_stream_summary(metadata)["english_subtitle_streams"]
+
+
+def edition_probe(original):
+    """Collect comparison evidence only; never issue a playback or cut verdict."""
+    if not original.is_absolute() or ".." in original.parts:
+        raise ValueError("Expected absolute media file")
+    with PinnedPaths([original]) as pins:
+        file = pins.resolve(original)
+        if file.resolve(strict=True) != original or not file.is_file():
+            raise ValueError("Expected regular media file without aliases")
+        metadata, cached = probe_metadata(original, file)
+        pins.recheck()
+    return {"path": str(original), "source": "receipt" if cached else "ffprobe",
+            **gate.receipt_stream_summary(metadata)}
 
 
 def subtitles(scope, files):
@@ -720,4 +740,7 @@ def run_followup(on_gaps=None):
 
 
 if __name__ == "__main__":
-    run_followup()
+    if sys.argv[1:] == ["edition-probe"]:
+        print(json.dumps(edition_probe(Path(os.environ["MEDIA_AUDIT_FILE"]))))
+    else:
+        run_followup()
