@@ -7,6 +7,24 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_yuusanchi_double_episodes_count_both_in_library_and_queue(self):
+        folder = Path("Yuusanchi! from Yuuhachi, Welcome to Yu-hachi's House! S01 2026 [16of_w0]")
+
+        def pair(token):
+            return folder / f"Yuusanchi.from.Yuuhachi.S01E{token}.1080p.ADN.WEB-DL.JPN.AAC2.0.H.264.MSubs-ToonsHub.mkv"
+
+        files = [pair("01-02"), pair("05-E06")]
+        queue = [{"name": pair("03-04").name}]
+        result = inspect_season(folder, files, queue, [], [], 0)
+        self.assertEqual(result["owned"], [1, 2, 5, 6])
+        self.assertEqual(result["queued"], [3, 4])
+        self.assertEqual(result["missing"], [])
+        self.assertIn("qB: 3,4;", episodes(folder.name, files, lambda: queue)[1])
+        self.assertEqual(episodes(folder.name, files + [pair("03-04")])[0], "review")
+        for invalid in ("00-01", "01-03", "04-E03", "02-03"):
+            self.assertEqual(inspect_season(folder, [pair(invalid)], [], [], [], 0)["state"],
+                             "numbering-review")
+
     def test_alice_gear_year_alias_and_episode_zero(self):
         title = "Alice Gear Aegis Expansion"
         scope = Path(title + " S01 [0-3of_w0]")

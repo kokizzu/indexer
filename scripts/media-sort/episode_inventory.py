@@ -10,7 +10,7 @@ import time
 
 from media_mount_guard import PinnedPaths, preflight
 from review_indexed_scope import (NAMED_TOTALS, alias_index, check_segment_order, expand_aliases, folder_index,
-                                  member_number, norm, regular_files, season_identity,
+                                  member_numbers, norm, regular_files, season_identity,
                                   queue_coverage, season_overlaps, split_title, stalled, trailing_aliases)
 import sort_finished_qbt_current as sorter
 
@@ -44,7 +44,7 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
             ):
                 numbers.extend((1, 2))
             else:
-                numbers.append(member_number(file.stem, season, aliases, ranges))
+                numbers.extend(member_numbers(file.stem, season, aliases, ranges))
         if any(not number or number > total for number in numbers):
             return None
         folders[str(path)] = sorted(set(numbers))
@@ -80,7 +80,7 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
             if coverage:
                 result["coverage"] = coverage
         return result
-    counts = Counter(member_number(file.stem, season, aliases, ranges) for file in files)
+    counts = Counter(n for file in files for n in member_numbers(file.stem, season, aliases, ranges))
     seen = counts.keys()
     if None in seen or 0 in seen:
         return dict(state="numbering-review")

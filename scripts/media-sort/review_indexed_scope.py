@@ -224,6 +224,17 @@ def member_number(stem, season, aliases, ranges):
     return ep if season == 1 or (season is None and norm(plain[1]) in NAMED_TOTALS) else None
 
 
+def member_numbers(stem, season, aliases, ranges):
+    # ADN packages two consecutive shorts together, with or without the second E.
+    if season == 1 and "yuusanchifromyuuhachi" in aliases:
+        pair = re.fullmatch(r"(?i)Yuusanchi\.from\.Yuuhachi\.S01E(\d{2})-E?(\d{2})"
+                            r"\.1080p\.ADN\.WEB-DL\.JPN\.AAC2\.0\.H\.264\.MSubs-ToonsHub", stem)
+        if pair:
+            first, last = map(int, pair.groups())
+            return (first, last) if first % 2 and last == first + 1 else (None,)
+    return (member_number(stem, season, aliases, ranges),)
+
+
 def stalled(item, now):
     last = int(item.get("last_activity") or 0)
     return (item.get("state") == "stalledDL" and 0 < last <= now - 7 * 86400
@@ -242,16 +253,16 @@ def queue_coverage(queue, season, aliases, ranges, gaps, now):
                 r"(?i)^(?:\[[^\]]+\]\s*)?A3!?\s*-\s*Season Spring (?:and|&) Summer\s*-\s*\d", name):
             continue
         stem = Path(name).stem if Path(name).suffix.lower() in sorter.VIDEO_EXTENSIONS else name
-        ep = member_number(stem, season, aliases, ranges)
-        if ep is None:
+        numbers = member_numbers(stem, season, aliases, ranges)
+        if None in numbers:
             explicit = sorter.parse_season_episode(name)
             if explicit and explicit[0] != season and not sorter.global_anime_episode(name):
                 continue
             return dict(state="queue-review", hash=item.get("hash"))
-        if ep in gaps:
-            queued.add(ep)
-            if not stalled(item, now):
-                protected.add(ep)
+        matched = gaps.intersection(numbers)
+        queued.update(matched)
+        if matched and not stalled(item, now):
+            protected.update(matched)
     return dict(state="checked", queued=queued, stalled=queued - protected)
 
 
@@ -556,10 +567,10 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
             return "review", f"Possible season overlap ({len(others)}); verify editions: {min(others)}"
     seen = set()
     for file in files:
-        ep = member_number(file.stem, number, aliases, ranges)
-        if not ep:
+        numbers = member_numbers(file.stem, number, aliases, ranges)
+        if not all(numbers):
             return "review", f"Ambiguous title or numbering: {file.name}"
-        seen.add(ep)
+        seen.update(numbers)
     total = re.search(r"\[(?:[-,\d]+of)?(\d+)Ew", title)
     known = next(iter(totals), None)
     if known and total and int(total[1]) != known:
