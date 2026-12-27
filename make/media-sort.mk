@@ -184,6 +184,10 @@ media-sort-sorter-flatten-mixed-selected:
 	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -u scripts/media-sort/sort_finished_qbt_current.py flatten-mixed-selected
 
 QBT_SORT_HASH ?=
+.PHONY: media-sort-sorter-inspect-plan
+media-sort-sorter-inspect-plan:
+	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" python3 -B scripts/media-sort/sort_finished_qbt_current.py inspect-plan "$$QBT_SORT_HASH"
+
 media-sort-sorter-inspect-hash:
 	@test -n "$(QBT_SORT_HASH)" || { printf '%s\n' 'Set QBT_SORT_HASH to a torrent hash'; exit 2; }
 	python3 -u scripts/media-sort/sort_finished_qbt_current.py inspect-hash "$(QBT_SORT_HASH)"

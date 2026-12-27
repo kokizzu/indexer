@@ -924,6 +924,11 @@ def main() -> None:
             {"hash": "b" * 40, "result": "moved", "detail": "verified"},
         ]
         MODULE.write_results(results, result_rows)
+        preview = io.StringIO()
+        with patch.object(MODULE, "PLAN", plan), patch.object(MODULE, "RESULTS", results), \
+                patch.object(sys, "stdout", preview), patch.object(MODULE, "QbtClient", side_effect=AssertionError):
+            assert MODULE.main(["sorter", "inspect-plan", "A" * 40]) == 0
+            assert json.loads(preview.getvalue()) == rows
         assert MODULE.result_rows_for_hash(results, "a" * 40) == [result_rows[0]]
         assert MODULE.result_rows_for_hash(results, "c" * 40) == []
         failed_rows = [

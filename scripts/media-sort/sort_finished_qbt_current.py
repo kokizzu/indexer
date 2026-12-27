@@ -4882,10 +4882,12 @@ def read_rows(path: Path) -> list[dict[str, str]]:
 
 
 def result_rows_for_hash(path: Path, torrent_hash: str) -> list[dict[str, str]]:
-    if not has_state(path):
+    try:
+        rows = read_rows(path)
+    except FileNotFoundError:
         return []
     wanted = torrent_hash.strip().lower()
-    return [row for row in read_rows(path) if row.get("hash", "").lower() == wanted]
+    return [row for row in rows if row.get("hash", "").lower() == wanted]
 
 
 def failed_result_rows(path: Path) -> list[dict[str, str]]:
@@ -6958,10 +6960,14 @@ def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[1] == "inspect-errors":
         print(json.dumps(failed_result_rows(RESULTS), ensure_ascii=False, indent=2))
         return 0
-    if len(argv) == 3 and argv[1] == "inspect-results":
-        matches = result_rows_for_hash(RESULTS, argv[2])
+    if len(argv) == 3 and argv[1] in ("inspect-plan", "inspect-results"):
+        plan = argv[1] == "inspect-plan"
+        if plan and not re.fullmatch(r"[a-fA-F0-9]{40}", argv[2]):
+            print("Expected one exact torrent hash", file=sys.stderr)
+            return 2
+        matches = result_rows_for_hash(PLAN if plan else RESULTS, argv[2])
         if not matches:
-            print(f"sorter result not found: {argv[2]}", file=sys.stderr)
+            print(f"sorter {'plan' if plan else 'result'} not found: {argv[2]}", file=sys.stderr)
             return 1
         print(json.dumps(matches, ensure_ascii=False, indent=2))
         return 0
@@ -7068,7 +7074,7 @@ def main(argv: list[str]) -> int:
         "flatten-mixed-selected",
     }:
         print(
-            "usage: sort_finished_qbt_current.py plan|plan-stream|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|inspect-hash HASH|inspect-path ABSOLUTE_PATH|remove-empty-dir ABSOLUTE_PATH|inspect-title TITLE|inspect-results HASH|inspect-errors",
+            "usage: sort_finished_qbt_current.py plan|plan-stream|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|inspect-hash HASH|inspect-path ABSOLUTE_PATH|remove-empty-dir ABSOLUTE_PATH|inspect-title TITLE|inspect-plan HASH|inspect-results HASH|inspect-errors",
             file=sys.stderr,
         )
         return 2
