@@ -6,6 +6,25 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_library_aliases_veto_recovery_without_assuming_edition_equivalence(self):
+        for staged, member, existing in (
+            ("003 - Seven Mortal Sins S01 [3-3of_w0]", "003 - Seven Mortal Sins - S01E03.mkv",
+             "Sin Nanatsu no Taizai, Seven Mortal Sins S01 2017 [12E+1SPw0]"),
+            ("Hitori no Shita - The Outcast S02 [22-22of_w0]", "Hitori no Shita - The Outcast S2 - 22.mkv",
+             "Hitori no Shita S02 The Outcast S02 [24Ew0]=dup4.4GB"),
+            ("Hitori no Shita - The Outcast S02 [22-22of_w0]", "Hitori no Shita - The Outcast S2 - 22.mkv",
+             "Hitori No Shita S02 The Outcast + 2OVA [24Ew0]"),
+        ):
+            with self.subTest(staged=staged):
+                scope = Path(staged)
+                result = inspect_season(scope, [scope / member], [], [Path(existing)], [], 0,
+                                        video_reader=lambda _: [])
+                self.assertEqual(result, {"state": "overlap", "others": [existing]})
+                if existing.count("S02") == 2:
+                    conflict = Path(existing.replace("Outcast S02", "Outcast S03"))
+                    result = inspect_season(scope, [scope / member], [], [conflict], [], 0)
+                    self.assertNotIn("others", result)
+
     def test_unseparated_bilingual_library_name_blocks_duplicate_recovery(self):
         scope = Path("Go For It Nakamura-kun S01 [13of_w0]")
         other = Path("Ganbare! Nakamura-kun!! Go For It Nakamura-kun [13Ew0]")
@@ -56,6 +75,7 @@ class InventoryTest(unittest.TestCase):
             ("Daemons of the Shadow Realm", "Yomi no Tsugai", 1, 24, 22),
             ("Chained Soldier", "Mato Seihei no Slave", 2, 12, 9),
             ("Jaadugar A Witch in Mongolia", "Jaadugar", 1, 12, 11),
+            ("Kami no Tou", "Tower of God", 2, 26, 15),
         ):
             with self.subTest(title=title):
                 scope = Path(f"{title} S{season:02} [{ep}-{ep}of_w0]")

@@ -278,7 +278,16 @@ def folder_index(folders):
             if legacy:
                 title = f"{legacy[1]}, {legacy[2]}"
                 season = int(legacy[3])
-        for key in season_identity(title, season)[0] | trailing_aliases(path):
+        keys = season_identity(title, season)[0] | trailing_aliases(path)
+        # Veto recovery across legacy folder names without trusting their
+        # numbering for individual files, specials or alternate editions.
+        if season == 1 and keys & {"003sevenmortalsins", "sevenmortalsins"}:
+            keys.update({"003sevenmortalsins", "sevenmortalsins"})
+        if season is None and norm(path.name.split("[", 1)[0]) == "hitorinoshitas02theoutcasts02":
+            season = 2
+        if season == 2 and keys & {"hitorinoshita", "hitorinoshitatheoutcast"}:
+            keys.update({"hitorinoshita", "hitorinoshitatheoutcast"})
+        for key in keys:
             index[key].add((path, season))
     return index
 
@@ -342,6 +351,9 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27182 (01-13)
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27231 (14-26)
+    (2, 26, {"kaminotou", "towerofgod", "kaminotoutowerofgod"}),
     # https://www.primevideo.com/detail/0H3LHAH096DIMVCYLP8HSAP8AM
     (1, 13, {"ganbarenakamurakungoforitnakamurakun", "ganbarenakamurakun", "goforitnakamurakun"}),
     # https://www.primevideo.com/detail/0LQKTL3NYE5BG5KIL9CCO4GEVL
