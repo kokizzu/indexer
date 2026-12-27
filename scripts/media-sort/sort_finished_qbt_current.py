@@ -915,6 +915,10 @@ def display_title(name: str) -> str:
 def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     lower = title.casefold()
     normalized = norm(title)
+    if normalized in {"dandivine", "juuoubushindandivine", "juuoumujindandivine",
+                      "juuoubushindandivinedandivine", "juuoumujindandivinedandivine"}:
+        aliases = ("Juuou Mujin Dandivine", "Dandivine", "Juuou Bushin Dandivine")
+        return ", ".join(aliases[:2]), aliases
     if "paripi koumei" in lower or "ya boy kongming" in lower:
         aliases = ("Paripi Koumei", "Ya Boy Kongming!")
         return ", ".join(aliases), aliases
@@ -1870,7 +1874,10 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
             total=24,
         )
 
-    ace_s04 = re.match(r"(?i)^(?:\[[^]]+\]\s*)?Ace[ ._-]+of[ ._-]+the[ ._-]+Diamond[ ._-]+S0*4E\d+", name)
+    ace_s04 = re.match(
+        r"(?i)^(?:\[[^]]+\]\s*)?(?:Ace[ ._-]+of[ ._-]+the[ ._-]+Diamond|Dia[ ._-]+no[ ._-]+Ace)[ ._-]+S0*4E\d+",
+        name,
+    )
     if "ace of diamond act ii s2" in lower or ace_s04:
         episode = parsed[1] if parsed and parsed[0] == (4 if ace_s04 else 2) else None
         if episode is None:
@@ -3502,7 +3509,7 @@ def qbt_episode_duplicate_losers(
         # A repack revision only outranks older releases from its own group.
         preferred = [m for m in members if m[2] in NON_JUDAS_PREFERRED]
         if (len(preferred) == 1 and len(editions) == 1
-                and group_names - NON_JUDAS_PREFERRED <= {"ToonHub", "MeGusta"}
+                and group_names - NON_JUDAS_PREFERRED <= {"ToonHub", "MeGusta", "Judas"}
                 and all(preferred[0][1].stat().st_size < m[1].stat().st_size
                         for m in members if m is not preferred[0])):
             fast_keeper = preferred[0][1]

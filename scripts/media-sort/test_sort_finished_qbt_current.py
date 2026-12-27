@@ -390,6 +390,21 @@ def test_ace_finale_cross_group() -> None:
             assert MODULE.rule_for(None, *pairs[0]).total == 25
             assert MODULE.qbt_episode_duplicate_losers(pairs) == {repack.name.lower(): preferred}
             verify.assert_called_once_with(preferred)
+            judas = Path(folder) / "[Judas] Dia no Ace - S04E25.mkv"
+            judas.write_bytes(b"33")
+            pairs[0] = ({"name": judas.name, "hash": "judas"}, judas)
+            verify.reset_mock()
+            assert MODULE.rule_for(None, *pairs[0]).total == 25
+            assert MODULE.qbt_episode_duplicate_losers(pairs) == {"judas": preferred}
+            verify.assert_called_once_with(preferred)
+
+
+def test_dandivine_batch_uses_existing_title():
+    name = "[Judas] Juuou Bushin Dandivine (Dandivine) (Season 01) [1080p][HEVC x265 10bit][Multi-Subs]"
+    display, aliases = MODULE.known_anime_aliases(MODULE.display_title(name))
+    assert display == "Juuou Mujin Dandivine, Dandivine", display
+    assert "Juuou Bushin Dandivine" in aliases
+    assert "dandivine" in MODULE.library_title_hints([{"name": name}])
 
 
 def test_single_qbt_candidate_skips_duplicate_probes() -> None:
@@ -1001,6 +1016,7 @@ def main() -> None:
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
     test_ace_finale_cross_group()
+    test_dandivine_batch_uses_existing_title()
     test_single_qbt_candidate_skips_duplicate_probes()
     test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate()
     test_complete_short_judas_titles()
