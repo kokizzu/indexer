@@ -2,6 +2,7 @@
 """Focused tests for live full-decode progress reporting."""
 
 import contextlib
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import io
 import json
@@ -9,7 +10,9 @@ import os
 from pathlib import Path
 import sqlite3
 import sys
+import threading
 import tempfile
+import time
 import zlib
 
 import media_mount_guard
@@ -23,6 +26,47 @@ SPEC.loader.exec_module(MODULE)
 
 
 def main() -> None:
+    assert MODULE.ffmpeg_decode_options() == [
+        "ffmpeg", "-v", "error", "-xerror", "-nostdin", "-threads", "1",
+        "-filter_threads", "1", "-filter_complex_threads", "1", "-err_detect", "explode",
+    ]
+
+    with tempfile.TemporaryDirectory() as temp:
+        old_root = MODULE.ROOT
+        MODULE.ROOT = Path(temp) / "receipts"
+        active_by_device = {}
+        max_by_device = {}
+        state_lock = threading.Lock()
+
+        def same_device_task():
+            with MODULE.device_decode_slot(0x89):
+                with state_lock:
+                    active_by_device[0x89] = active_by_device.get(0x89, 0) + 1
+                    max_by_device[0x89] = max(max_by_device.get(0x89, 0), active_by_device[0x89])
+                time.sleep(0.05)
+                with state_lock:
+                    active_by_device[0x89] -= 1
+
+        try:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                futures = [pool.submit(same_device_task) for _ in range(4)]
+                for future in futures:
+                    future.result(timeout=3)
+            assert max_by_device[0x89] == 1, max_by_device
+
+            both_devices_inside = threading.Barrier(2)
+
+            def different_device_task(device):
+                with MODULE.device_decode_slot(device):
+                    both_devices_inside.wait(timeout=3)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [pool.submit(different_device_task, device) for device in (0x89, 0x94)]
+                for future in futures:
+                    future.result(timeout=4)
+        finally:
+            MODULE.ROOT = old_root
+
     assert MODULE.format_progress(
         {"out_time_us": "5000000", "speed": "1.5x", "progress": "continue"}, 10
     ) == "50% time=5s speed=1.5x"
@@ -226,6 +270,7 @@ def main() -> None:
         assert calls["input_options"] == str(pinned)
         assert calls["probe_command"][-1] == str(pinned)
         assert str(pinned) in calls["decode_command"]
+        assert calls["decode_command"][:len(MODULE.ffmpeg_decode_options())] == MODULE.ffmpeg_decode_options()
 
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -378,6 +423,29 @@ def main() -> None:
             assert inspected["english_subtitle_streams"][0]["index"] == 1
         finally:
             MODULE.content_hash = old_hash
+            MODULE.ROOT = old_root
+
+        # A different path with the same bytes needs a hash, not a decoder.
+        moved = root / "renamed.mkv"
+        source.rename(moved)
+        digest = MODULE.content_hash(moved)
+        receipt["sha256"] = digest
+        with sqlite3.connect(db) as connection:
+            connection.execute(
+                "INSERT INTO receipts VALUES (?,?,?)", (digest, stat.st_size, json.dumps(receipt))
+            )
+        old_slot = MODULE.device_decode_slot
+        MODULE.ROOT = cache
+        def forbidden_slot(device):
+            raise AssertionError("content receipt waited for a busy volume")
+        MODULE.device_decode_slot = forbidden_slot
+        try:
+            assert MODULE.verify(moved) == digest
+            MODULE.content_hash = lambda _: (_ for _ in ()).throw(AssertionError("rehash"))
+            assert MODULE.verify(moved) == digest
+        finally:
+            MODULE.content_hash = old_hash
+            MODULE.device_decode_slot = old_slot
             MODULE.ROOT = old_root
 
     with tempfile.TemporaryDirectory() as temp:

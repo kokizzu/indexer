@@ -1,6 +1,7 @@
 """Full software decode receipts keyed by immutable content hash."""
 import hashlib
 import fcntl
+from contextlib import contextmanager
 from functools import lru_cache
 import json
 import os
@@ -39,6 +40,23 @@ def input_options(path):
         with path.open('rb') as handle:
             if handle.read(4)==b'OggS':return ['-f','ogg']
     return []
+
+def ffmpeg_decode_options():
+    return ['ffmpeg','-v','error','-xerror','-nostdin','-threads','1',
+            '-filter_threads','1','-filter_complex_threads','1','-err_detect','explode']
+
+@contextmanager
+def device_decode_slot(device_id):
+    ROOT.mkdir(parents=True,exist_ok=True)
+    locks=ROOT/'inflight';locks.mkdir(exist_ok=True)
+    lock_path=locks/(f'device-{int(device_id):x}.lock')
+    with lock_path.open('a') as lock:
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(f'FULL DECODE WAIT DEVICE {int(device_id):x}',flush=True)
+            fcntl.flock(lock,fcntl.LOCK_EX)
+        yield
 
 def content_hash(path):
     with Path(path).open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
@@ -575,7 +593,7 @@ def verify(path, read_path=None, pass_fds=()):
         digest=content_hash(source)
         if identity!=stat_identity(p,source.stat()):
             raise ValueError('File content changed while hashing: '+str(p))
-        content_lock=locks/(digest[:2]+'.lock')
+        content_lock=locks/(digest+'.lock')
         with content_lock.open('a') as lock:
             waited=False
             try:
@@ -614,6 +632,15 @@ def _verify_locked(p,before,digest,source,pass_fds=(),profile=None):
             detail+='; legacy decoder profile is unknown'
         print(label,p,flush=True)
         raise AssertionError(detail+': '+str(p))
+    # Keep the content lock across the wait, but never queue cache hits behind FFmpeg.
+    c.close()
+    with device_decode_slot(before.st_dev):
+        if stat_identity(p,before)!=stat_identity(p,source.stat()):
+            raise ValueError('File changed while waiting for volume decode slot: '+str(p))
+        return _decode_uncached(p,before,digest,source,pass_fds,profile)
+
+
+def _decode_uncached(p,before,digest,source,pass_fds,profile):
     options=input_options(source)
     probe=subprocess.run(['ffprobe','-v','error',*options,'-show_streams','-show_format','-of','json',str(source)],capture_output=True,text=True,timeout=30,check=True,pass_fds=tuple(pass_fds))
     metadata=json.loads(probe.stdout)
@@ -630,7 +657,7 @@ def _verify_locked(p,before,digest,source,pass_fds=(),profile=None):
     progress=ROOT/(digest+'.progress')
     print('FULL DECODE START',p,before.st_size,flush=True)
     result=run_ffmpeg_with_progress(
-        ['ffmpeg','-v','error','-xerror','-nostdin','-threads','2','-err_detect','explode',*options,*chapter_options,'-i',str(source),'-map','0:v','-map','0:a?',*sink_options,'-fps_mode:v','passthrough','-enc_time_base:v','-1','-progress',str(progress),'-f','null','-'],
+        [*ffmpeg_decode_options(),*options,*chapter_options,'-i',str(source),'-map','0:v','-map','0:a?',*sink_options,'-fps_mode:v','passthrough','-enc_time_base:v','-1','-progress',str(progress),'-f','null','-'],
         progress,p,metadata.get('format',{}).get('duration'),pass_fds=pass_fds)
     chapter_retry=False
     lines=result.stderr.decode('utf-8',errors='replace').splitlines()
@@ -640,8 +667,8 @@ def _verify_locked(p,before,digest,source,pass_fds=(),profile=None):
         audio_clock_retry=True
         clean_progress=ROOT/(digest+'.audio-clock.progress')
         print('FULL DECODE RETRY AUDIO SAMPLE CLOCK',p,flush=True)
-        result=run_ffmpeg_with_progress(['ffmpeg','-v','error','-xerror','-nostdin','-threads','2',
-            '-err_detect','explode',*options,'-i',str(source),'-map','0:v','-map','0:a?',
+        result=run_ffmpeg_with_progress([*ffmpeg_decode_options(),
+            *options,'-i',str(source),'-map','0:v','-map','0:a?',
             '-fps_mode:v','passthrough','-enc_time_base:v','-1','-af','asetpts=N/SR/TB',
             '-progress',str(clean_progress),'-f','null','-'],
             clean_progress,p,metadata.get('format',{}).get('duration'),pass_fds=pass_fds)
@@ -653,8 +680,8 @@ def _verify_locked(p,before,digest,source,pass_fds=(),profile=None):
         video_clock_retry=True
         clean_progress=ROOT/(digest+'.raw-video.progress')
         print('FULL DECODE RETRY RAW VIDEO SINK',p,flush=True)
-        result=run_ffmpeg_with_progress(['ffmpeg','-v','error','-xerror','-nostdin','-threads','2',
-            '-err_detect','explode',*options,'-i',str(source),'-map','0:v',
+        result=run_ffmpeg_with_progress([*ffmpeg_decode_options(),
+            *options,'-i',str(source),'-map','0:v',
             '-fps_mode:v','passthrough','-enc_time_base:v','-1','-f','rawvideo','pipe:1',
             '-map','0:a?','-progress',str(clean_progress),'-f','null','-'],
             clean_progress,p,metadata.get('format',{}).get('duration'),pass_fds=pass_fds)
@@ -665,8 +692,8 @@ def _verify_locked(p,before,digest,source,pass_fds=(),profile=None):
         normalized_video_clock_retry=True
         clean_progress=ROOT/(digest+'.normalized-video-clock.progress')
         print('FULL DECODE RETRY DIAGNOSTIC VIDEO CLOCK',p,flush=True)
-        result=run_ffmpeg_with_progress(['ffmpeg','-v','error','-xerror','-nostdin','-threads','2',
-            '-err_detect','explode',*options,'-i',str(source),'-map','0:v','-map','0:a?',
+        result=run_ffmpeg_with_progress([*ffmpeg_decode_options(),
+            *options,'-i',str(source),'-map','0:v','-map','0:a?',
             '-vf','setpts=N/FRAME_RATE/TB','-progress',str(clean_progress),'-f','null','-'],
             clean_progress,p,metadata.get('format',{}).get('duration'),pass_fds=pass_fds)
         lines=result.stderr.decode('utf-8',errors='replace').splitlines()
@@ -681,8 +708,8 @@ def _verify_locked(p,before,digest,source,pass_fds=(),profile=None):
             index=stream['index']
             stream_progress=ROOT/(digest+f'.stream-{index}.progress')
             print('FULL DECODE RETRY INDEPENDENT STREAM',p,index,flush=True)
-            result=run_ffmpeg_with_progress(['ffmpeg','-v','error','-xerror','-nostdin','-threads','2',
-                '-err_detect','explode',*options,'-i',str(source),'-map',f'0:{index}',
+            result=run_ffmpeg_with_progress([*ffmpeg_decode_options(),
+                *options,'-i',str(source),'-map',f'0:{index}',
                 '-fps_mode:v','passthrough','-enc_time_base:v','-1',
                 '-progress',str(stream_progress),'-f','null','-'],
                 stream_progress,p,metadata.get('format',{}).get('duration'),pass_fds=pass_fds)
@@ -694,6 +721,7 @@ def _verify_locked(p,before,digest,source,pass_fds=(),profile=None):
         diagnostic_stage='independent-streams'
     after=source.stat()
     assert (before.st_size,before.st_mtime_ns)==(after.st_size,after.st_mtime_ns),'File changed during decode'
+    c=sqlite3.connect(ROOT/'receipts.sqlite',timeout=60)
     if result.returncode!=0 or lines:
         diagnostic='\n'.join(lines)
         store_decode_diagnostic(c,digest,diagnostic_stage,result.returncode,diagnostic,profile)
