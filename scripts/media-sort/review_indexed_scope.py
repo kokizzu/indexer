@@ -269,6 +269,15 @@ def folder_index(folders):
     index = defaultdict(set)
     for path in folders:
         title, season = split_title(path)
+        # Old batch names can hide the season behind truncated codec tags.
+        # Use this only to detect overlaps, never to authorize a move.
+        if season is None:
+            legacy = re.fullmatch(
+                r"(?i)([^()[\]]+?) \(([^()[\]]+)\) \(Season (\d{2})\) "
+                r"\[(?:BD|\d{3,4}p\]\[HEVC) S\3 \[\d+Ew\w+\](?:=.*)?", path.name)
+            if legacy:
+                title = f"{legacy[1]}, {legacy[2]}"
+                season = int(legacy[3])
         for key in season_identity(title, season)[0] | trailing_aliases(path):
             index[key].add((path, season))
     return index
@@ -331,6 +340,16 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29060
+    (1, 12, {"tenmakunojaadugar", "jaadugarawitchinmongolia", "jaadugar"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29086
+    (2, 13, {"clevatess"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27063
+    (1, 25, {"spiceandwolfmerchantmeetsthewisewolf"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29305
+    (1, 12, {"shuironokamen", "thevermilionmask"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29292
+    (1, 12, {"choujunchoujousenpai", "superpsychicpolicemanchojo"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29225
     (1, 12, {"fxsenshikurumichan", "fxfighterkurumichan"}),
     # https://animedepartment.com/ghostconcert/

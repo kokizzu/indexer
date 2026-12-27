@@ -6,12 +6,25 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_legacy_batch_tags_cannot_hide_an_existing_season(self):
+        scope = Path("Clevatess S02 [13of_w0]")
+        other = Path("Majuu no Ou to Akago to Shikabane no Yuusha (Clevatess) "
+                     "(Season 02) [1080p][HEVC S02 [13Ew0]")
+        files = [other / f"[Judas] Clevatess - S02E{ep:02}v2.mkv" for ep in range(1, 14)]
+        local = [scope / f"[SubsPlease] Clevatess S2 - {ep:02} (480p).mkv" for ep in range(1, 14)]
+        conflict = Path(str(other).replace("Season 02", "Season 01"))
+        result = inspect_season(scope, local, [], [other, conflict], [], 0, video_reader=lambda _: files)
+        self.assertEqual(result["state"], "overlap")
+        self.assertEqual(result["others"], [str(other)])
+        self.assertEqual(result["coverage"]["repeated"], list(range(1, 14)))
+
     def test_overlap_records_numbers_without_combining_editions(self):
         for title, alias, season, total, ep in (
             ("B-Project", "B-Project", 3, 12, 7),
             ("Cardfight!! Vanguard will+Dress", "Cardfight!! Vanguard will+Dress", 3, 13, 7),
             ("Daemons of the Shadow Realm", "Yomi no Tsugai", 1, 24, 22),
             ("Chained Soldier", "Mato Seihei no Slave", 2, 12, 9),
+            ("Jaadugar A Witch in Mongolia", "Jaadugar", 1, 12, 11),
         ):
             with self.subTest(title=title):
                 scope = Path(f"{title} S{season:02} [{ep}-{ep}of_w0]")
@@ -99,6 +112,9 @@ class InventoryTest(unittest.TestCase):
                                      ("Isekai wa Smartphone to Tomo ni", 2, 12),
                                      ("Kage no Jitsuryokusha ni Naritakute!", 2, 12),
                                      ("Kakkou no Iinazuke", 2, 12), ("Obey Me!", 2, 12),
+                                     ("Spice and Wolf: Merchant Meets the Wise Wolf", 1, 25),
+                                     ("Shuiro no Kamen", 1, 12),
+                                     ("Choujun! Choujou-senpai", 1, 12),
                                      ("FX Senshi Kurumi-chan", 1, 12),
                                      ("FX Fighter Kurumi-chan", 1, 12),
                                      ("GHOST CONCERT missing Songs", 1, 12),
