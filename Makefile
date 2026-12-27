@@ -14,7 +14,7 @@ $(BACKUP_HELPER_BUILD): $(GO_FILES) go.mod go.sum
 	mkdir -p $(dir $@)
 	go build -o $@ .
 
-install-backup-sudoers: $(BACKUP_HELPER_BUILD)
+install-backup-sudoers: $(BACKUP_HELPER_BUILD) backup-helper-installer-permissions
 	sudo ./scripts/install-backup-sudoers.sh "$(abspath $(BACKUP_HELPER_BUILD))"
 
 check-backup-endpoint:

@@ -163,7 +163,10 @@ func TestBackupHelperInstallerRestrictsSudoToActionWrapper(t *testing.T) {
 		`"\$1" != "backup-helper"`,
 		`backup/estimate|backup/run|backup/archive-sources|backup/archive-stream)`,
 		`exec "$binary_path" backup-helper "\$action" "\$payload"`,
-		`"$backup_user" "$helper_path"`,
+		`printf '%s ALL=(root) NOPASSWD: %s\n' "$backup_user" "$helper_path"`,
+		`--rollback ROLLBACK_ID`,
+		`cp -a "$path_value" "$backup_dir/$name"`,
+		`restore_one wrapper "$helper_path"`,
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("installer is missing restricted helper form %q", want)
@@ -172,10 +175,13 @@ func TestBackupHelperInstallerRestrictsSudoToActionWrapper(t *testing.T) {
 	if strings.Contains(script, `"$backup_user" "$binary_path" >`) {
 		t.Fatal("sudoers grants direct access to the root helper binary")
 	}
-	sudoersInstall := strings.Index(script, `"$tmp_sudoers" "$sudoers_path"`)
-	binaryInstall := strings.Index(script, `"$source_binary" "$binary_path"`)
-	if sudoersInstall < 0 || binaryInstall < 0 || binaryInstall < sudoersInstall {
-		t.Fatal("installer must restrict sudo to the wrapper before replacing the helper binary")
+	validation := strings.Index(script, `visudo -cf "$stage_sudoers"`)
+	applyStart := strings.Index(script, `apply_started=1`)
+	binaryInstall := strings.Index(script, `mv -f "$stage_binary" "$binary_path"`)
+	wrapperInstall := strings.Index(script, `mv -f "$stage_wrapper" "$helper_path"`)
+	sudoersInstall := strings.Index(script, `mv -f "$stage_sudoers" "$sudoers_path"`)
+	if validation < 0 || applyStart < 0 || binaryInstall < applyStart || wrapperInstall < binaryInstall || sudoersInstall < wrapperInstall {
+		t.Fatal("installer must validate and stage all paths, then publish in order with rollback available")
 	}
 }
 

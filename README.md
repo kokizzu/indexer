@@ -180,6 +180,15 @@ Mastermind worker owns destination writes and latest-only retention. After
 changing the helper, refresh the installed wrapper and binary with `make
 install-backup-sudoers` before enabling this archive path.
 
+`make backup-helper-install-verify` installs the compiled helper with a
+root-only rollback snapshot, then checks root reads and backup-user destination
+writes using a temporary mode-000 source fixture. The fixture does not inspect
+configured backup sources or access the SSHFS mounts. A failed fixture restores
+the prior wrapper, binary, and sudoers file automatically. The successful
+install prints a rollback ID; restore it with
+`make backup-helper-rollback rollback_id=<id>`. `make backup-helper-fixture-test`
+repeats the isolated read/write check against the currently installed helper.
+
 ## Configuration
 
 `.env` uses one configured directory per line inside the multiline values:
