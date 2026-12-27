@@ -1,11 +1,23 @@
 from pathlib import Path
 import unittest
 
-from episode_inventory import alias_index, inspect_season, stalled
+from episode_inventory import alias_index, inspect_season, report_rows, stalled
 from review_indexed_scope import member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_default_report_includes_only_known_unqueued_gaps_and_previous_reviews(self):
+        rows = {
+            "known": dict(state="candidate", known=13, missing=[13]),
+            "marker": dict(state="candidate", known=None, total=13, missing=[13]),
+            "queued": dict(state="pending", known=13, queued=[13]),
+            "stalled": dict(state="pending", stalled=[13]),
+            "complete": dict(state="covered"),
+            "conflict": dict(state="total-review"),
+        }
+        self.assertEqual(set(report_rows(rows)), {"known", "stalled", "complete", "conflict"})
+        self.assertEqual(set(report_rows(rows, "MARKER")), {"marker"})
+
     def test_revival_tail_requires_matching_segment_order(self):
         scope = Path("/new/Mike Judge's Beavis and Butt-Head S04 2026 [-20,22of_w0]=check=raw")
         prefix = "Mike.Judges.Beavis.and.Butt-Head.S04E"

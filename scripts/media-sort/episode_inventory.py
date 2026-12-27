@@ -48,6 +48,15 @@ def inspect_season(scope, files, queue, folders, rows, now):
                 stalled=sorted(slow), missing=sorted(gaps - queued))
 
 
+def report_rows(results, focus=""):
+    if focus:
+        return {p: r for p, r in results.items() if focus.casefold() in p.casefold()}
+    # A folder marker alone is not evidence of a released, unowned episode.
+    return {p: r for p, r in results.items()
+            if r["state"] in ("covered", "total-review") or r.get("stalled")
+            or (r["state"] == "candidate" and r.get("known") and r.get("missing"))}
+
+
 def main():
     started = time.monotonic()
     roots = [sorter.ANIME_STAGING, sorter.EASTERN_STAGING, sorter.ws_root_for(None),
@@ -82,10 +91,7 @@ def main():
                 results[str(path)] = inspect_season(path, files, queue, index, lookups[season], now)
         pins.recheck()
     # Detailed exports are opt-in. Keep the default interactive report bounded.
-    focus = os.getenv("MEDIA_INVENTORY_MATCH", "").casefold()
-    selected = {p: r for p, r in results.items() if (
-        focus in p.casefold() if focus else r["state"] in ("covered", "total-review") or r.get("stalled")
-    )}
+    selected = report_rows(results, os.getenv("MEDIA_INVENTORY_MATCH", ""))
     print(json.dumps(dict(entries=count, qb=len(queue), aliases=len(rows),
                           elapsed=round(time.monotonic() - started, 3),
                           counts=Counter(r["state"] for r in results.values()), results=selected)))
