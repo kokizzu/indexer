@@ -7,6 +7,42 @@ from western_merge_plan import managed_paths, plan
 
 
 class WesternPlanTest(unittest.TestCase):
+    def test_single_gap_preview_preserves_claim_and_rejects_ambiguous_targets(self):
+        with tempfile.TemporaryDirectory() as base:
+            old, new = Path(base)/'old', Path(base)/'new'
+            for root in (old, new):
+                for lane in ('_ws', '_ws2sort'):
+                    (root/lane).mkdir(parents=True)
+            src = old/'_ws2sort'/'60 Minutes S58 [49-49of_w0]'
+            dst = new/'_ws2sort'/'60 Minutes S58 [47-48of_w0]'
+            src.mkdir()
+            dst.mkdir()
+            episode = '60.Minutes.S58E49.720p.mkv'
+            (src/episode).write_bytes(b'x')
+            for n in (47, 48):
+                (dst/f'60.Minutes.S58E{n}.mkv').write_bytes(b'y')
+
+            def read():
+                return next(plan(old, new, [dst/'60.Minutes.S58E47.mkv']))
+
+            row = read()
+            target = dst.with_name('60 Minutes S58 [47-49of_w0]')
+            self.assertTrue(row['managed'])
+            self.assertEqual(row['merge_preview'], dict(existing=str(dst), renamed=str(target),
+                                                       source=str(src/episode), destination=str(target/episode)))
+            self.assertFalse(target.exists())
+            for conflict in ('60.Minutes.S58E49.other.mkv', 'Other.S58E46.mkv',
+                             '60.Minutes.S58E46-E47.mkv', '60.Minutes.S59E50.mkv'):
+                (dst/conflict).write_bytes(b'x')
+                self.assertNotIn('merge_preview', read())
+                (dst/conflict).unlink()
+            extra = dst.parent/'60.Minutes.S58E47.720p'
+            extra.mkdir()
+            self.assertNotIn('merge_preview', read())
+            extra.rmdir()
+            target.mkdir()
+            self.assertNotIn('merge_preview', read())
+
     def test_staging_alias_with_release_extras_only(self):
         from western_transfer import release_extras
         with tempfile.TemporaryDirectory() as temp:

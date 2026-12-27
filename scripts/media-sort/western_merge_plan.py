@@ -8,7 +8,7 @@ from contextlib import closing
 from pathlib import Path
 
 from media_mount_guard import PinnedPaths
-from sort_finished_qbt_current import ANIME_FINAL, WESTERN_FINAL, QbtClient, REPO
+from sort_finished_qbt_current import ANIME_FINAL, WESTERN_FINAL, QbtClient, REPO, format_episode_marker
 
 
 LANES = ('_ws', '_ws2sort')
@@ -60,6 +60,45 @@ def inspect_tree(src, dst, resolve):
     return list(walk(Path(), False))
 
 
+def staging_preview(src, dst, aliases, entries, resolve):
+    """Preview only: never substitute for the literal plan or clear a consumer hold."""
+    if (src.parent.name != '_ws2sort' or len(aliases) != 1 or len(entries) != 2
+            or entries[0]['kind'] != 'directory' or entries[1]['kind'] != 'file'
+            or not entries[1]['size'] or any(e['conflict'] for e in entries)):
+        return None
+    match = re.fullmatch(r'(.+) S(\d+) \[[\d,-]+of_w0\]', src.name)
+    if not match:
+        return None
+    prefix = src.name.split(' [')[0]
+    folder = aliases[0]
+    if folder.parent != dst.parent or not re.fullmatch(re.escape(prefix) + r' \[[\d,-]+of_w0\]', folder.name):
+        return None
+    if not stat.S_ISDIR(resolve(folder).lstat().st_mode):
+        return None
+    title = re.escape(match[1]).replace(r'\ ', r'[ ._-]+')
+    episode = re.compile(rf'{title}[ ._-]+S{match[2]}E(\d+)(?:\..*)?\.mkv', re.I)
+    source = Path(entries[1]['source'])
+    numbers = set()
+    for file in [resolve(src)/source.name, *resolve(folder).iterdir()]:
+        meta = file.lstat()
+        if not stat.S_ISREG(meta.st_mode) or not meta.st_size:
+            return None
+        tag = episode.fullmatch(file.name)
+        if not tag or re.search(r'(?i)E\d+', file.name[tag.end(1):]):
+            return None
+        number = int(tag[1])
+        if not number or number in numbers:
+            return None
+        numbers.add(number)
+    if len(numbers) < 2:
+        return None
+    renamed = folder.with_name(prefix + ' ' + format_episode_marker(numbers))
+    if len(renamed.name.encode()) > 255:
+        return None
+    return dict(existing=str(folder), renamed=str(renamed), source=str(source),
+                destination=str(renamed/source.name))
+
+
 def plan(old, new, managed, resolve=lambda p: p):
     titles = {}
     for root in (old, new):
@@ -79,8 +118,15 @@ def plan(old, new, managed, resolve=lambda p: p):
         owners = sorted({str(p) for p in managed if any(
             p.is_relative_to(d) or d.is_relative_to(p) for d in affected)})
         entries = inspect_tree(src, dst, resolve)
-        yield dict(source=str(src), destination=str(dst), aliases=list(map(str, aliases)),
+        row = dict(source=str(src), destination=str(dst), aliases=list(map(str, aliases)),
                    managed=owners, entries=entries, size=sum(e['size'] for e in entries))
+        try:
+            preview = staging_preview(src, dst, aliases, entries, resolve)
+            if preview:
+                row['merge_preview'] = preview
+        except (OSError, ValueError) as exc:
+            row['preview_error'] = str(exc)
+        yield row
 
 
 def managed_paths(client, roots):
