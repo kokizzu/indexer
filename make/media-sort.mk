@@ -82,6 +82,13 @@ media-sort-subtitle-inspect:
 	@test -n "$(MEDIA_SUBTITLE_STREAM)" || { printf '%s\n' 'Set MEDIA_SUBTITLE_STREAM to a subtitle stream index'; exit 2; }
 	python3 -u scripts/media-sort/inspect_embedded_subtitle.py "$(MEDIA_SUBTITLE_FILE)" "$(MEDIA_SUBTITLE_STREAM)"
 
+.PHONY: media-sort-subtitle-frames media-sort-subtitle-frames-test
+media-sort-subtitle-frames:
+	python3 -B scripts/media-sort/inspect_subtitle_frames.py
+
+media-sort-subtitle-frames-test:
+	python3 -B scripts/media-sort/test_inspect_subtitle_frames.py
+
 media-sort-subtitle-test:
 	python3 -B scripts/media-sort/test_inspect_embedded_subtitle.py
 

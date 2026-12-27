@@ -420,6 +420,7 @@ def inspect_content_receipt(path):
         result.update({
             'checked':receipt.get('checked'),
             'decode_profile':receipt.get('decode_profile'),
+            'duration':receipt['probe'].get('format',{}).get('duration'),
             **subtitle_stream_summary(receipt['probe']),
         })
     return result
