@@ -31,6 +31,8 @@ def season_identity(title, season):
     # https://thetvdb.com/series/tereomaen/seasons/official/1
     if season == 1 and norm(title) == "terrorman":
         totals.add(8)
+    if season == 26 and norm(title) == "imacelebritygetmeoutofhere":
+        totals.add(22)
     # Official boxes: https://hotel-inhumans.com/blu-ray.html (requests 1-13 and 14-26).
     if norm(title) == "hotelinhumans" and season in (1, 2):
         ranges.extend(((1, 13, 1, 0), (14, 26, 2, 13)))
@@ -47,6 +49,15 @@ def season_identity(title, season):
             aliases.update(names)
             totals.add(total)
     return aliases, ranges, totals
+
+
+def regular_files(title, season, files):
+    # TVDB 12115375 is special 0x38; retain unlabelled E23 for numbering review.
+    if season != 26 or norm(title) != "imacelebritygetmeoutofhere":
+        return files
+    special = re.compile(r"(?i)^Im[. ]A[. ]Celebrity[. ]Get[. ]Me[. ]Out[. ]Of[. ]Here[. ]"
+                         r"S26E23[. ]Coming[. ]Out(?:[. ]|$)")
+    return [file for file in files if not special.match(file.stem)]
 
 
 def check_segment_order(title, season, files, totals):
@@ -218,6 +229,7 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
         return "review", "No unique season; verify movie, special or series identity"
     number = int(season[0]) if season else None
     aliases, ranges, totals = season_identity(prefix, number)
+    files = regular_files(prefix, number, files)
     if not check_segment_order(prefix, number, files, totals):
         return "review", "Conflicting segment order; match titles before gap recovery"
     if len(totals) > 1 or not files:

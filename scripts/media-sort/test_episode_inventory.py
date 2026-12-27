@@ -2,10 +2,24 @@ from pathlib import Path
 import unittest
 
 from episode_inventory import alias_index, inspect_season, report_rows, stalled
-from review_indexed_scope import member_number
+from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_coming_out_is_not_a_regular_episode(self):
+        scope = Path("/new/I'm a Celebrity, Get Me Out of Here! S26 2026 [-2,22of22Ew0]=check")
+        prefix = "Im.A.Celebrity.Get.Me.Out.Of.Here.S26E"
+        files = [Path(prefix + f"{ep:02}.720p.mkv") for ep in (1, 2, 22)]
+        files += [Path(prefix + f"23.Coming.Out.{size}p.mkv") for size in (720, 1080)]
+        result = inspect_season(scope, files, [], [], [], 0)
+        self.assertEqual(result["state"], "candidate")
+        self.assertEqual(result["missing"], list(range(3, 22)))
+        self.assertIn("Unqueued: 3,4", episodes(scope.name, files, lambda: [])[1])
+        self.assertEqual(inspect_season(scope, files[-2:], [], [], [], 0)["state"], "numbering-review")
+        for extra in (prefix + "23.mkv", prefix + "23.Coming.Outside.mkv", "Other.S26E23.Coming.Out.mkv"):
+            self.assertIn(inspect_season(scope, files + [Path(extra)], [], [], [], 0)["state"],
+                          ("numbering-review", "total-review"))
+
     def test_named_installments_match_followup_without_guessing_missing_season(self):
         for name, count in (("Gal to Kyouryuu", 12), ("PSYCHO-PASS 3", 8),
                             ("Higurashi no Naku Koro ni Sotsu", 15)):
