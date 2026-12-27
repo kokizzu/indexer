@@ -6,6 +6,23 @@ from review_indexed_scope import member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_named_installments_match_followup_without_guessing_missing_season(self):
+        for name, count in (("Gal to Kyouryuu", 12), ("PSYCHO-PASS 3", 8),
+                            ("Higurashi no Naku Koro ni Sotsu", 15)):
+            scope = Path(f"/new/{name} [{count}of_w0]")
+            files = [Path(f"[SubsPlease] {name} - {n:02} (480p).mkv") for n in range(1, count + 1)]
+            with self.subTest(name=name):
+                result = inspect_season(scope, files, [], [], [], 0)
+                self.assertEqual(result["state"], "covered")
+                self.assertEqual(result["known"], count)
+                self.assertEqual(inspect_season(scope, files[1:], [], [], [], 0)["state"], "numbering-review")
+                other = Path(f"/final/{name} S02 [1Ew0]")
+                self.assertEqual(inspect_season(scope, files, [], [other], [], 0)["state"], "overlap")
+        files = [Path("Terror Man S01E01.mkv")]
+        self.assertEqual(inspect_season(Path("Terror Man S01 [1of_w0]"), files, [], [], [], 0)["known"], 8)
+        self.assertEqual(inspect_season(Path("Terror Man [1of_w0]"), files, [], [], [], 0)["state"],
+                         "identity-review")
+
     def test_default_report_includes_only_known_unqueued_gaps_and_previous_reviews(self):
         rows = {
             "known": dict(state="candidate", known=13, missing=[13]),

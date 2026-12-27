@@ -9,7 +9,7 @@ import sys
 import time
 
 from media_mount_guard import PinnedPaths, preflight
-from review_indexed_scope import (alias_index, check_segment_order, expand_aliases, folder_index,
+from review_indexed_scope import (NAMED_TOTALS, alias_index, check_segment_order, expand_aliases, folder_index,
                                   member_number, norm, season_identity,
                                   queue_coverage, season_overlaps, split_title, stalled)
 import sort_finished_qbt_current as sorter
@@ -17,7 +17,8 @@ import sort_finished_qbt_current as sorter
 
 def inspect_season(scope, files, queue, folders, rows, now):
     title, season = split_title(scope)
-    if not season or not files:
+    named = season is None and norm(title) in NAMED_TOTALS
+    if not files or (not season and not named):
         return dict(state="identity-review")
     aliases, ranges, totals = season_identity(title, season)
     if not check_segment_order(title, season, files, totals):
@@ -39,6 +40,12 @@ def inspect_season(scope, files, queue, folders, rows, now):
     if (known and recorded and known != recorded) or not max(seen) <= (total or max(seen)) <= 5000:
         return dict(state="total-review")
     gaps = set(range(1, (total or max(seen)) + 1)) - seen
+    # Never assign a season to a gap or qB candidate from a title alone.
+    if named:
+        if gaps:
+            return dict(state="numbering-review")
+        return dict(state="covered", total=total, known=known, owned=sorted(seen),
+                    queued=[], stalled=[], missing=[])
     coverage = queue_coverage(queue, season, aliases, ranges, gaps, now)
     if coverage["state"] == "queue-review":
         return coverage

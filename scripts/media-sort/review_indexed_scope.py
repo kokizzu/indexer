@@ -26,6 +26,11 @@ def season_identity(title, season):
     aliases = {norm(s) for s in [title, *title.split(",")]} - {""}
     totals = set()
     ranges = []
+    if season is None and norm(title) in NAMED_TOTALS:
+        totals.add(NAMED_TOTALS[norm(title)])
+    # https://thetvdb.com/series/tereomaen/seasons/official/1
+    if season == 1 and norm(title) == "terrorman":
+        totals.add(8)
     # Official boxes: https://hotel-inhumans.com/blu-ray.html (requests 1-13 and 14-26).
     if norm(title) == "hotelinhumans" and season in (1, 2):
         ranges.extend(((1, 13, 1, 0), (14, 26, 2, 13)))
@@ -199,6 +204,7 @@ def indexed_folders(keys):
 
 # Exact installment names, not season numbers inferred from trailing digits.
 NAMED_TOTALS = {
+    "galtokyouryuu": 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=23718
     "psychopass3": 8,  # https://psycho-pass.com/3rd/story/story.php
     "higurashinonakukoronisotsu": 15,  # https://higurashianime.com/news/article_0101.html
 }
@@ -212,8 +218,6 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
         return "review", "No unique season; verify movie, special or series identity"
     number = int(season[0]) if season else None
     aliases, ranges, totals = season_identity(prefix, number)
-    if named:
-        totals.add(named)
     if not check_segment_order(prefix, number, files, totals):
         return "review", "Conflicting segment order; match titles before gap recovery"
     if len(totals) > 1 or not files:
