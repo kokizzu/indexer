@@ -95,7 +95,7 @@ def member_number(stem, season, aliases, ranges):
             return None
         number, local = mapped.pop()
         return local if number == season else None
-    return ep if season == 1 else None
+    return ep if season == 1 or (season is None and norm(plain[1]) in NAMED_TOTALS) else None
 
 
 def stalled(item, now):
@@ -179,7 +179,7 @@ def season_overlaps(scope, season, aliases, folders):
     if not isinstance(folders, dict):
         folders = folder_index(folders)
     others = {str(path) for alias in aliases for path, s in folders.get(alias, ())
-              if path != scope and s in (None, season)}
+              if path != scope and (season is None or s in (None, season))}
     return others
 
 
@@ -197,13 +197,23 @@ def indexed_folders(keys):
         return paths
 
 
+# Exact installment names, not season numbers inferred from trailing digits.
+NAMED_TOTALS = {
+    "psychopass3": 8,  # https://psycho-pass.com/3rd/story/story.php
+    "higurashinonakukoronisotsu": 15,  # https://higurashianime.com/news/article_0101.html
+}
+
+
 def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_folders):
     season = re.findall(r"(?i)\bS(\d{1,3})\b", title)
-    if len(season) != 1:
+    prefix = re.split(r"(?i)\bS\d{1,3}\b", title.split("[", 1)[0])[0].strip()
+    named = NAMED_TOTALS.get(norm(prefix)) if not season else None
+    if len(season) != 1 and not named:
         return "review", "No unique season; verify movie, special or series identity"
-    number = int(season[0])
-    prefix = re.split(r"(?i)\bS\d{1,3}\b", title)[0].strip()
+    number = int(season[0]) if season else None
     aliases, ranges, totals = season_identity(prefix, number)
+    if named:
+        totals.add(named)
     if not check_segment_order(prefix, number, files, totals):
         return "review", "Conflicting segment order; match titles before gap recovery"
     if len(totals) > 1 or not files:
@@ -234,6 +244,8 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
         return "review", "Episode outside season range; check absolute numbering"
     gaps = sorted(set(range(1, end + 1)) - seen)
     if gaps:
+        if named:
+            return "review", f"Missing local episodes {gaps}; verify season aliases before qB recovery"
         if queue_reader is not None:
             coverage = queue_coverage(queue_reader(), number, aliases, ranges, set(gaps), time.time())
             if coverage["state"] == "queue-review":

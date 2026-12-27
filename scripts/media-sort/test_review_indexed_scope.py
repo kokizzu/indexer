@@ -6,6 +6,23 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_named_installments_without_season_tags(self):
+        for title, total in (("PSYCHO-PASS 3", 8), ("Higurashi no Naku Koro ni Sotsu", 15)):
+            label = f"{title} [{total}of_w0]"
+            files = [Path(f"[SubsPlease] {title} - {n:02} (540p) [AF0C7626].mkv")
+                     for n in range(1, total + 1)]
+            with self.subTest(title=title):
+                self.assertEqual(review.episodes(label, files, self.fail)[0], "completed")
+                self.assertEqual(review.episodes(label, files[:-1] + files[:1], self.fail)[0], "review")
+                self.assertEqual(review.episodes(label, files + [Path(f"{title} S01E01.mkv")])[0], "review")
+                scope = Path("/staging") / label
+                with patch.object(review.sorter, "manual_alias_rows", return_value=[]):
+                    result = review.episodes(label, files, self.fail, scope,
+                                             lambda keys: [scope, Path("/final") / f"{title} S03 [8Ew0]"])
+                    self.assertIn("overlap", result[1])
+        self.assertEqual(review.episodes("PSYCHO-PASS 3 - First Inspector [3of_w0]",
+                                         [Path("PSYCHO-PASS 3 - First Inspector - 01.mkv")])[0], "review")
+
     def test_hotel_inhumans_local_and_absolute_counts(self):
         label = "Hotel Inhumans S02 2026 [12of_w0]=check"
         files = [Path(f"[ASW] Hotel Inhumans S2 - {n:02} [1080p HEVC].mkv") for n in range(1, 13)]
