@@ -2,6 +2,19 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { compile } from 'svelte/compiler';
+import { orderMediaRuns } from '../_helpers/mediaOpsPolling.js';
+
+test('active lanes do not jump when the most recent worker changes', () => {
+  const sort = { id: 'b', queueName: 'qbt-sort', status: 'running' };
+  const check = { id: 'a', queueName: 'integrity-check', status: 'running' };
+  const done = { id: 'c', status: 'completed' };
+  const older = { id: 'd', status: 'failed' };
+  const input = [done, check, sort, older];
+  assert.deepEqual(orderMediaRuns(input), [sort, check, done, older]);
+  assert.deepEqual(input, [done, check, sort, older]);
+  assert.deepEqual(orderMediaRuns([sort, done, check, older]), [sort, check, done, older]);
+  assert.match(source, /runs = orderMediaRuns\(snapshot/);
+});
 
 const componentPath = new URL('./MediaOpsTabPane.svelte', import.meta.url);
 const source = readFileSync(componentPath, 'utf8');

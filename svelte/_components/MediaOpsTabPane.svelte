@@ -2,7 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { activeTab } from '../_states/activeTab.js';
   import { formatBytes } from '../_helpers/xFormatter.js';
-  import { isMediaOpsPollingEnabled, reconcileMediaOpsPolling } from '../_helpers/mediaOpsPolling.js';
+  import { isMediaOpsPollingEnabled, orderMediaRuns, reconcileMediaOpsPolling } from '../_helpers/mediaOpsPolling.js';
 
   let snapshot = { run: {}, runs: [], queues: [], items: [], steps: [] };
   let loading = true;
@@ -191,7 +191,7 @@
   }
 
   $: if (mounted) updatePolling($activeTab);
-  $: runs = snapshot?.runs || [];
+  $: runs = orderMediaRuns(snapshot?.runs || []);
   $: queues = snapshot?.queues || [];
   $: steps = snapshot?.steps || [];
   $: activeRuns = runs.filter((recent) => recent.status === 'running' || recent.status === 'queued');
