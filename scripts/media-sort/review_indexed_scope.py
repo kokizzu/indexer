@@ -1,4 +1,7 @@
 """Check a single indexed title without decoding, mutating files or adding torrents."""
+from collections import defaultdict
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -105,7 +108,71 @@ def live_queue():
     return rows
 
 
-def episodes(title, files, queue_reader=None):
+def split_title(path):
+    parts = re.split(r"(?i)\bS(\d{1,3})\b", path.name.split("[", 1)[0])
+    if len(parts) == 1:
+        return parts[0].strip(), None
+    return parts[0].strip(), int(parts[1]) if len(parts) == 3 else None
+
+
+def folder_index(folders):
+    index = defaultdict(set)
+    for path in folders:
+        title, season = split_title(path)
+        for key in season_identity(title, season)[0]:
+            index[key].add((path, season))
+    return index
+
+
+def alias_index(rows, season):
+    if not season:
+        return {}
+    groups = defaultdict(set)
+    for row in rows:
+        if (row.get("active") == "yes" and row.get("mapping_type") == "alias_append"
+                and row.get("season") in (None, "", "0", str(season), f"{season:02}")):
+            canonical = row.get("canonical_title") or ""
+            if canonical:
+                groups[canonical].update(norm(s) for s in [row["alias"], *canonical.split(",")] if norm(s))
+    lookup = defaultdict(set)
+    for group in groups.values():
+        for key in group:
+            lookup[key].update(group)
+    return lookup
+
+
+def expand_aliases(aliases, lookup):
+    # Expand in place so the subsequent qB ownership check sees the same aliases.
+    pending = list(aliases)
+    while pending:
+        extra = lookup.get(pending.pop(), set()) - aliases
+        pending.extend(extra)
+        aliases.update(extra)
+
+
+def season_overlaps(scope, season, aliases, folders):
+    if not isinstance(folders, dict):
+        folders = folder_index(folders)
+    others = {str(path) for alias in aliases for path, s in folders.get(alias, ())
+              if path != scope and s in (None, season)}
+    return others
+
+
+def indexed_folders(keys):
+    roots = (sorter.ANIME_STAGING, sorter.ANIME_FINAL, sorter.EASTERN_STAGING,
+             sorter.EASTERN_FINAL, sorter.WESTERN_FINAL, sorter.ws_root_for(None),
+             sorter.WESTERN_FINAL.parent / "_w2sort", sorter.EASTERN_MOVIE_ROOT)
+    # The worker expects one JSON document, without the sorter's timing output.
+    with PinnedPaths(roots) as pins, redirect_stdout(StringIO()):
+        if not sorter.load_library_index([], keys):
+            raise ValueError("No library snapshot")
+        paths = [Path(row["path"]) for root in roots for row in sorter.indexed_children(root)
+                 if int(row.get("is_dir") or 0) == 1]
+        pins.recheck()
+        return paths
+
+
+def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_folders):
     season = re.findall(r"(?i)\bS(\d{1,3})\b", title)
     if len(season) != 1:
         return "review", "No unique season; verify movie, special or series identity"
@@ -114,6 +181,17 @@ def episodes(title, files, queue_reader=None):
     aliases, ranges, totals = season_identity(prefix, number)
     if len(totals) > 1 or not files:
         return "review", "Conflicting season totals or empty folder"
+    if scope is not None:
+        lookup = alias_index(sorter.manual_alias_rows(), number)
+        expand_aliases(aliases, lookup)
+        if not any(len(sorter.norm(key)) >= 5 for key in aliases):
+            return "review", "Title too short for a scoped alias lookup"
+        folders = folder_reader(aliases)
+        if scope not in folders:
+            return "deferred", "Scope not found in title snapshot; refresh index before gap review"
+        others = season_overlaps(scope, number, aliases, folders)
+        if others:
+            return "review", f"Possible season overlap ({len(others)}); verify editions: {min(others)}"
     seen = set()
     for file in files:
         ep = member_number(file.stem, number, aliases, ranges)
@@ -208,7 +286,7 @@ def review(scope, lane):
             return "review", "No recognized videos; preserve existing inventory"
         files.sort()
         if lane == "episode-coverage":
-            result = episodes(scope.name, files, live_queue)
+            result = episodes(scope.name, files, live_queue, scope)
         elif lane == "english-subtitles":
             result = subtitles(scope, files)
         else:

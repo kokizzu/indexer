@@ -1,5 +1,5 @@
 """Read-only gap candidates. Never infer absence or queue from a snapshot alone."""
-from collections import Counter, defaultdict
+from collections import Counter
 from contextlib import redirect_stdout
 import json
 import os
@@ -9,41 +9,9 @@ import sys
 import time
 
 from media_mount_guard import PinnedPaths, preflight
-from review_indexed_scope import member_number, norm, season_identity, queue_coverage, stalled
+from review_indexed_scope import (alias_index, expand_aliases, folder_index, member_number, norm, season_identity,
+                                  queue_coverage, season_overlaps, split_title, stalled)
 import sort_finished_qbt_current as sorter
-
-
-def split_title(path):
-    parts = re.split(r"(?i)\bS(\d{1,3})\b", path.name.split("[", 1)[0])
-    if len(parts) == 1:
-        return parts[0].strip(), None
-    return parts[0].strip(), int(parts[1]) if len(parts) == 3 else None
-
-
-def folder_index(folders):
-    index = defaultdict(set)
-    for path in folders:
-        title, season = split_title(path)
-        for key in season_identity(title, season)[0]:
-            index[key].add((path, season))
-    return index
-
-
-def alias_index(rows, season):
-    if not season:
-        return {}
-    groups = defaultdict(set)
-    for row in rows:
-        if (row.get("active") == "yes" and row.get("mapping_type") == "alias_append"
-                and row.get("season") in (None, "", "0", str(season), f"{season:02}")):
-            canonical = row.get("canonical_title") or ""
-            if canonical:
-                groups[canonical].update(norm(s) for s in [row["alias"], *canonical.split(",")] if norm(s))
-    lookup = defaultdict(set)
-    for group in groups.values():
-        for key in group:
-            lookup[key].update(group)
-    return lookup
 
 
 def inspect_season(scope, files, queue, folders, rows, now):
@@ -54,15 +22,8 @@ def inspect_season(scope, files, queue, folders, rows, now):
     if not aliases or len(totals) > 1:
         return dict(state="identity-review")
     lookup = rows if isinstance(rows, dict) else alias_index(rows, season)
-    pending = list(aliases)
-    while pending:
-        extra = lookup.get(pending.pop(), set()) - aliases
-        pending.extend(extra)
-        aliases.update(extra)
-    if not isinstance(folders, dict):
-        folders = folder_index(folders)
-    others = {str(path) for alias in aliases for path, s in folders.get(alias, ())
-              if path != scope and s in (None, season)}
+    expand_aliases(aliases, lookup)
+    others = season_overlaps(scope, season, aliases, folders)
     if others:
         return dict(state="overlap", others=sorted(others))
     seen = {member_number(file.stem, season, aliases, ranges) for file in files}

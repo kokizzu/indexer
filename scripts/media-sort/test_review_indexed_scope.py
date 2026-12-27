@@ -6,6 +6,26 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_followup_blocks_cross_root_alias_before_gap_search(self):
+        scope = Path("/anime/Hotel Inhumans S02 [1of2Ew0]")
+        other = Path("/staging/Other Name S02 [2-2of_w0]")
+        rows = [dict(active="yes", mapping_type="alias_append", alias="Intermediate",
+                     canonical_title="Hotel Inhumans", season="02"),
+                dict(active="yes", mapping_type="alias_append", alias="Other Name",
+                     canonical_title="Intermediate", season="2")]
+        files = [Path("Hotel.Inhumans.S02E01.mkv")]
+        with patch.object(review.sorter, "manual_alias_rows", return_value=rows):
+            result = review.episodes(scope.name, files, self.fail, scope,
+                                     lambda keys: [scope, other] if "othername" in keys else [scope])
+            self.assertEqual(result[0], "review")
+            self.assertIn(str(other), result[1])
+            self.assertNotIn("Unqueued", result[1])
+            result = review.episodes(scope.name, files, lambda: [], scope,
+                                     lambda keys: [scope, Path("/staging/Other Name S01 [2Ew0]")])
+            self.assertIn("Unqueued: 2", result[1])
+            self.assertEqual(review.episodes(scope.name, files, self.fail, scope,
+                                            lambda keys: [other])[0], "deferred")
+
     def test_post_move_gap_reasons_use_live_owners(self):
         files = [Path("Show.S01E01.mkv")]
         queue = [dict(name="Series.S01E02.mkv", state="downloading"),
