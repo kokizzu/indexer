@@ -26,6 +26,42 @@ SPEC.loader.exec_module(MODULE)
 
 
 def main() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        first = root / "Series S01E03.mkv"
+        second = root / "library" / first.name
+        second.parent.mkdir()
+        for path in (first, second):
+            path.write_bytes(b"same")
+        key = MODULE.decode_work_key(first, first.stat())
+        assert key == MODULE.decode_work_key(second, second.stat())
+        assert MODULE.decode_work_key(root / "01.mkv", first.stat()) != MODULE.decode_work_key(
+            second.parent / "01.mkv", second.stat()
+        )
+        previous = MODULE.ROOT, MODULE._decode_uncached
+        MODULE.ROOT = root / "receipts"
+        calls = []
+
+        def simulate_decode(path, before, digest, *args):
+            calls.append(path)
+            receipt = dict(sha256=digest, size=before.st_size, decode_exit=0,
+                           probe={"streams": [{"codec_type": "video"}]})
+            with sqlite3.connect(MODULE.ROOT / "receipts.sqlite") as db:
+                db.execute("INSERT INTO receipts VALUES (?,?,?)",
+                           (digest, before.st_size, json.dumps(receipt)))
+                MODULE.remember_file_identity(db, path, before, digest)
+            return digest
+
+        MODULE._decode_uncached = simulate_decode
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(MODULE.verify, (first, second)))
+            assert len(calls) == 1 and results[0] == results[1]
+            second.write_bytes(b"diff")
+            assert MODULE.verify(second) != results[0] and len(calls) == 2
+        finally:
+            MODULE.ROOT, MODULE._decode_uncached = previous
+
     assert MODULE.ffmpeg_decode_options() == [
         "ffmpeg", "-v", "error", "-xerror", "-nostdin", "-threads", "1",
         "-filter_threads", "1", "-filter_complex_threads", "1", "-err_detect", "explode",
@@ -268,6 +304,10 @@ def main() -> None:
             MODULE.subprocess.run = old_run
             MODULE.run_ffmpeg_with_progress = old_ffmpeg
         assert calls["input_options"] == str(pinned)
+        with sqlite3.connect(cache / "receipts.sqlite") as db:
+            receipt = json.loads(db.execute("SELECT result FROM receipts").fetchone()[0])
+            assert receipt["work_key"] == MODULE.decode_work_key(original, pinned.stat())
+            assert receipt["decode_exit"] == 0
         assert calls["probe_command"][-1] == str(pinned)
         assert str(pinned) in calls["decode_command"]
         assert calls["decode_command"][:len(MODULE.ffmpeg_decode_options())] == MODULE.ffmpeg_decode_options()

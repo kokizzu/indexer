@@ -65,6 +65,12 @@ def stat_identity(path, stat_result):
     return (str(path), stat_result.st_dev, stat_result.st_ino, stat_result.st_size,
             stat_result.st_mtime_ns, stat_result.st_ctime_ns)
 
+def decode_work_key(path, stat_result):
+    # This only serializes work. A matching name never authorizes receipt reuse.
+    path=Path(path)
+    parts=(path.name.casefold(),stat_result.st_size) if len(path.stem)>=10 else stat_identity(path,stat_result)
+    return hashlib.sha256('\0'.join(map(str,parts)).encode()).hexdigest()[:32]
+
 def ensure_receipt_schema(connection):
     connection.execute('CREATE TABLE IF NOT EXISTS receipts(hash TEXT PRIMARY KEY,size INTEGER,result TEXT)')
     connection.execute('''CREATE TABLE IF NOT EXISTS file_receipt_identities (
@@ -563,8 +569,8 @@ def verify(path, read_path=None, pass_fds=()):
     before=source.stat();ROOT.mkdir(parents=True,exist_ok=True)
     locks=ROOT/'inflight';locks.mkdir(exist_ok=True)
     identity=stat_identity(p,before)
-    identity_key=hashlib.sha256('\0'.join(map(str,identity)).encode()).hexdigest()
-    with (locks/('file-'+identity_key[:32]+'.lock')).open('a') as identity_lock:
+    identity_key=decode_work_key(p,before)
+    with (locks/('file-'+identity_key+'.lock')).open('a') as identity_lock:
         try:
             fcntl.flock(identity_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:
@@ -733,7 +739,7 @@ def _decode_uncached(p,before,digest,source,pass_fds,profile):
         raise AssertionError('Decode requires review: '+str(p))
     assert content_hash(source)==digest,'File content changed during decode'
     receipt=dict(path=str(p),size=before.st_size,mtime_ns=before.st_mtime_ns,sha256=digest,
-                 decode_profile=profile,
+                 decode_profile=profile,work_key=decode_work_key(p,before),
                  checked=time.time(),probe=metadata,chapter_metadata_retry=chapter_retry,audio_clock_retry=audio_clock_retry,
                  chapter_metadata_ignored=mov_format,
                  video_clock_retry=video_clock_retry,
