@@ -6,6 +6,16 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_single_folder_repeats_do_not_fill_a_gap(self):
+        scope = Path("GHOST CONCERT missing Songs S01 [12of_w0]")
+        files = [scope / f"[Trix] Ghost Concert Missing Songs S01E{ep:02}.mkv" for ep in range(1, 13)]
+        alternate = scope / "[SubsPlease] Ghost Concert - missing Songs - 09 (480p).mkv"
+        for members, missing in ((files, []), (files[:-1], [12])):
+            result = inspect_season(scope, members + [alternate], [], [], [], 0)
+            self.assertEqual(result["missing"], missing)
+            self.assertEqual(result["repeated"], [9])
+            self.assertIn(scope, report_rows({scope: result}))
+
     def test_legacy_batch_tags_cannot_hide_an_existing_season(self):
         scope = Path("Clevatess S02 [13of_w0]")
         other = Path("Majuu no Ou to Akago to Shikabane no Yuusha (Clevatess) "

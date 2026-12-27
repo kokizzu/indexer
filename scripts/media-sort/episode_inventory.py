@@ -72,7 +72,8 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
             if coverage:
                 result["coverage"] = coverage
         return result
-    seen = {member_number(file.stem, season, aliases, ranges) for file in files}
+    counts = Counter(member_number(file.stem, season, aliases, ranges) for file in files)
+    seen = counts.keys()
     if None in seen or 0 in seen:
         return dict(state="numbering-review")
     marker = re.search(r"\[(?:[-,\d]+of)?(\d+)Ew", scope.name)
@@ -82,19 +83,20 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
     if (known and recorded and known != recorded) or not max(seen) <= (total or max(seen)) <= 5000:
         return dict(state="total-review")
     gaps = set(range(1, (total or max(seen)) + 1)) - seen
+    repeated = sorted(n for n, count in counts.items() if count > 1)
     # Never assign a season to a gap or qB candidate from a title alone.
     if named:
         if gaps:
             return dict(state="numbering-review")
         return dict(state="covered", total=total, known=known, owned=sorted(seen),
-                    queued=[], stalled=[], missing=[])
+                    queued=[], stalled=[], missing=[], repeated=repeated)
     coverage = queue_coverage(queue, season, aliases, ranges, gaps, now)
     if coverage["state"] == "queue-review":
         return coverage
     queued, slow = coverage["queued"], coverage["stalled"]
     return dict(state="candidate" if gaps - queued else "covered" if total and not gaps else "pending",
                 total=total, known=known, owned=sorted(seen), queued=sorted(queued),
-                stalled=sorted(slow), missing=sorted(gaps - queued))
+                stalled=sorted(slow), missing=sorted(gaps - queued), repeated=repeated)
 
 
 def report_rows(results, focus=""):
@@ -103,7 +105,7 @@ def report_rows(results, focus=""):
     # A folder marker alone is not evidence of a released, unowned episode.
     return {p: r for p, r in results.items()
             if r["state"] in ("covered", "total-review") or r.get("stalled") or r.get("coverage")
-            or (r["state"] == "candidate" and r.get("known") and r.get("missing"))}
+            or r.get("repeated") or (r["state"] == "candidate" and r.get("known") and r.get("missing"))}
 
 
 def main():
