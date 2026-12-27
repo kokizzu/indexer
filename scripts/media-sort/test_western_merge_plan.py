@@ -72,8 +72,15 @@ class WesternPlanTest(unittest.TestCase):
                 (2, 'pending', '/old/S/b', ''),
             ])
             rows = [dict(source='/old/S', destination='/new/S', aliases=['/alias/S'])]
+            rows.append(dict(source='/other/S', destination='/other-new/S', aliases=['/alias/S'],
+                             managed=['/other-new/S/file.mkv']))
             annotate_indexer(rows, db)
             self.assertEqual(rows[0]['indexer'], {'pending': 2, 'running': 1})
+            self.assertEqual(rows[0]['claims_by_role'], {
+                'source': {'pending': 1}, 'destination': {'pending': 2}, 'alias': {'running': 1}})
+            self.assertEqual(rows[1]['claims_by_role'], {
+                'alias': {'running': 1}, 'destination': {'qbt': 1}})
+            self.assertEqual(rows[1]['managed'], ['/alias/S/e', '/other-new/S/file.mkv'])
             self.assertTrue(rows[0]['managed'])
 
     def test_shared_save_root_does_not_reserve_unrelated_seasons(self):

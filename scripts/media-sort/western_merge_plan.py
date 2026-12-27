@@ -104,11 +104,18 @@ def annotate_indexer(rows, db):
     # Scan the queue once. A job spanning both sides still counts only once per tree.
     trees = defaultdict(set)
     ancestors = defaultdict(set)
+    roles = [defaultdict(Counter) for _ in rows]
     for index, row in enumerate(rows):
-        for root in (row['source'], row['destination'], *row['aliases']):
-            trees[root].add(index)
+        roots = [('source', row['source']), ('destination', row['destination'])]
+        roots.extend(('alias', path) for path in row['aliases'])
+        for role, root in roots:
+            trees[root].add((index, role))
             for parent in Path(root).parents:
-                ancestors[str(parent)].add(index)
+                ancestors[str(parent)].add((index, role))
+        for path in row.get('managed', ()):
+            for role in {role for role, root in roots if
+                         Path(path).is_relative_to(root) or Path(root).is_relative_to(path)}:
+                roles[index][role]['qbt'] += 1
     counts = [Counter() for _ in rows]
     claims = [set(row.get('managed', ())) for row in rows]
     for state, source, destination in db.execute("""
@@ -126,13 +133,17 @@ def annotate_indexer(rows, db):
             while key:
                 matches.update(trees.get(key, ()))
                 key = key.rpartition('/')[0]
-            for index in matches:
+            for index, _ in matches:
                 claims[index].add(path)
             touched.update(matches)
-        for index in touched:
+        # One item can block both endpoints, but is still one job in the row total.
+        for index, role in touched:
+            roles[index][role][state] += 1
+        for index in {i for i, _ in touched}:
             counts[index][state] += 1
-    for row, count, paths in zip(rows, counts, claims):
+    for row, count, paths, by_role in zip(rows, counts, claims, roles):
         row['indexer'] = dict(count)
+        row['claims_by_role'] = dict(by_role)
         row['managed'] = sorted(paths)
 
 
