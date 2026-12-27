@@ -334,6 +334,7 @@ def indexed_folders(keys):
 
 
 VERIFIED_FIRST_SEASONS = {
+    "ganbarenakamurakungoforitnakamurakun",
     "dekinnomogura2025",
     "blueorchestraaonoorchestra",  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26296
     "a3seasonspringsummer", "ichuhalfwaythroughtheidol", "hortensiasaga", "heionsedainoidatentachi",
@@ -341,6 +342,14 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://www.primevideo.com/detail/0H3LHAH096DIMVCYLP8HSAP8AM
+    (1, 13, {"ganbarenakamurakungoforitnakamurakun", "ganbarenakamurakun", "goforitnakamurakun"}),
+    # https://www.primevideo.com/detail/0LQKTL3NYE5BG5KIL9CCO4GEVL
+    (1, 24, {"candycaries"}),
+    # https://www.iq.com/album/celestial-bonds-2025-1mjy70ub4d5
+    (1, 18, {"celestialbonds"}),
+    # https://anilist.co/anime/166444
+    (1, 16, {"chengyexiaohe", "tobewinner"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28126
     (1, 12, {"dekinnomogura", "dekinnomogura2025", "dekinnomoguratheearthboundmole"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26292

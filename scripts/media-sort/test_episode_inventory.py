@@ -6,6 +6,17 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_unseparated_bilingual_library_name_blocks_duplicate_recovery(self):
+        scope = Path("Go For It Nakamura-kun S01 [13of_w0]")
+        other = Path("Ganbare! Nakamura-kun!! Go For It Nakamura-kun [13Ew0]")
+        files = [other / f"[ASW] Ganbare! Nakamura-kun!! - {n:02} [1080p HEVC].mkv"
+                 for n in range(1, 14)]
+        staged = [scope / "Go.For.It.Nakamura-kun.S01E13.1080p.mkv"]
+        result = inspect_season(scope, staged, [], [other], [], 0, video_reader=lambda _: files)
+        self.assertEqual(result["state"], "overlap")
+        self.assertEqual(result["coverage"]["repeated"], [13])
+        self.assertEqual(result["coverage"]["unseen"], [])
+
     def test_year_only_completed_folder_prevents_false_mogura_gaps(self):
         scope = Path("Dekin no Mogura The Earthbound Mole S01 [11-12of_w0]")
         other = Path("Dekin no Mogura 2025 [12Ew0]")
@@ -133,6 +144,9 @@ class InventoryTest(unittest.TestCase):
                                      ("Kage no Jitsuryokusha ni Naritakute!", 2, 12),
                                      ("Kakkou no Iinazuke", 2, 12), ("Obey Me!", 2, 12),
                                      ("Spice and Wolf: Merchant Meets the Wise Wolf", 1, 25),
+                                     ("Candy Caries", 1, 24),
+                                     ("Celestial Bonds", 1, 18),
+                                     ("To Be Winner", 1, 16),
                                      ("Mix - Meisei Story", 2, 24),
                                      ("Magilumiere Magical Girls Inc", 2, 12),
                                      ("Ichijyoma Mankitsu Gurashi", 1, 11),
