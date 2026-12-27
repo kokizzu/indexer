@@ -6,6 +6,25 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_revision_cannot_fill_missing_season_episode(self):
+        scope = Path("12-sai, Chicchana Mune no Tokimeki S02 [-6,8-12of12Ew0]")
+        files = [scope / f"[DeadFish] 12-sai.: Chicchana Mune no Tokimeki 2nd Season - {n} [720p][AAC].mp4"
+                 for n in ("01", "02", "03", "04", "05", "05v2", "06", "08", "09", "10", "11", "12")]
+        result = inspect_season(scope, files, [], [], [], 0)
+        self.assertEqual(result["missing"], [7])
+        self.assertEqual(result["known"], 12)
+        self.assertIsNone(member_number(files[0].stem, 1, {"12saichicchanamunenotokimeki"}, []))
+
+    def test_cyborg_japanese_numbering_is_title_specific(self):
+        scope = Path("Cyborg Kuro-chan S01 1999 [66of_w0]=engsubpending")
+        files = [scope / f"サイボーグクロちゃん(1999) 第{n:02}話 「題名」 (WEB-record 640x480 x265).mp4"
+                 for n in range(1, 67)]
+        result = inspect_season(scope, files, [], [], [], 0)
+        self.assertEqual(result["state"], "covered")
+        self.assertEqual(result["known"], 66)
+        self.assertIsNone(member_number(files[0].stem, 1, {"other"}, []))
+        self.assertIsNone(member_number(files[0].stem, 2, {"cyborgkurochan"}, []))
+
     def test_named_earlier_season_is_not_a_duplicate_of_later_release(self):
         for title, season, total, earlier, alias in (
             ("Yowamushi Pedal", 5, 25, "Yowamushi Pedal, Grande Road 2014 [24Ew0]", "Yowamushi Pedal"),

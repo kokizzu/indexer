@@ -127,6 +127,15 @@ def check_segment_order(title, season, files, totals):
 
 def member_number(stem, season, aliases, ranges):
     stem = re.sub(r"^\[[^]]+\]\s*", "", stem)
+    if season == 2 and "12saichicchanamunenotokimeki" in aliases:
+        release = re.fullmatch(r"(?i)12-sai\.: Chicchana Mune no Tokimeki 2nd Season - "
+                               r"(\d{2})(?:v\d+)? \[720p\]\[AAC\]", stem)
+        if release:
+            return int(release[1])
+    if season == 1 and "cyborgkurochan" in aliases:
+        japanese = re.fullmatch(r"サイボーグクロちゃん\(1999\) 第(\d{2})話 「[^」]+」 \(WEB-record 640x480 x265\)", stem)
+        if japanese:
+            return int(japanese[1])
     if season == 1 and "kakegurui" in aliases:
         revised = re.fullmatch(r"(?i)Kakegurui - Episode (\d{2}) - English Subbed \(Revised\)", stem)
         if revised:
@@ -300,6 +309,8 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=20607
+    (1, 66, {"cyborgkurochan", "サイボーグクロちゃん"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28252
     (2, 21, {"blueorchestra", "aonoorchestra"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28068
@@ -337,6 +348,7 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("12saichicchanamunenotokimeki", 2): 12,  # https://www.tvmaze.com/shows/14693/12-sai-chicchana-mune-no-tokimeki/episodeguide
     ("hypnosismicdivisionrapbattlerhymeanima", 2): 13,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26625
     ("isekaiwasmartphonetotomoni", 2): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26331
     ("kagenojitsuryokushaninaritakute", 2): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=25927
