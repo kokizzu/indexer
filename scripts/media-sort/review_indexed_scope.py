@@ -423,6 +423,10 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://thetv.jp/program/0001070339/plot/
+    (1, 12, {"killblue", "killao"}),
+    # https://www.tvguide.or.jp/db/anime/tongari/season1/episode13/
+    (1, 13, {"tongariboushinoatelier", "witchhatatelier"}),
     # https://www.aniplex.co.jp/lineup/dandivine/products/detail/?id=5585
     (1, 12, {"juuoumujindandivine", "juuoubushindandivine", "dandivine"}),
     # https://yushakei-pj.com/episodes/
@@ -521,6 +525,8 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("thunder3", 1): 12,  # https://www.animatetimes.com/news/details.php?id=1790665761
+    ("yowayowasensei", 1): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28827
     ("humanbugdaigaku", 1): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27668
     ("isekainonbirinouka", 2): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28871
     ("12saichicchanamunenotokimeki", 2): 12,  # https://www.tvmaze.com/shows/14693/12-sai-chicchana-mune-no-tokimeki/episodeguide

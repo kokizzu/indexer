@@ -7,6 +7,28 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_cross_release_overlaps_report_numbers_without_choosing_an_edition(self):
+        cases = [
+            ("KILL BLUE", "Kill Ao", "KILL.BLUE.S01E12.Life.Paths.1080p.mkv", 12),
+            ("Thunder 3", "Thunder 3", "Thunder.3.S01E06.720p.HEVC.x265-MeGusta.mkv", 12),
+            ("Tongari Boushi no Atelier", "Witch Hat Atelier",
+             "[SubsPlease] Tongari Boushi no Atelier - 09 (480p) [12345678].mkv", 13),
+            ("Yowayowa Sensei", "Yowayowa Sensei", "[Judas] Yowayowa Sensei - S01E01.mkv", 12),
+        ]
+        for name, alias, filename, total in cases:
+            with self.subTest(name=name):
+                stage = Path("stage") / f"{name} S01 [1of_w0]"
+                final = Path("library") / f"{alias} S01 [{total}Ew0]"
+                files = [final / f"[Group] {alias} - S01E{n:02}v2.mkv" for n in range(1, total + 1)]
+                result = inspect_season(stage, [stage / filename], [], [final], [], 0,
+                                        video_reader=lambda _: files)
+                self.assertEqual(result["state"], "overlap")
+                self.assertEqual(result["coverage"]["unseen"], [])
+                self.assertEqual(result["coverage"]["total"], total)
+                self.assertNotIn("missing", result)
+                self.assertNotIn("coverage", inspect_season(
+                    stage, [stage / "Other.S01E01.mkv"], [], [final], [], 0, video_reader=lambda _: files))
+
     def test_dandivine_batch_review_preserves_local_coverage_without_authorizing_recovery(self):
         scope = Path("Juuou Mujin Dandivine, Dandivine S01 2026 [12of_w0]")
         batch = dict(name="[Judas] Juuou Bushin Dandivine (Dandivine) (Season 01) [1080p]", hash="pack")
