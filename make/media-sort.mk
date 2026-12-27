@@ -474,6 +474,11 @@ media-western-merge-plan:
 media-western-merge-test:
 	python3 -B scripts/media-sort/test_western_merge_plan.py
 
+# Detached Western seasons: inspect each stage before committing its exact selection.
+.PHONY: media-western-transfer-plan media-western-transfer-copy media-western-transfer-retire
+media-western-transfer-plan media-western-transfer-copy media-western-transfer-retire:
+	python3 -B scripts/media-sort/western_transfer.py $(@:media-western-transfer-%=%)
+
 .PHONY: media-ops-inventory-review media-ops-inventory-review-test
 # Optional MEDIA_REVIEW_INTEGRITY_RUN and MEDIA_REVIEW_TITLES='Alias|Other title'
 # return all matching path states (including verified) for that integrity run only.

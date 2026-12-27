@@ -7,6 +7,37 @@ from western_merge_plan import managed_paths, plan
 
 
 class WesternPlanTest(unittest.TestCase):
+    def test_transfer_review_and_byte_comparison(self):
+        from western_transfer import transfer
+        with tempfile.TemporaryDirectory() as temp:
+            src, dst = Path(temp)/'source', Path(temp)/'destination'
+            src.mkdir()
+            (src/'ep.mkv').write_bytes(b'video')
+            guard = lambda: None
+            key = transfer(src, dst, 'plan', '', guard)['review']
+            with self.assertRaises(ValueError):
+                transfer(src, dst, 'copy', 'stale', guard)
+            self.assertFalse(dst.exists())
+            def busy():
+                raise ValueError('busy')
+
+            with self.assertRaisesRegex(ValueError, 'busy'):
+                transfer(src, dst, 'copy', key, guard, busy)
+            self.assertFalse(dst.exists())
+            result = transfer(src, dst, 'copy', key, guard)
+            self.assertTrue(src.exists())
+            self.assertEqual(result['action'], 'retire')
+            (dst/'ep.mkv').write_bytes(b'wrong')
+            bad = transfer(src, dst, 'plan', '', guard)
+            with self.assertRaisesRegex(ValueError, 'byte mismatch'):
+                transfer(src, dst, 'retire', bad['review'], guard)
+            self.assertTrue(src.exists())
+            (dst/'ep.mkv').write_bytes(b'video')
+            ready = transfer(src, dst, 'plan', '', guard)
+            transfer(src, dst, 'retire', ready['review'], guard)
+            self.assertFalse(src.exists())
+            self.assertEqual((dst/'ep.mkv').read_bytes(), b'video')
+
     def test_indexer_claims_include_alias_and_destination_not_sibling(self):
         from western_merge_plan import annotate_indexer
         with sqlite3.connect(':memory:') as db:
