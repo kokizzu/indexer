@@ -74,6 +74,10 @@ def season_identity(title, season):
         totals.add(13)
     for needle, display, mapping, total in GLOBAL_ANIME_EPISODE_NUMBERING:
         keys = {norm(s) for s in [needle, display, *display.split(",")]}
+        if needle == "tensei kizoku":
+            # The Japanese release title itself contains a comma. S02 is 13-24.
+            # https://kanteiskill.com/product/bd2
+            keys.add("tenseikizokukanteiskilldenariagaru")
         if aliases & keys:
             aliases.update(keys)
             ranges.extend(mapping)
@@ -419,6 +423,8 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://yushakei-pj.com/episodes/
+    (1, 12, {"yuushakei", "yuushakeinishosu", "sentencedtobeahero", "sentencedtobehero"}),
     # https://www.tbs.co.jp/tv/20261224_CAD9.html
     (2, 12, {"hyoukennomajutsushigasekaiwosuberu", "theicebladesorcerershallruletheworld", "hyouken"}),
     # https://mahoyome.jp/story/detail.html?id=1964

@@ -7,6 +7,29 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_appraisal_skill_both_batches_use_absolute_episode_numbers(self):
+        title = "Tensei Kizoku, Kantei Skill de Nariagaru"
+        series = title + ", As a Reincarnated Aristocrat Ill Use My Appraisal Skill to Rise in the World"
+        stage = Path(series + " S02 2024 [12of12Ew0]=dup4.60GB=check")
+        final = Path(series + " S02 2024 [12Ew0]")
+        files = [stage / f"[SubsPlease] {title} - {n}v2 (480p).mkv" for n in range(13, 25)]
+        batch = [final / f"[ASW] {title} - {n} [1080p HEVC].mkv" for n in range(13, 25)]
+        result = inspect_season(stage, files, [], [final], [], 0, video_reader=lambda _: batch)
+        self.assertEqual(result["coverage"]["repeated"], list(range(1, 13)))
+        self.assertEqual(result["coverage"]["unseen"], [])
+        files[0] = stage / "[ASW] Tensei Kizoku no Isekai Boukenroku - 13 [1080p].mkv"
+        self.assertNotIn("coverage", inspect_season(stage, files, [], [final], [], 0, video_reader=lambda _: batch))
+
+    def test_sentenced_to_be_a_hero_short_release_overlaps_finale(self):
+        stage = Path("Yuusha Kei, Sentenced to Be a Hero, Yuusha-kei ni Shosu S01 [12-12of_w0]")
+        final = Path("Yuusha-kei ni Shosu S01 Choubatsu Yuusha 9004-tai Keimu, Sentenced to Be Hero [12EwE]")
+        files = [stage / "[Judas] Yuusha Kei - S01E12.mkv"]
+        batch = [final / f"[Trix] Sentenced to Be a Hero S01E{n:02} v2 [WEBRip 1080p AV1 Opus].mkv"
+                 for n in range(1, 13)]
+        result = inspect_season(stage, files, [], [final], [], 0, video_reader=lambda _: batch)
+        self.assertEqual(result["coverage"]["unseen"], [])
+        self.assertEqual(result["coverage"]["repeated"], [12])
+
     def test_iceblade_explicit_second_season_is_not_legacy_first(self):
         title = "Hyouken no Majutsushi ga Sekai wo Suberu"
         series = title + ", The Iceblade Sorcerer Shall Rule the World"
