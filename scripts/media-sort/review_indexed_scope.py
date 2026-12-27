@@ -221,7 +221,7 @@ NAMED_TOTALS = {
 }
 
 
-def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_folders):
+def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_folders, *, on_gaps=None):
     season = re.findall(r"(?i)\bS(\d{1,3})\b", title)
     prefix = re.split(r"(?i)\bS\d{1,3}\b", title.split("[", 1)[0])[0].strip()
     named = NAMED_TOTALS.get(norm(prefix)) if not season else None
@@ -263,10 +263,13 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
         if named:
             return "review", f"Missing local episodes {gaps}; verify season aliases before qB recovery"
         if queue_reader is not None:
-            coverage = queue_coverage(queue_reader(), number, aliases, ranges, set(gaps), time.time())
+            queue = queue_reader()
+            coverage = queue_coverage(queue, number, aliases, ranges, set(gaps), time.time())
             if coverage["state"] == "queue-review":
                 return "review", "qB batch or numbering ambiguous; verify manifest before gap recovery"
             queued = coverage["queued"]
+            if known and on_gaps is not None:
+                on_gaps(queue, number, aliases, ranges, (set(gaps) - queued) | coverage["stalled"])
 
             def display(values):
                 return ",".join(map(str, sorted(values)[:40])) + ("..." if len(values) > 40 else "") or "none"
@@ -323,7 +326,7 @@ def subtitles(scope, files):
     return "completed", "Embedded English tracks detected on all videos"
 
 
-def review(scope, lane):
+def review(scope, lane, *, on_gaps=None):
     if not scope.is_absolute() or ".." in scope.parts or not re.search(r"\[[^]]*w[^]]*\]", scope.name):
         return "review", "Not a marked title directory; do not scan a library root"
     with PinnedPaths([scope]) as pins:
@@ -341,7 +344,7 @@ def review(scope, lane):
             return "review", "No recognized videos; preserve existing inventory"
         files.sort()
         if lane == "episode-coverage":
-            result = episodes(scope.name, files, live_queue, scope)
+            result = episodes(scope.name, files, live_queue, scope, on_gaps=on_gaps)
         elif lane == "english-subtitles":
             result = subtitles(scope, files)
         else:

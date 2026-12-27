@@ -1,0 +1,85 @@
+"""Regression cases for exact episode selection from saved qB searches."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import episode_recovery as recovery
+from episode_recovery import select
+
+
+def release(name, digest="a", seeds=5, size=200):
+    return dict(fileName=name, fileUrl="magnet:?xt=urn:btih:" + digest * 40,
+                nbSeeders=seeds, fileSize=size)
+
+
+class RecoveryTest(unittest.TestCase):
+    def test_apply_rechecks_evidence_ownership_and_mount_before_post(self):
+        scope = recovery.sorter.ANIME_STAGING / "Terror Man S01 [1of_w0]"
+        candidate = release("Terror.Man.S01E02.720p.English")
+        queue = []
+
+        def review(path, lane, *, on_gaps):
+            return recovery.review.episodes(path.name, [Path("Terror.Man.S01E01.mkv")],
+                                            lambda: queue, path, lambda keys: [scope], on_gaps=on_gaps)
+
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(recovery.search, "STATE_DIR", Path(folder)), \
+                patch.object(recovery.sorter, "manual_alias_rows", return_value=[]), \
+                patch.object(recovery.review, "review", side_effect=review), \
+                patch.object(recovery, "PinnedPaths"), patch.object(recovery, "preflight") as mount, \
+                patch.object(recovery.sorter, "QbtClient") as client:
+            path = Path(folder) / "1.json"
+            path.write_text(json.dumps({"results": [candidate]}))
+            plan = recovery.recover(scope, 1, 2)
+            approved = plan["selection"]
+            path.write_text(json.dumps({"results": [dict(candidate, nbSeeders=99)]}))
+            with self.assertRaisesRegex(ValueError, "Selection changed"):
+                recovery.recover(scope, 1, 2, approved)
+            path.write_text(json.dumps({"results": [candidate]}))
+            queue.append(dict(name="Terror.Man.S01E02.mkv", hash="b"*40, state="queuedDL"))
+            with self.assertRaisesRegex(ValueError, "No current eligible"):
+                recovery.recover(scope, 1, 2, approved)
+            queue.clear()
+            mount.side_effect = RuntimeError("offline")
+            with self.assertRaisesRegex(RuntimeError, "offline"):
+                recovery.recover(scope, 1, 2, approved)
+            client.return_value.request.assert_not_called()
+            mount.side_effect = None
+            client.return_value.info.return_value = [dict(save_path=str(scope), state="queuedDL")]
+            self.assertEqual(recovery.recover(scope, 1, 2, approved)["state"], "queued")
+            client.return_value.info.assert_called_once_with("a"*40)
+            client.return_value.request.assert_called_once()
+            self.assertEqual(client.return_value.request.call_args.args[2]["savepath"], str(scope))
+
+    def test_provider_errors_and_non_episodes_are_not_releases(self):
+        for name in ("Example.Show.S02E03 [Error]: HTTP 503", "Example.Show.S02E03-04",
+                     "Example.Show.S02E03.exe", "Example.Show.S02E03.Sample.720p",
+                     "Example.Show.S02E03.720p.CAM", "Example.Show.S02E03.720p.S01E02",
+                     "Other.Show.S02E03", "Example.Show.S01E03"):
+            with self.subTest(name=name):
+                self.assertIsNone(select([release(name)], [], 2, 3, {"exampleshow"}, []))
+
+    def test_smallest_seeded_english_and_renamed_owner(self):
+        name = "Example.Show.S02E03.720p"
+        rows = [release(name, size=1), release(name + ".English", "b", size=30),
+                release(name + ".ESub", "c", size=15), release(name + ".English", "d", seeds=0, size=2)]
+        result = select(rows, [], 2, 3, {"exampleshow"}, [])
+        self.assertEqual(result["index"], 2)
+        self.assertIsNone(select(rows, [dict(hash="c"*40, name="Elsewhere")], 2, 3, {"exampleshow"}, []))
+
+    def test_stalled_requires_distinct_better_seeded_hash(self):
+        name = "Example.Show.S02E03.480p"
+        queue = [dict(hash="a"*40, name=name, num_complete=2, num_seeds=0,
+                      state="stalledDL", added_on=1, last_activity=1, progress=0)]
+        rows = [release(name, seeds=4), release(name + ".New", "b", 4)]
+        self.assertIsNone(select(rows, queue, 2, 3, {"exampleshow"}, []))
+        rows[1]["nbSeeders"] = 5
+        self.assertEqual(select(rows, queue, 2, 3, {"exampleshow"}, [])["index"], 1)
+        queue.append(dict(name="Example.Show.S02E03.720p", state="metaDL", hash="f"*40))
+        self.assertIsNone(select(rows, queue, 2, 3, {"exampleshow"}, []))
+
+
+if __name__ == "__main__":
+    unittest.main()
