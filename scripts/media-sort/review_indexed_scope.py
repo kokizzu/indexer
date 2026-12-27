@@ -22,7 +22,15 @@ def norm(text):
 
 
 def title_keys(title):
-    parts = title.split(",")
+    # Keep punctuation inside known titles, including bilingual folder names.
+    joined = title
+    if "," in title:
+        joined = re.sub(r"(?i)\bTadaima,\s*(?=Ojama\s*Saremasu\b|Okaeri\b)", "Tadaima ", joined)
+        joined = re.sub(r"(?i)(Ojama\s*Saremasu!)\s+(?=Pardon the Intrusion\b)", r"\1, ", joined)
+        joined = re.sub(r"(?i)\bPardon the Intrusion,\s*(?=I['\x60’]?m Home\b)", "Pardon the Intrusion ", joined)
+        joined = re.sub(r"(?i)\bSpring, Summer, Fall, Winter And Spring\b",
+                        "Spring Summer Fall Winter And Spring", joined)
+    parts = joined.split(",")
     # The leading shelf label groups different Gundam series, not aliases.
     if norm(parts[0]) == "gundam" and any(norm(part) for part in parts[1:]):
         parts = parts[1:]
@@ -152,6 +160,9 @@ def queue_coverage(queue, season, aliases, ranges, gaps, now):
         normalized = item.get("_key") or norm(name)
         if not any(key in normalized for key in aliases):
             continue
+        if aliases == {"summer"} and re.match(
+                r"(?i)^(?:\[[^\]]+\]\s*)?A3!?\s*-\s*Season Spring (?:and|&) Summer\s*-\s*\d", name):
+            continue
         stem = Path(name).stem if Path(name).suffix.lower() in sorter.VIDEO_EXTENSIONS else name
         ep = member_number(stem, season, aliases, ranges)
         if ep is None:
@@ -187,7 +198,7 @@ def trailing_aliases(path):
     if len(parts) != 2:
         return set()
     match = re.fullmatch(r"\s*(?:\d{4}\s*)?,\s*(.+)", parts[1])
-    return {norm(name) for name in match[1].split(",")} - {""} if match else set()
+    return title_keys(match[1]) if match else set()
 
 
 def folder_index(folders):
@@ -255,6 +266,8 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28878
+    (1, 12, {"tadaimaojamasaremasu", "pardontheintrusionimhome", "ただいまおじゃまされます"}),
     # https://www.tvmaze.com/shows/82402/mobile-suit-gundam-gquuuuuux/episodeguide
     (1, 12, {"mobilesuitgundamgquuuuuux", "gquuuuuux"}),
     # https://hotaru-anime.com/episodes/

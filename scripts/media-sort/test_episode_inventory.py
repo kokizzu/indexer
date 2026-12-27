@@ -46,6 +46,26 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(result["coverage"]["unseen"], missing)
             self.assertEqual(result["coverage"]["folders"][str(alias)], [other])
 
+    def test_commas_inside_titles_do_not_link_unrelated_series_or_movies(self):
+        scope = Path("/new/Pardon the Intrusion Im Home, Tadaima, Ojamasaremasu! S01 [7-7of_w0]")
+        keeper = Path("/final/Tadaima, Ojama Saremasu! Pardon the Intrusion, I`m Home! S01 [12Ew0]")
+        other = Path("/final/Tadaima, Okaeri [12Ew0]")
+        files = [scope / "Pardon.the.Intrusion.Im.Home.S01E07.Busy.on.Christmas.mkv"]
+        library = {keeper: [keeper / f"[ASW] Tadaima, Ojamasaremasu! - {i:02} [1080p HEVC].mkv"
+                            for i in range(1, 13)]}
+        result = inspect_season(scope, files, [], [keeper, other], [], 0, video_reader=library.get)
+        self.assertEqual(result["others"], [str(keeper)])
+        self.assertEqual(result["coverage"]["repeated"], [7])
+        self.assertEqual(result["coverage"]["unseen"], [])
+        summer = Path("/new/summer S01 [2of_w0]")
+        movie = Path("/movies/Spring, Summer, Fall, Winter And Spring 2003 KOREAN [w0]")
+        batch = {"name": "[Erai-raws] A3 - Season Spring and Summer - 01 ~ 12 [1080p]"}
+        local = [summer / "_summer.S01E01.mkv", summer / "_summer.S01E02.mkv"]
+        result = inspect_season(summer, local, [batch], [movie], [], 0)
+        self.assertEqual(result["owned"], [1, 2])
+        ambiguous = {"name": "[Group] _summer - 01 ~ 02"}
+        self.assertEqual(inspect_season(summer, local, [ambiguous], [], [], 0)["state"], "queue-review")
+
     def test_lockdown_combined_order_requires_episode_anchors(self):
         scope = Path("/new/Lockdown Zone Level X S01 [7-12of_w0]")
         files = [scope / f"Lockdown.Zone.Level.X.S01E{i:02}.{name}.1080p.mkv"
