@@ -17,6 +17,20 @@ import (
 	"indexer/model"
 )
 
+func TestWesternImportSelection(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "_ws2sort")
+	d := &Domain{Cfg: conf.Config{UnsortedRoots: []string{root}}}
+	folder := filepath.Join(root, "The Bodies On The Bridge S01 [1of_w0]")
+	for _, bad := range []string{root, folder + "/nested", root + "/../elsewhere", "/"} {
+		if d.westernImportScope(bad) {
+			t.Fatal("unsafe destination", bad)
+		}
+	}
+	if !d.westernImportScope(folder) {
+		t.Fatal("expected one staged season")
+	}
+}
+
 func TestMediaOpsMountPreflightBatchesMoreThanLimit(t *testing.T) {
 	d := New(conf.Config{})
 	root := t.TempDir()

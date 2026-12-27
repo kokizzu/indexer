@@ -471,6 +471,10 @@ media-season-pair-test:
 media-western-merge-plan:
 	python3 -B scripts/media-sort/western_merge_plan.py
 
+.PHONY: media-western-import
+media-western-import:
+	go run ./cmd/western-import
+
 media-western-merge-test:
 	python3 -B scripts/media-sort/test_western_merge_plan.py
 

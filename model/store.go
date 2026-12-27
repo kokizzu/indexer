@@ -183,6 +183,18 @@ func (s *Store) LoadEntriesUnder(path string) ([]FileEntry, error) {
 	return fileEntriesFromRows(rows), nil
 }
 
+// InsertNewSubtree adds a detached import without deleting existing inventory.
+func (s *Store) InsertNewSubtree(path string, entries []FileEntry) error {
+	old, err := s.LoadEntriesUnder(path)
+	if err != nil {
+		return err
+	}
+	if len(old) != 0 {
+		return fmt.Errorf("scope already indexed: %s", path)
+	}
+	return s.insertEntries(entries)
+}
+
 func (s *Store) ReplaceSubtree(path string, entries []FileEntry) error {
 	path = filepath.Clean(strings.TrimSpace(path))
 	if path == "." || path == string(filepath.Separator) || path == "" {

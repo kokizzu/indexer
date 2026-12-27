@@ -423,6 +423,10 @@ func (d *Domain) mediaIndexRootFor(path string) (RootInfo, bool) {
 }
 
 func (d *Domain) refreshMediaOpsIndexScope(scope string) error {
+	return d.scanMediaOpsIndexScope(scope, d.Store.ReplaceSubtree)
+}
+
+func (d *Domain) scanMediaOpsIndexScope(scope string, save func(string, []model.FileEntry) error) error {
 	scope = filepath.Clean(scope)
 	if scope == "." || scope == string(os.PathSeparator) {
 		return fmt.Errorf("refusing broad destination index scope %q", scope)
@@ -500,5 +504,10 @@ func (d *Domain) refreshMediaOpsIndexScope(scope string) error {
 		return fmt.Errorf("walk destination scope: %w", err)
 	}
 	computeSubtreeStats(entries)
-	return d.Store.ReplaceSubtree(scope, entries)
+	if pin != nil {
+		if err := pin.Recheck(scope, true); err != nil {
+			return err
+		}
+	}
+	return save(scope, entries)
 }
