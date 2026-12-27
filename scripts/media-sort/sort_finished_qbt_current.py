@@ -6109,7 +6109,8 @@ def order_apply_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
     return [row for _, row in indexed]
 
 
-def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, str]]:
+def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
+               pins: PinnedPaths | None = None) -> list[dict[str, str]]:
     results: list[dict[str, str]] = []
     eligible = order_apply_rows([row for row in rows if row.get("status") == "apply"])
     for index, row in enumerate(eligible, 1):
@@ -6264,6 +6265,13 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]]) -> list[dict[str, 
                         result["detail"] = "planned season-folder merge did not verify; qB duplicate retained"
                         results.append(result)
                         continue
+                if pins is not None:
+                    pins.recheck()
+                    for path, field in ((current_source, "source_size"), (keeper, "cleanup_size")):
+                        pinned = pins.resolve(path)
+                        if pinned.resolve(strict=True) != path or pinned.stat().st_size != int(row[field]):
+                            raise ValueError("duplicate or keeper changed before qB removal")
+                    pins.recheck()
                 client.delete(torrent_hash, True)
                 removed = False
                 for _ in range(30):
@@ -7089,8 +7097,10 @@ def main(argv: list[str]) -> int:
         if mode == "flatten-mixed-selected":
             return flatten_mixed_selected_rows(client, rows)
         if mode in {"apply", "apply-selected"}:
-            results = apply_rows(client, rows)
-            write_results(RESULTS, results)
+            with PinnedPaths(mount_paths, write=True) as pins:
+                results = apply_rows(client, rows, pins=pins)
+                write_results(RESULTS, results)
+                pins.recheck()
             counts: dict[str, int] = {}
             for result in results:
                 counts[result.get("result", "error")] = counts.get(result.get("result", "error"), 0) + 1

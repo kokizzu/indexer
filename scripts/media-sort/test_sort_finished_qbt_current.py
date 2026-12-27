@@ -276,6 +276,15 @@ def test_qbt_duplicate_delete_waits_for_async_removal() -> None:
         MODULE.time.sleep = lambda _seconds: None
         try:
             qbt = DelayedDeleteQbt()
+            with patch.object(MODULE, "PinnedPaths") as guard:
+                pins = guard.return_value.__enter__.return_value
+                pins.recheck.side_effect = RuntimeError("mount changed")
+                try:
+                    MODULE.apply_rows(qbt, [row], pins=pins)
+                except RuntimeError as exc:
+                    assert str(exc) == "mount changed"
+                pins.recheck.assert_called()
+                assert not qbt.delete_requested and source.exists() and keeper.exists()
             applied = MODULE.apply_rows(qbt, [row])
             assert applied[0]["result"] == "deleted_qbt_and_file", applied[0]
             assert qbt.polls_after_delete >= 3 and not source.exists() and keeper.is_file()
