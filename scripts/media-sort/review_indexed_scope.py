@@ -383,6 +383,8 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=10737 groups TV 01-13 in three videos.
+    (1, 13, {"mangirl", "まんがーる"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27182 (01-13)
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27231 (14-26)
     (2, 26, {"kaminotou", "towerofgod", "kaminotoutowerofgod"}),

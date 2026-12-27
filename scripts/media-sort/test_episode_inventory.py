@@ -7,6 +7,15 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_mangirl_recovers_finale_without_counting_ova(self):
+        scope = Path("Mangirl! S01 [12-12of_w0]")
+        ova = Path("Mangirl!: Asobu Henshuu Girl [14-14of_w0]")
+        files = [scope / "[Commie] Mangirl! - 12 [0F3FB617].mkv"]
+        result = inspect_season(scope, files, [], [scope, ova], [], 0)
+        self.assertEqual(result["known"], 13)
+        self.assertEqual(result["missing"], [*range(1, 12), 13])
+        self.assertEqual(episodes(ova.name, [ova / "Mangirl! - 14 - OVA.mp4"])[0], "review")
+
     def test_nikko_arc_local_season_one_overlaps_series_season_two_only(self):
         arc = "Tougen Anki - Nikko Kegon no Taki-hen"
         scope = Path(arc + " S01 [11-11of_w0]")
