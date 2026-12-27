@@ -186,8 +186,11 @@ def wait_for_owner(client, digest, *, started=False):
     """qB acknowledges add and start before the transfer list catches up."""
     for _ in range(20):
         matches = client.info(digest)
-        if matches and (not started or matches[0]["state"] != "stoppedDL"):
-            return matches
+        if matches:
+            state = matches[0]["state"]
+            if state not in {"checkingResumeData", "checkingDL", "checkingUP"} and not (
+                    started and state == "stoppedDL"):
+                return matches
         time.sleep(0.25)
     return []
 

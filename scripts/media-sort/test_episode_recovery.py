@@ -29,6 +29,14 @@ class RecoveryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             preview("Other")
 
+    def test_batch_waits_for_checking_to_finish_before_selection(self):
+        from unittest.mock import Mock
+        client = Mock()
+        client.info.side_effect = [[{"state": s}] for s in ("checkingResumeData", "checkingDL", "stoppedDL")]
+        with patch.object(recovery.time, "sleep"):
+            self.assertEqual(recovery.wait_for_owner(client, "a"*40), [{"state": "stoppedDL"}])
+        client.request.assert_not_called()
+
     def test_delayed_add_polls_same_hash(self):
         from unittest.mock import Mock
         client = Mock()
