@@ -52,9 +52,15 @@ def member_number(stem, season, aliases, ranges):
     plain = re.fullmatch(
         r"(?i)(.+?)\s+[-–—]\s+(\d{1,4})(?:v\d+)?"
         r"(?:\s*(?:\[(?:[a-f0-9]{8}|\d{3,4}p[^]]*)\]|\(\d{3,4}p\)))*", stem)
-    if not plain or norm(plain[1]) not in aliases:
+    if not plain:
         return None
     ep = int(plain[2])
+    # Fansubs with an explicit season use local numbers, not the series offset.
+    tagged = re.fullmatch(r"(?i)(.+?)\s+S(?:eason\s+)?(\d{1,3})", plain[1])
+    if tagged:
+        return ep if int(tagged[2]) == season and norm(tagged[1]) in aliases else None
+    if norm(plain[1]) not in aliases:
+        return None
     if ranges:
         mapped = {(s, ep - offset) for first, last, s, offset in ranges if first <= ep <= last}
         if len(mapped) != 1:

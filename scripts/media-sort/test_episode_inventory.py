@@ -2,9 +2,21 @@ from pathlib import Path
 import unittest
 
 from episode_inventory import alias_index, inspect_season, stalled
+from review_indexed_scope import member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_season_tag_before_dash_is_local(self):
+        aliases = {"hotelinhumans"}
+        ranges = [(1, 12, 1, 0), (13, 25, 2, 12)]
+        for tag in ("S2", "S02", "Season 2"):
+            stem = f"[ASW] Hotel Inhumans {tag} - 12 [1080p HEVC][F86CC808]"
+            self.assertEqual(member_number(stem, 2, aliases, ranges), 12)
+            self.assertIsNone(member_number(stem, 1, aliases, ranges))
+        for tag in ("S2 Omake", "Special S2", "S1", "S2 Part 2"):
+            self.assertIsNone(member_number(f"Hotel Inhumans {tag} - 12", 2, aliases, ranges))
+        self.assertEqual(member_number("Hotel Inhumans - 13", 2, aliases, ranges), 1)
+
     def test_stall_requires_every_copy_and_a_week_since_add(self):
         scope = Path("/new/Show, Series S01 [1of2Ew0]")
         slow = dict(name="Show.S01E02.mkv", state="stalledDL", last_activity=1, progress=.2)
