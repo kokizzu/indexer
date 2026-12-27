@@ -7,6 +7,17 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_princess_legacy_folder_covers_staged_dubs(self):
+        stage = Path("The Fated Magical Princess Who Made Me a Princess, Mofa Gongzhu De Xiao Fannao S01 [1,12of_w0]")
+        final = Path("The Fated Magical Princess, Who Made Me a Princess 2025 [16EwX]")
+        files = [stage / "Mofa.Gongzhu.De.Xiao.Fannao.S01E01.Fate.Begins.to.Stir.1080p.ZHO.mkv",
+                 stage / "The.Fated.Magical.Princess.Who.Made.Me.a.Princess.S01E12.Episode.12.1080p.JPN.mkv"]
+        batch = [final / f"[SubsPlease] Who Made Me a Princess - {n:02}v2 (480p).mkv" for n in range(1, 17)]
+        result = inspect_season(stage, files, [], [final], [], 0, video_reader=lambda _: batch)
+        self.assertEqual(result["state"], "overlap")
+        self.assertEqual(result["coverage"]["unseen"], [])
+        self.assertEqual(result["coverage"]["repeated"], [1, 12])
+
     def test_yuusanchi_double_episodes_count_both_in_library_and_queue(self):
         folder = Path("Yuusanchi! from Yuuhachi, Welcome to Yu-hachi's House! S01 2026 [16of_w0]")
 

@@ -417,6 +417,9 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://www.iq.com/wiki/en_us/album/who-made-me-a-princess-2025-1m47mcr8vyh
+    (1, 16, {"thefatedmagicalprincesswhomademeaprincess", "thefatedmagicalprincesswhomademeaprincess2025",
+             "whomademeaprincess", "mofagongzhudexiaofannao"}),
     (1, 12, ALICE_GEAR_TV),  # https://www.b-ch.com/titles/8113/
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26620
     (1, 12, {"boushokunoberserk", "berserkofgluttony"}),
