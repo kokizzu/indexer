@@ -366,6 +366,15 @@ def test_revision_limit_uses_smallest_release():
 
 
 def test_exact_plan_keeps_other_owner_paths():
+    old = Path("/staging/Hotel Inhumans S02 2026 [12of_w0]=check")
+    new = old.with_name("Hotel Inhumans S02 2026 [13of_w0]=check")
+    assert not MODULE.defer_marker(old, new)
+    with patch.dict(os.environ, {"QBT_DEFER_MARKER_DIRS": json.dumps([str(old)])}):
+        assert MODULE.defer_marker(old, new)
+        assert not MODULE.defer_marker(old, Path("/final") / new.name)
+        assert not MODULE.defer_marker(old, new.with_name(new.name.replace("S02", "S03")))
+        assert not MODULE.defer_marker(old, new.with_name(new.name + "=unc"))
+        assert not MODULE.defer_marker(old, new.with_name(new.name.replace("13of_", "13E")))
     selected = "1" * 40
     rows = [dict(hash=h, name="Show S01E01", progress=1, amount_left=0)
             for h in (selected, "2" * 40)]

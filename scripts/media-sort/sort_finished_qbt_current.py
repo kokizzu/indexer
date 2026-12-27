@@ -3596,6 +3596,17 @@ def delete_cleanup_entries(raw: str, client: QbtClient) -> list[Path]:
     return removed
 
 
+def defer_marker(old: Path, target: Path) -> bool:
+    """Leave reviewed pending integrity paths stable for a single-season append."""
+    reviewed = json.loads(os.getenv("QBT_DEFER_MARKER_DIRS", "[]"))
+    if not isinstance(reviewed, list) or str(old) not in reviewed or target.parent != old.parent:
+        return False
+    pattern = r"\[[-,\d]+of_(w\w+)\]"
+    before = re.subn(pattern, r"[\1]", old.name)
+    after = re.subn(pattern, r"[\1]", target.name)
+    return before == after and before[1] == 1 and parse_marker(old.name) < parse_marker(target.name)
+
+
 def destination_for(
     rule: Rule, source: Path | None = None, *, additional_episodes: set[int] | None = None,
     exclude_source_folder: bool = False,
@@ -3798,6 +3809,9 @@ def destination_for(
                 display = old.name[:season_match.start()].strip()
     marker = format_episode_marker(all_eps, watch_state=watch_state, total=total)
     target = target_root / f"{display} S{rule.season:02d}{year_suffix} {marker}{suffix}"
+    if old and not merge_sources and old != target and defer_marker(old, target):
+        print(f"DEFER_MARKER {old} => {target}", file=sys.stderr, flush=True)
+        target = old
     if (
         old is not None
         and not merge_sources
