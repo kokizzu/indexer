@@ -490,6 +490,7 @@ media-western-transfer-plan media-western-transfer-copy media-western-transfer-r
 .PHONY: media-ops-inventory-review media-ops-inventory-review-test
 # Optional MEDIA_REVIEW_INTEGRITY_RUN and MEDIA_REVIEW_TITLES='Alias|Other title'
 # return all matching path states (including verified) for that integrity run only.
+# For one unresolved state instead of titles, use MEDIA_REVIEW_STATE=failed with the run ID.
 media-ops-inventory-review:
 	python3 -B scripts/media-sort/report_unresolved_mediaops.py "$(MEDIA_OPS_DB)"
 

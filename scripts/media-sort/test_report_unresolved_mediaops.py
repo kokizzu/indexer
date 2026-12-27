@@ -116,6 +116,22 @@ class UnresolvedMediaOpsReportTests(unittest.TestCase):
             )
             self.assertEqual(digest(database_path), before)
 
+    def test_failed_integrity_only_in_selected_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "progress.sqlite"
+            self.make_database(path)
+            with sqlite3.connect(path) as db:
+                db.execute("UPDATE media_ops_runs SET queue_name='integrity-check'")
+                db.execute("UPDATE media_ops_items SET state='failed' WHERE item_id='running-1'")
+            before = digest(path)
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), str(path)], text=True, capture_output=True,
+                env=dict(os.environ, MEDIA_REVIEW_INTEGRITY_RUN="live-run", MEDIA_REVIEW_STATE="failed"),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([i["item_id"] for i in json.loads(result.stdout)["items"]], ["running-1"])
+            self.assertEqual(digest(path), before)
+
     def test_integrity_lookup_includes_completed_and_matches_literal_paths(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "progress.sqlite"

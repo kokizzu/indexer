@@ -14,10 +14,15 @@ from urllib.parse import quote
 UNRESOLVED_STATES = ("pending", "running", "held", "failed")
 
 
-def report(database_path: Path, run: str = "", titles: str = "") -> dict[str, object]:
+def report(database_path: Path, run: str = "", titles: str = "", state: str = "") -> dict[str, object]:
     condition = "i.state IN (?, ?, ?, ?)"
     params = UNRESOLVED_STATES
-    if run or titles:
+    if state:
+        if not run.strip() or titles or state not in UNRESOLVED_STATES:
+            raise ValueError("provide one unresolved state and an integrity run without title fragments")
+        condition = "i.run_id=? AND r.queue_name='integrity-check' AND i.state=?"
+        params = (run, state)
+    elif run or titles:
         terms = tuple(term.strip() for term in titles.split("|") if term.strip())
         if not run.strip() or not 1 <= len(terms) <= 32:
             raise ValueError("provide an integrity run and 1-32 pipe-separated title fragments")
@@ -94,9 +99,10 @@ def main(argv: list[str]) -> int:
         filename = os.getenv("MEDIA_REVIEW_FILENAME")
         run = os.getenv("MEDIA_REVIEW_INTEGRITY_RUN", "")
         titles = os.getenv("MEDIA_REVIEW_TITLES", "")
-        if filename is not None and (run or titles):
+        state = os.getenv("MEDIA_REVIEW_STATE", "")
+        if filename is not None and (run or titles or state):
             raise ValueError("filename history cannot be combined with integrity filters")
-        data = history(Path(argv[0]), filename) if filename is not None else report(Path(argv[0]), run, titles)
+        data = history(Path(argv[0]), filename) if filename is not None else report(Path(argv[0]), run, titles, state)
         print(json.dumps(data, ensure_ascii=False, indent=2))
     except (OSError, sqlite3.Error, ValueError) as exc:
         print(f"read-only Media Ops report failed: {exc}", file=sys.stderr)
