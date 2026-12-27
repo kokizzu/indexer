@@ -60,6 +60,38 @@ def inspect_tree(src, dst, resolve):
     return list(walk(Path(), False))
 
 
+def alias_conflicts(src, aliases, entries, resolve):
+    """Compare the literal relative paths only; unlike names need edition review."""
+    conflicts = []
+    for alias in aliases:
+        # inspect_tree emits parents before children. Only descend into real
+        # directories, and list each once instead of probing every absent file.
+        children = {}
+        blocked = set()
+        for entry in entries:
+            rel = Path(entry['source']).relative_to(src)
+            target = alias/rel
+            sizes = {}
+            if target.parent in blocked:
+                conflict = 'blocked-parent'
+                blocked.add(target)
+            else:
+                if target != alias and target.name not in children.get(target.parent, ()):
+                    continue
+                path = resolve(alias)/rel
+                meta = path.lstat()
+                actual = kind(meta.st_mode)
+                if entry['kind'] == actual == 'file':
+                    sizes = dict(source_size=entry['size'], destination_size=meta.st_size)
+                if entry['kind'] == actual == 'directory':
+                    children[target] = {p.name for p in path.iterdir()}
+                    continue
+                conflict = entry['kind'] + '/' + actual
+                blocked.add(target)
+            conflicts.append(dict(source=entry['source'], destination=str(target), conflict=conflict, **sizes))
+    return conflicts
+
+
 def staging_preview(src, dst, aliases, entries, resolve):
     """Preview only: never substitute for the literal plan or clear a consumer hold."""
     if (src.parent.name != '_ws2sort' or len(aliases) != 1 or len(entries) != 2
@@ -121,6 +153,7 @@ def plan(old, new, managed, resolve=lambda p: p):
         row = dict(source=str(src), destination=str(dst), aliases=list(map(str, aliases)),
                    managed=owners, entries=entries, size=sum(e['size'] for e in entries))
         try:
+            row['alias_conflicts'] = alias_conflicts(src, aliases, entries, resolve)
             preview = staging_preview(src, dst, aliases, entries, resolve)
             if preview:
                 row['merge_preview'] = preview

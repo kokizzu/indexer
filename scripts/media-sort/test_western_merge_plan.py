@@ -7,6 +7,43 @@ from western_merge_plan import managed_paths, plan
 
 
 class WesternPlanTest(unittest.TestCase):
+    def test_alias_collisions_preserve_claims_and_never_follow_links(self):
+        with tempfile.TemporaryDirectory() as base:
+            old, new = Path(base)/'old', Path(base)/'new'
+            for root in (old, new):
+                for lane in ('_ws', '_ws2sort'):
+                    (root/lane).mkdir(parents=True)
+            src = old/'_ws'/'Atlanta S01 2016 [10Ew0]'
+            dst = new/'_ws'/'Atlanta S01 [10Ew0]=next2watch'
+            for root in (src, dst):
+                root.mkdir()
+                (root/'01.mkv').write_bytes(b'video')
+            (src/'02.mkv').touch()
+            (dst/'02.mkv').mkdir()
+            for folder in ('Extras', 'Link'):
+                (src/folder).mkdir()
+                (src/folder/'01.mkv').touch()
+            (dst/'Extras').touch()
+            (dst/'Link').symlink_to(dst, target_is_directory=True)
+            (src/'03.mkv').touch()
+            row = next(plan(old, new, [dst/'01.mkv']))
+            self.assertEqual(row['managed'], [str(dst/'01.mkv')])
+            self.assertFalse(any(e['conflict'] for e in row['entries']))
+            conflicts = row['alias_conflicts']
+            pair = next(c for c in conflicts if c['conflict'] == 'file/file')
+            self.assertEqual((pair['source_size'], pair['destination_size']), (5, 5))
+            (dst/'01.mkv').write_bytes(b'other cut')
+            changed = next(plan(old, new, []))['alias_conflicts']
+            pair = next(c for c in changed if c['conflict'] == 'file/file')
+            self.assertEqual((pair['source_size'], pair['destination_size']), (5, 9))
+            self.assertEqual({c['destination']: c['conflict'] for c in conflicts}, {
+                str(dst/'01.mkv'): 'file/file', str(dst/'02.mkv'): 'file/directory',
+                str(dst/'Extras'): 'directory/file', str(dst/'Link'): 'directory/special',
+                str(dst/'Extras/01.mkv'): 'blocked-parent', str(dst/'Link/01.mkv'): 'blocked-parent',
+            })
+            for c in conflicts:
+                self.assertEqual(Path(c['source']).relative_to(src), Path(c['destination']).relative_to(dst))
+
     def test_single_gap_preview_preserves_claim_and_rejects_ambiguous_targets(self):
         with tempfile.TemporaryDirectory() as base:
             old, new = Path(base)/'old', Path(base)/'new'
