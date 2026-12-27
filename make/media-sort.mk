@@ -440,6 +440,14 @@ media-ops-sort-status:
 	curl --fail --silent --show-error "$(MEDIA_OPS_URL)/api/media-ops/progress$(if $(strip $(MEDIA_OPS_RUN_ID)),?runId=$(MEDIA_OPS_RUN_ID))"
 
 MEDIA_OPS_DB ?= state/media-sort/progress.sqlite
+# Western series: inspect misplaced trees before any migration.
+.PHONY: media-western-merge-plan media-western-merge-test
+media-western-merge-plan:
+	python3 -B scripts/media-sort/western_merge_plan.py
+
+media-western-merge-test:
+	python3 -B scripts/media-sort/test_western_merge_plan.py
+
 .PHONY: media-ops-inventory-review media-ops-inventory-review-test
 media-ops-inventory-review:
 	python3 -B scripts/media-sort/report_unresolved_mediaops.py "$(MEDIA_OPS_DB)"

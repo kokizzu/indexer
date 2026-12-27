@@ -1,0 +1,122 @@
+"""Preview Western series migration; never move, overwrite or delete media."""
+import json
+import re
+import stat
+from pathlib import Path
+
+from media_mount_guard import PinnedPaths
+from sort_finished_qbt_current import ANIME_FINAL, WESTERN_FINAL, QbtClient
+
+
+LANES = ('_ws', '_ws2sort')
+
+
+def identity(name):
+    stem = name.split('[', 1)[0]
+    season = re.search(r'(?i)(?:^|[ ._(-])s(?:eason[ ._]*)?(\d+)(?!\d)', stem)
+    if season:
+        stem = stem[:season.start()]
+    stem = re.sub(r'(?<!\d)(?:19|20)\d{2}(?!\d)', '', stem)
+    keys = {re.sub(r'[\W_]', '', part.casefold()) for part in stem.split(',')}
+    return keys - {''}, int(season[1]) if season else None
+
+
+def related(left, right):
+    a, x = left
+    b, y = right
+    return bool(a & b) and (x is None or y is None or x == y)
+
+
+def kind(mode):
+    if stat.S_ISDIR(mode):
+        return 'directory'
+    return 'file' if stat.S_ISREG(mode) else 'special'
+
+
+def inspect_tree(src, dst, resolve):
+    # Do not follow links, including when an ancestor on the target is a file.
+    def walk(rel, blocked):
+        source = resolve(src) / rel
+        meta = source.lstat()
+        origin = kind(meta.st_mode)
+        target = None
+        if not blocked:
+            try:
+                target = kind((resolve(dst.parent) / dst.name / rel).lstat().st_mode)
+            except FileNotFoundError:
+                pass
+        conflict = 'blocked-parent' if blocked else ''
+        if target:
+            conflict = origin + '/' + target
+        yield dict(source=str(src/rel), destination=str(dst/rel), kind=origin,
+                   size=meta.st_size if origin == 'file' else 0, mtime_ns=meta.st_mtime_ns,
+                   conflict=conflict)
+        if origin == 'directory':
+            for child in sorted(source.iterdir()):
+                yield from walk(rel/child.name, blocked or target not in (None, 'directory'))
+    return list(walk(Path(), False))
+
+
+def plan(old, new, managed, resolve=lambda p: p):
+    titles = {}
+    for root in (old, new):
+        for lane in LANES:
+            base = root/lane
+            pinned = resolve(base)
+            if not stat.S_ISDIR(pinned.lstat().st_mode):
+                raise ValueError(f'not a directory: {base}')
+            for entry in sorted(pinned.iterdir()):
+                titles[base/entry.name] = identity(entry.name)
+    for src, key in titles.items():
+        if src.parent.parent != old:
+            continue
+        dst = new/src.relative_to(old)
+        aliases = sorted(p for p in titles if p not in (src, dst) and related(key, titles[p]))
+        affected = [src, dst, *aliases]
+        owners = sorted({str(p) for p in managed if any(
+            p.is_relative_to(d) or d.is_relative_to(p) for d in affected)})
+        entries = inspect_tree(src, dst, resolve)
+        yield dict(source=str(src), destination=str(dst), aliases=list(map(str, aliases)),
+                   managed=owners, entries=entries, size=sum(e['size'] for e in entries))
+
+
+def managed_paths(client, roots):
+    managed = set()
+    for info in client.info():
+        for field in ('content_path', 'save_path', 'download_path'):
+            path = Path(info.get(field) or '')
+            if not path.is_absolute() or not any(path.is_relative_to(root) for root in roots):
+                continue
+            if path in roots and field != 'content_path':
+                files = client.files(info['hash'])
+                members = [Path(f.get('name') or '') for f in files]
+                if members and all(p.parts and not p.is_absolute() and '..' not in p.parts for p in members):
+                    managed.update(path/p for p in members)
+                    continue
+            managed.add(path)
+    return managed
+
+
+def main():
+    old, new = ANIME_FINAL.parent, WESTERN_FINAL.parent
+    roots = [root/lane for root in (old, new) for lane in LANES]
+    with PinnedPaths(roots) as pins:
+        for root in roots:
+            if root.resolve(strict=True) != root:
+                raise ValueError(f'unexpected link: {root}')
+        managed = managed_paths(QbtClient(), roots)
+        # Pin each library root, not individual children which may be symlinks.
+        bases = {root:pins.resolve(root) for root in roots}
+
+        def resolve(path):
+            if path in bases:
+                return bases[path]
+            return bases[path.parent]/path.name
+
+        rows = list(plan(old, new, managed, resolve))
+        pins.recheck()
+        print(json.dumps(rows, ensure_ascii=False))
+
+
+if __name__ == '__main__':
+    main()
