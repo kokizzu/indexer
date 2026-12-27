@@ -3378,6 +3378,10 @@ def qbt_episode_duplicate_losers(
     candidates: list[tuple[dict[str, Any], Path]], client: QbtClient | None = None
 ) -> dict[str, Path]:
     """Select one playable qB copy for exact title/season/episode aliases."""
+    # A streamed singleton still gets the normal library collision check in build_plan.
+    if len(candidates) < 2:
+        return {}
+
     grouped: list[list[tuple[dict[str, Any], Path, str, Rule, frozenset[str], str]]] = []
     for info, source in candidates:
         if not source.is_file():

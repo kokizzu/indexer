@@ -311,6 +311,12 @@ def test_ace_finale_cross_group() -> None:
             verify.assert_called_once_with(preferred)
 
 
+def test_single_qbt_candidate_skips_duplicate_probes() -> None:
+    source = Path("/downloads/Example.Show.S01E01.mkv")
+    with patch.object(Path, "is_file", side_effect=AssertionError("unexpected duplicate probe")):
+        assert MODULE.qbt_episode_duplicate_losers([({"name": source.name}, source)]) == {}
+
+
 def test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -889,6 +895,7 @@ def main() -> None:
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
     test_ace_finale_cross_group()
+    test_single_qbt_candidate_skips_duplicate_probes()
     test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate()
     test_complete_short_judas_titles()
     test_revision_limit_uses_smallest_release()
