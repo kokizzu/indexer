@@ -3023,7 +3023,9 @@ def choose_episode_keeper(
     source_path: Path | None = None, *, judas_expanded_title: bool = True,
 ) -> tuple[str, Path | None, list[Path]]:
     """Choose a canonical copy and return all existing files that should lose."""
-    source_edition = release_edition_status(source_name)
+    source_edition = release_edition_status(
+        f"{source_name} {source_path.parent.name}" if source_path is not None else source_name
+    )
     explicitly_uncensored = [
         path for path in existing if release_edition_status(f"{path.name} {path.parent.name}") == "uncensored"
     ]
@@ -3141,7 +3143,7 @@ def plan_anime_movie_duplicate(
 
 
 def release_edition_status(name: str) -> str:
-    if re.search(r"(?i)(?:^|[^a-z0-9])uncensored(?:$|[^a-z0-9])", name):
+    if re.search(r"(?i)(?:(?:^|[^a-z0-9])uncensored|=unc)(?:$|[^a-z0-9])", name):
         return "uncensored"
     normalized = norm(name)
     if "ironclad" in normalized and any(
@@ -5295,6 +5297,10 @@ def build_merge_plan(
     duplicate_losers: set[Path] = set()
     for episode, members in sorted(episode_members.items()):
         if len(members) > 1:
+            # Size and release group cannot establish equivalence between cuts.
+            editions = {release_edition_status(f"{path.name} {path.parent.name}") for path in members}
+            if len(editions) > 1:
+                return [], [f"edition-conflict:E{episode:02d}: {', '.join(sorted(editions))}"], 0, 0, []
             _, losers = choose_existing_episode_keeper(members)
             duplicate_losers.update(losers)
 

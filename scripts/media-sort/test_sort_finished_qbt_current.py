@@ -25,6 +25,31 @@ sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
 
 
+def test_mixed_editions_are_not_merge_losers() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        regular = root / "Senran Kagura S01 [12Ew0]"
+        alternate = root / "Senran Kagura, Ninja Flash S01 2013 [12Ew0]=unc=check"
+        regular.mkdir()
+        alternate.mkdir()
+        episode = regular / "Senran Kagura S01E01.mkv"
+        episode.write_bytes(b"small")
+        other = alternate / "Senran Kagura S01E01 1080p.mkv"
+        other.write_bytes(b"different cut")
+        rule = MODULE.Rule("senran", "anime_episode", root, "Senran Kagura", ("Senran Kagura",), 1, 1)
+        for source, target in ((regular, alternate), (alternate, regular)):
+            items, conflicts, count, size, losers = MODULE.build_merge_plan(
+                [source], target, [], rule, target)
+            assert conflicts and conflicts[0].startswith("edition-conflict:E01"), (items, conflicts, losers)
+            assert (items, count, size, losers) == ([], 0, 0, [])
+        assert MODULE.release_edition_status(regular.name + "=unc") == "uncensored"
+        assert MODULE.release_edition_status(regular.name + "=unclear") == "unknown"
+        assert MODULE.release_edition_status(regular.name + "=cen") == "censored"
+        assert MODULE.choose_episode_keeper("Other", 5, [other], episode.name) == ("existing", other, [])
+        assert MODULE.choose_episode_keeper("Other", other.stat().st_size, [episode], other.name,
+                                            source_path=other) == ("source", None, [])
+
+
 def test_previous_as_batch_results_through_full_planner() -> None:
     cases = (
         (
@@ -1060,6 +1085,7 @@ def test_partial_move_samples_exclude_renames_and_preallocation() -> None:
 def main() -> None:
     test_partial_move_samples_exclude_renames_and_preallocation()
     test_previous_as_batch_results_through_full_planner()
+    test_mixed_editions_are_not_merge_losers()
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
     test_ace_finale_cross_group()
