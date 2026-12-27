@@ -518,8 +518,11 @@ media-ops-followup-test:
 # For a flat batch also specify MEDIA_BATCH_INDEX and MEDIA_BATCH_EPISODES=14,15.
 # Inspect every priority in the metadata-only plan before applying its selection.
 # For an interrupted stopped batch, replan with MEDIA_BATCH_RESUME_HASH before starting.
-.PHONY: media-episode-recovery-plan media-episode-recovery-apply
-media-episode-recovery-plan media-episode-recovery-apply:
+# Selective batch completion: MEDIA_REVIEW_SCOPE and QBT_DETACH_HASH; apply the reviewed
+# MEDIA_RECOVERY_SELECTION only after checking exact members and English coverage.
+MEDIA_EPISODE_RECOVERY_TARGETS := $(addprefix media-episode-recovery-,plan apply detach-plan detach-apply)
+.PHONY: $(MEDIA_EPISODE_RECOVERY_TARGETS)
+$(MEDIA_EPISODE_RECOVERY_TARGETS):
 	MEDIA_OPS_URL="$(MEDIA_OPS_URL)" MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" python3 -B scripts/media-sort/episode_recovery.py $(@:media-episode-recovery-%=%)
 
 media-ops-sort-sync:

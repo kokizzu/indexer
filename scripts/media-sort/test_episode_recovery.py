@@ -15,6 +15,52 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_partial_batch_detach_preserves_disabled_and_shared_files(self):
+        from unittest.mock import Mock
+        digest = "a" * 40
+        with tempfile.TemporaryDirectory() as root:
+            scope = Path(root) / "IDOLiSH7 S02 [13of_w0]"
+            scope.mkdir()
+            rows = [dict(name=f"[Erai-raws] IDOLiSH7 - Second Beat - {n} [1080p][Multiple Subtitle][851B61DF].mkv",
+                         size=3, priority=int(n > 13), progress=1 if n > 13 else 0) for n in (13, 14, 15)]
+            for row in rows[1:]:
+                (scope / row["name"]).write_bytes(b"abc")
+            self.assertEqual(recovery.review.episodes(scope.name, list(scope.iterdir()), lambda: [])[1].split(";")[0],
+                             "Unqueued: 1,2,3,4,5,6,7,8,9,10,11,12,13")
+            info = dict(hash=digest, save_path=str(scope), content_path=str(scope), progress=1, amount_left=0,
+                        state="queuedUP")
+            client = Mock()
+            client.info.return_value = [info]
+            client.files.return_value = rows
+            client.delete.side_effect = lambda *args: setattr(client.info, "return_value", [])
+            pins = Mock()
+            pins.resolve.side_effect = lambda p: p
+            receipt = dict(full_decode="pass", sha256="b"*64, size=3, english_subtitle_streams=[{"index": 2}])
+            with patch.object(recovery.review.gate, "inspect_cached_receipt", return_value=receipt) as read:
+                plan = recovery.detach_batch(client, scope, digest, pins)
+                self.assertEqual(len(plan["files"]), 2)
+                for record, key, changed in (
+                    (info, "save_path", root), (info, "state", "moving"),
+                    (info, "amount_left", 1), (rows[1], "progress", 0.5),
+                    (rows[1], "name", "../" + rows[1]["name"]), (rows[0], "size", 4),
+                ):
+                    with self.subTest(field=key), patch.dict(record, {key: changed}):
+                        with self.assertRaises(ValueError):
+                            recovery.detach_batch(client, scope, digest, pins, plan["selection"])
+                rows[1]["priority"] = 0
+                with self.assertRaises(ValueError):
+                    recovery.detach_batch(client, scope, digest, pins, plan["selection"])
+                rows[1]["priority"] = 1
+                read.side_effect = ValueError("no receipt")
+                with self.assertRaises(ValueError):
+                    recovery.detach_batch(client, scope, digest, pins, plan["selection"])
+                client.delete.assert_not_called()
+                read.side_effect = None
+                result = recovery.detach_batch(client, scope, digest, pins, plan["selection"])
+                client.delete.assert_called_once_with(digest, False)
+                self.assertTrue(result["detached"])
+                self.assertEqual(len(list(scope.iterdir())), 2)
+
     def test_isami_singles_match_only_the_first_season(self):
         aliases = {"soarhighisami", "tobeisami"}
         dvd = "[Soldado-Subs]_Tobe!_Isami_01_[DVD][846E0CDB].mkv"

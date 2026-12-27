@@ -127,8 +127,7 @@ def batch_priorities(files, season, aliases, ranges, targets):
         if (path.is_absolute() or ".." in path.parts or "\\" in name or row["length"] <= 0
                 or path.suffix.lower() not in sorter.VIDEO_EXTENSIONS or UNSAFE.search(path.name)):
             raise ValueError("Unexpected batch member")
-        stem = re.sub(r"(?i)\[multiple subtitles?\](?=(?:\[[a-f0-9]{8}\])?$)", "", path.stem)
-        number = review.member_number(stem, season, aliases, ranges)
+        number = review.member_number(path.stem, season, aliases, ranges)
         if not number or number in found or not segment_matches(path.name, season, number, aliases):
             raise ValueError(f"Ambiguous episode in batch: {path.name!r}")
         found.add(number)
@@ -298,7 +297,83 @@ def recover(scope, job, target, approved=None):
         return result
 
 
+def detach_batch(client, scope, digest, pins, approved=None):
+    """Detach a flat recovery batch only; never delete data from a shared folder."""
+    if not re.fullmatch("[0-9a-f]{40}", digest) or scope.is_symlink():
+        raise ValueError("Expected an exact hash and non-symlink season")
+    title, season = review.split_title(scope)
+    aliases, ranges, totals = review.season_identity(title, season)
+    if not season or len(totals) != 1:
+        raise ValueError("Unverified season")
+
+    def snapshot():
+        pins.recheck()
+        matches = client.info(digest)
+        if len(matches) != 1:
+            raise ValueError("Expected one qB owner")
+        info = matches[0]
+        if (info.get("hash") != digest or not sorter.complete(info)
+                or info.get("state") not in {"uploading", "stalledUP", "queuedUP", "forcedUP", "stoppedUP", "pausedUP"}
+                or info.get("content_path") != str(scope) or info.get("save_path") != str(scope)):
+            raise ValueError("Expected a completed flat batch in the reviewed folder")
+        client.invalidate_files(digest)
+        rows = client.files(digest)
+        manifest = [(row["name"], row["size"], row["priority"]) for row in rows]
+        numbers = set()
+        files = []
+        for row in rows:
+            if row["priority"] == 0:
+                continue
+            name = row["name"]
+            ep = episode(name, season, aliases, ranges)
+            if (Path(name).name != name or Path(name).suffix.lower() not in sorter.VIDEO_EXTENSIONS
+                    or not ep or ep > next(iter(totals)) or ep in numbers or row["progress"] != 1):
+                raise ValueError("Unexpected selected member")
+            numbers.add(ep)
+            path = scope / name
+            pinned = pins.resolve(scope) / name
+            if pinned.is_symlink() or not pinned.is_file() or pinned.stat().st_size != row["size"]:
+                raise ValueError("Selected file missing or changed")
+            receipt = review.gate.inspect_cached_receipt(path)
+            if receipt["full_decode"] != "pass" or receipt["size"] != row["size"]:
+                raise ValueError("Missing playback verification")
+            files.append(dict(path=str(path), episode=ep, size=row["size"], sha256=receipt["sha256"],
+                              english=receipt["english_subtitle_streams"]))
+        if not files or len(rows) <= len(files):
+            raise ValueError("Expected a selective recovery batch")
+        pins.recheck()
+        return dict(hash=digest, files=files, disabled=len(rows)-len(files),
+                    manifest_sha256=hashlib.sha256(json.dumps(manifest).encode()).hexdigest())
+
+    result = snapshot()
+    selection = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+    if approved is None:
+        return dict(result, selection=selection)
+    if approved != selection or snapshot() != result:
+        raise ValueError("Batch changed; review the current plan")
+    client.delete(digest, False)
+    deadline = time.monotonic() + 30
+    while client.info(digest):
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Detach sent; check exact owner before retry")
+        time.sleep(0.25)
+    pins.recheck()
+    for item in result["files"]:
+        receipt = review.gate.inspect_cached_receipt(Path(item["path"]))
+        if receipt["sha256"] != item["sha256"] or receipt["size"] != item["size"]:
+            raise RuntimeError("Detached but retained file changed")
+    pins.recheck()
+    return dict(result, detached=True)
+
+
 def main(mode):
+    if mode in ("detach-plan", "detach-apply"):
+        scope = Path(os.environ["MEDIA_REVIEW_SCOPE"])
+        if scope.parent not in (sorter.ANIME_STAGING, sorter.EASTERN_STAGING, sorter.ws_root_for(None)):
+            raise ValueError("Expected an existing staging season")
+        approved = os.environ["MEDIA_RECOVERY_SELECTION"] if mode == "detach-apply" else None
+        with PinnedPaths([scope], write=approved is not None) as pins:
+            return detach_batch(sorter.QbtClient(), scope, os.environ["QBT_DETACH_HASH"], pins, approved)
     approved = None
     if mode == "apply":
         approved = os.environ["MEDIA_RECOVERY_SELECTION"]
