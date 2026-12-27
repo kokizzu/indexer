@@ -6,6 +6,27 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_split_seasons_need_the_union_not_another_download(self):
+        for title, season, first, last, old in (
+            ("B King", 1, 13, 18, "B King S01 [12Ew0]"),
+            ("Cat Tales", 1, 15, 50, "Ugoku Neko Mukashi Banashi, Cat Tales [14Ew0]=short"),
+            ("Blades of the Guardians", 2, 8, 8, "Blades of the Guardians S02 2026 [7Ew0]"),
+        ):
+            with self.subTest(title=title):
+                scope = Path(f"{title} S{season:02} [{first}-{last}of_w0]")
+                files = [Path(f"{title.replace(' ', '.')}.S{season:02}E{i:02}.1080p.mkv")
+                         for i in range(1, last + 1)]
+                if title == "Cat Tales":
+                    files[:14] = [Path(p.name.replace("Cat.Tales", "Ugoku.Neko.Mukashi.Banashi"))
+                                  for p in files[:14]]
+                staged = files[first - 1:]
+                self.assertEqual(inspect_season(scope, staged, [], [Path(old)], [], 0)["state"], "overlap")
+                merged = inspect_season(scope, files + staged, [], [], [], 0)
+                self.assertEqual(merged["state"], "covered")
+                self.assertEqual(merged["known"], last)
+                self.assertEqual(episodes(scope.name, files, lambda: [])[0], "completed")
+                self.assertEqual(inspect_season(scope, files[:-1], [], [], [], 0)["missing"], [last])
+
     def test_post_season_alias_blocks_gap_recovery_in_both_directions(self):
         english = Path("Blue Orchestra S02 [21of_w0]")
         bilingual = Path("Ao no Orchestra S02, Blue Orchestra [21Ew0]")

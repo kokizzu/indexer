@@ -233,6 +233,8 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://thetvdb.com/series/ugoku-neko-mukashi-banashi
+    (1, 50, {"cattales", "ugokunekomukashibanashi"}),
     # https://thetvdb.com/series/a3-season-spring-summer/seasons/official/1
     (1, 12, {"a3seasonspringsummer", "a3seasonspringandsummer"}),
     # https://thetvdb.com/series/ichu-halfway-through-the-idol
@@ -247,6 +249,8 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("bking", 1): 18,  # https://www.tvmaze.com/shows/90635/bking
+    ("bladesoftheguardians", 2): 8,  # https://www.youtube.com/watch?v=KWkRc-scN8g
     ("terrorman", 1): 8,  # https://thetvdb.com/series/tereomaen/seasons/official/1
     ("imacelebritygetmeoutofhere", 26): 22,
     ("kryptosavestheday", 1): 4,  # https://dcanimated.com/krypto-saves-the-day/
