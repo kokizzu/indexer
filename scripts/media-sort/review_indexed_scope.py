@@ -334,12 +334,21 @@ def indexed_folders(keys):
 
 
 VERIFIED_FIRST_SEASONS = {
+    "dekinnomogura2025",
     "blueorchestraaonoorchestra",  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26296
     "a3seasonspringsummer", "ichuhalfwaythroughtheidol", "hortensiasaga", "heionsedainoidatentachi",
 }
 
 
 INSTALLMENT_ALIASES = (
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28126
+    (1, 12, {"dekinnomogura", "dekinnomogura2025", "dekinnomoguratheearthboundmole"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26292
+    (2, 24, {"mixmeiseistory"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29110
+    (2, 12, {"magilumieremagicalgirlsinc"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28880
+    (1, 11, {"ichijyomamankitsugurashi"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29060
     (1, 12, {"tenmakunojaadugar", "jaadugarawitchinmongolia", "jaadugar"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29086

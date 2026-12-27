@@ -6,6 +6,16 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_year_only_completed_folder_prevents_false_mogura_gaps(self):
+        scope = Path("Dekin no Mogura The Earthbound Mole S01 [11-12of_w0]")
+        other = Path("Dekin no Mogura 2025 [12Ew0]")
+        files = [other / f"[EMBER] Dekin no Mogura - {n:02}.mkv" for n in range(1, 13)]
+        staged = [scope / f"Dekin.no.Mogura.The.Earthbound.Mole.S01E{n}.1080p.mkv" for n in (11, 12)]
+        result = inspect_season(scope, staged, [], [other], [], 0, video_reader=lambda _: files)
+        self.assertEqual(result["state"], "overlap")
+        self.assertEqual(result["coverage"]["repeated"], [11, 12])
+        self.assertEqual(result["coverage"]["unseen"], [])
+
     def test_single_folder_repeats_do_not_fill_a_gap(self):
         scope = Path("GHOST CONCERT missing Songs S01 [12of_w0]")
         files = [scope / f"[Trix] Ghost Concert Missing Songs S01E{ep:02}.mkv" for ep in range(1, 13)]
@@ -123,6 +133,9 @@ class InventoryTest(unittest.TestCase):
                                      ("Kage no Jitsuryokusha ni Naritakute!", 2, 12),
                                      ("Kakkou no Iinazuke", 2, 12), ("Obey Me!", 2, 12),
                                      ("Spice and Wolf: Merchant Meets the Wise Wolf", 1, 25),
+                                     ("Mix - Meisei Story", 2, 24),
+                                     ("Magilumiere Magical Girls Inc", 2, 12),
+                                     ("Ichijyoma Mankitsu Gurashi", 1, 11),
                                      ("Shuiro no Kamen", 1, 12),
                                      ("Choujun! Choujou-senpai", 1, 12),
                                      ("FX Senshi Kurumi-chan", 1, 12),
