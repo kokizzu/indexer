@@ -9,7 +9,8 @@ import sys
 import time
 
 from media_mount_guard import PinnedPaths, preflight
-from review_indexed_scope import (alias_index, expand_aliases, folder_index, member_number, norm, season_identity,
+from review_indexed_scope import (alias_index, check_segment_order, expand_aliases, folder_index,
+                                  member_number, norm, season_identity,
                                   queue_coverage, season_overlaps, split_title, stalled)
 import sort_finished_qbt_current as sorter
 
@@ -19,6 +20,8 @@ def inspect_season(scope, files, queue, folders, rows, now):
     if not season or not files:
         return dict(state="identity-review")
     aliases, ranges, totals = season_identity(title, season)
+    if not check_segment_order(title, season, files, totals):
+        return dict(state="numbering-review")
     if not aliases or len(totals) > 1:
         return dict(state="identity-review")
     lookup = rows if isinstance(rows, dict) else alias_index(rows, season)

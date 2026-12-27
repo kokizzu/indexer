@@ -40,6 +40,24 @@ def season_identity(title, season):
     return aliases, ranges, totals
 
 
+def check_segment_order(title, season, files, totals):
+    # TheTVDB's split segments differ from TVmaze (Put Down is 16 vs 21).
+    # Only infer the two-part finale from this revival's matching aired order.
+    if season != 4 or norm(title) != "mikejudgesbeavisandbutthead":
+        return True
+    anchors = set()
+    for file in files:
+        stem = norm(file.stem)
+        if "s04e21" in stem and "putdown" in stem:
+            return False
+        for key in ("s04e20rescue6911", "s04e22dumbassesofwallstreet"):
+            if key in stem:
+                anchors.add(key)
+    if len(anchors) == 2:
+        totals.add(24)
+    return True
+
+
 def member_number(stem, season, aliases, ranges):
     stem = re.sub(r"^\[[^]]+\]\s*", "", stem)
     explicit = re.fullmatch(r"(?i)(.+?)[ ._-]+S(\d{1,3})E(\d{1,4})(?:v\d+)?((?:[ ._\[].*)?)", stem)
@@ -179,6 +197,8 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
     number = int(season[0])
     prefix = re.split(r"(?i)\bS\d{1,3}\b", title)[0].strip()
     aliases, ranges, totals = season_identity(prefix, number)
+    if not check_segment_order(prefix, number, files, totals):
+        return "review", "Conflicting segment order; match titles before gap recovery"
     if len(totals) > 1 or not files:
         return "review", "Conflicting season totals or empty folder"
     if scope is not None:

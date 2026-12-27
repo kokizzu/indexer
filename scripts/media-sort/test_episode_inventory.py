@@ -6,6 +6,19 @@ from review_indexed_scope import member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_revival_tail_requires_matching_segment_order(self):
+        scope = Path("/new/Mike Judge's Beavis and Butt-Head S04 2026 [-20,22of_w0]=check=raw")
+        prefix = "Mike.Judges.Beavis.and.Butt-Head.S04E"
+        files = [Path(prefix + f"{ep:02}.mkv") for ep in range(1, 20)]
+        files.extend([Path(prefix + "20.Rescue.69-1-1.720p.mkv"),
+                      Path(prefix + "22.Dumbasses.of.Wall.Street.720p.mkv")])
+        result = inspect_season(scope, files, [], [], [], 0)
+        self.assertEqual(result["missing"], [21, 23, 24])
+        self.assertEqual(result["known"], 24)
+        self.assertIsNone(inspect_season(scope, files[:-1], [], [], [], 0)["known"])
+        files.append(Path(prefix + "21.Put.Down.mkv"))
+        self.assertEqual(inspect_season(scope, files, [], [], [], 0)["state"], "numbering-review")
+
     def test_season_tag_before_dash_is_local(self):
         aliases = {"hotelinhumans"}
         ranges = [(1, 12, 1, 0), (13, 25, 2, 12)]
