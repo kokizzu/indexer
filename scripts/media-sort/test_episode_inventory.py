@@ -21,6 +21,10 @@ class InventoryTest(unittest.TestCase):
         file = scope / "[Soldado-Subs] Tobe! Isami - 06 (S01E06) (AMZN 1080p H264 E-AC3) [691C72AE].mkv"
         result = inspect_season(scope, [file], [], [], [], 0)
         self.assertEqual(result.get("owned"), [6])
+        self.assertEqual(result["known"], 50)
+        self.assertEqual(result["missing"], [n for n in range(1, 51) if n != 6])
+        self.assertEqual(inspect_season(Path("Soar High! Isami S01 [6-6of_w0]"),
+                                        [file], [], [], [], 0)["known"], 50)
         for tag in ("S02E06", "S01E07"):
             self.assertIsNone(member_number(file.stem.replace("S01E06", tag), 1, {"tobeisami"}, []))
         self.assertIsNone(member_number(file.stem, 1, {"other"}, []))
