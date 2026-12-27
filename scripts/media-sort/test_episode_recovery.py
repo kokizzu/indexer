@@ -15,6 +15,38 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_delayed_add_polls_same_hash(self):
+        from unittest.mock import Mock
+        client = Mock()
+        client.info.side_effect = [[], [{"state": "stoppedDL"}], [{"state": "stoppedDL"}], [{"state": "stalledDL"}]]
+        with patch.object(recovery.time, "sleep"):
+            self.assertEqual(recovery.wait_for_owner(client, "a"*40), [{"state": "stoppedDL"}])
+            self.assertEqual(recovery.wait_for_owner(client, "a"*40, started=True), [{"state": "stalledDL"}])
+        self.assertEqual(client.info.call_count, 4)
+        client.request.assert_not_called()
+
+    def test_batch_requires_exact_priorities_and_flat_paths(self):
+        batch = dict(files=[dict(path="TV/01.mkv", length=5), dict(path="TV/02.mkv", length=7)],
+                     priorities=[0, 1])
+        files = [dict(name="02.mkv", size=7, priority=1), dict(name="01.mkv", size=5, priority=0)]
+        recovery.verify_batch_selection(batch, files)
+        for change in (dict(priority=1), dict(name="TV/01.mkv"), dict(size=6)):
+            with self.assertRaises(ValueError):
+                recovery.verify_batch_selection(batch, [files[0], {**files[1], **change}])
+
+    def test_batch_preview_excludes_owned_episodes_and_rejects_ambiguity(self):
+        rows = [{"path": f"Season/[Erai-raws] IDOLiSH7 - Second Beat - {n:02} [1080p][Multiple Subtitle][1FA7BBB5].mkv",
+                 "length": 800} for n in range(1, 16)]
+        def preview():
+            return recovery.batch_priorities(rows, 2, {"idolish7secondbeat"}, [], {14, 15})
+        self.assertEqual(preview(), [0] * 13 + [1, 1])
+        rows.append(rows[-1])
+        with self.assertRaises(ValueError):
+            preview()
+        rows[-1] = {"path": "../evil.exe", "length": 1}
+        with self.assertRaises(ValueError):
+            preview()
+
     def test_segment_number_alone_cannot_resolve_competing_orders(self):
         prefix = "Mike.Judges.Beavis.and.Butt.Head.S04E"
         for ep, title in [(21, "Court.Mandated.AA"), (23, "Cornholiozilla")]:

@@ -118,6 +118,72 @@ def cached_options(queue, season, aliases, ranges, gaps):
         for ep, (job, item) in sorted(best.items()))
 
 
+def batch_priorities(files, season, aliases, ranges, targets):
+    priorities = []
+    found = set()
+    for row in files:
+        name = row["path"]
+        path = Path(name)
+        if (path.is_absolute() or ".." in path.parts or "\\" in name or row["length"] <= 0
+                or path.suffix.lower() not in sorter.VIDEO_EXTENSIONS or UNSAFE.search(path.name)):
+            raise ValueError("Unexpected batch member")
+        stem = re.sub(r"(?i)\[multiple subtitles?\](?=(?:\[[a-f0-9]{8}\])?$)", "", path.stem)
+        number = review.member_number(stem, season, aliases, ranges)
+        if not number or number in found or not segment_matches(path.name, season, number, aliases):
+            raise ValueError(f"Ambiguous episode in batch: {path.name!r}")
+        found.add(number)
+        priorities.append(int(number in targets))
+    if not targets or not targets <= found:
+        raise ValueError("Missing requested episodes in batch")
+    return priorities
+
+
+def batch_preview(client, row, season, aliases, ranges, targets, resume=""):
+    url = row["fileUrl"]
+    digest = search._magnet_info_hash(url)
+    if (len(digest) != 40 or len(parse_qs(urlparse(url).query).get("xt", [])) != 1
+            or int(row["nbSeeders"]) < 1 or not search.ENGLISH_MARKERS.search(row["fileName"])
+            or (resume and resume != digest) or (not resume and client.info(digest))):
+        raise ValueError("Expected unowned seeded English batch")
+    if resume:
+        files = [dict(path=f["name"], length=f["size"]) for f in client.files(digest)]
+        priorities = batch_priorities(files, season, aliases, ranges, targets)
+        return dict(hash=digest, files=files, priorities=priorities, resume=True)
+    deadline = time.monotonic() + 45
+    while True:
+        data = json.loads(client.request("POST", "/api/v2/torrents/fetchMetadata", {"source": url}))
+        if data.get("infohash_v1") != digest:
+            raise ValueError("Metadata hash mismatch")
+        if "info" in data:
+            break
+        if time.monotonic() >= deadline:
+            raise ValueError("Metadata not available yet; no transfer added")
+        time.sleep(3)
+    files = data["info"]["files"]
+    priorities = batch_priorities(files, season, aliases, ranges, targets)
+    if any(len(Path(f["path"]).parts) != 2 for f in files):
+        raise ValueError("Only flat season batches are supported")
+    return dict(hash=digest, files=files, priorities=priorities)
+
+
+def verify_batch_selection(batch, actual):
+    expected = [(Path(f["path"]).name, f["length"], priority)
+                for f, priority in zip(batch["files"], batch["priorities"], strict=True)]
+    received = [(f["name"], f["size"], f["priority"]) for f in actual]
+    if sorted(received) != sorted(expected):
+        raise ValueError("Batch manifest or priorities differ; do not start or re-add")
+
+
+def wait_for_owner(client, digest, *, started=False):
+    """qB acknowledges add and start before the transfer list catches up."""
+    for _ in range(20):
+        matches = client.info(digest)
+        if matches and (not started or matches[0]["state"] != "stoppedDL"):
+            return matches
+        time.sleep(0.25)
+    return []
+
+
 def recover(scope, job, target, approved=None):
     if scope.parent not in (sorter.ANIME_STAGING, sorter.EASTERN_STAGING, sorter.ws_root_for(None)):
         raise ValueError("Expected an existing staging season")
@@ -126,16 +192,47 @@ def recover(scope, job, target, approved=None):
         raise ValueError("Refresh stale search evidence")
     rows = json.loads(path.read_text())["results"]
     result = dict(scope=str(scope), search=job, episode=target)
+    # qB keeps fetched metadata in the API session used to request it.
+    batch_client = sorter.QbtClient() if "MEDIA_BATCH_INDEX" in os.environ else None
+    resume = os.getenv("MEDIA_BATCH_RESUME_HASH", "")
+
+    def other_owners():
+        return [item for item in review.live_queue() if item.get("hash") != resume]
+
+    if resume:
+        if batch_client is None or not re.fullmatch("[a-f0-9]{40}", resume):
+            raise ValueError("Expected exact batch hash")
+        current = batch_client.info(resume)
+        if (len(current) != 1 or current[0]["state"] != "stoppedDL"
+                or current[0]["save_path"] != str(scope) or current[0]["progress"] != 0):
+            raise ValueError("Expected a stopped, unstarted batch in this scope")
 
     def match(queue, season, aliases, ranges, gaps):
+        if "MEDIA_BATCH_INDEX" in os.environ:
+            index = int(os.environ["MEDIA_BATCH_INDEX"])
+            targets = {int(n) for n in os.environ["MEDIA_BATCH_EPISODES"].split(",")}
+            if not 0 <= index < len(rows) or target not in targets or not targets <= gaps:
+                raise ValueError("Batch selection must match current gaps")
+            coverage = review.queue_coverage(queue, season, aliases, ranges, targets, time.time())
+            if coverage["state"] != "checked" or coverage["queued"]:
+                raise ValueError("Existing or ambiguous owner")
+            result["batch"] = batch_preview(batch_client, rows[index], season, aliases, ranges, targets, resume)
+            result["candidate"] = dict(index=index, hash=result["batch"]["hash"])
+            return
         if target in gaps:
             result["candidate"] = select(rows, queue, season, target, aliases, ranges)
 
     writing = approved is not None
     with PinnedPaths([scope], write=writing) as pins:
-        state, reason = review.review(scope, "episode-coverage", on_gaps=match)
+        kwargs = {"queue_reader": other_owners} if resume else {}
+        state, reason = review.review(scope, "episode-coverage", on_gaps=match, **kwargs)
         result.update(state=state, reason=reason)
         candidate = result.get("candidate")
+        batch = result.get("batch")
+        if batch:
+            existing = {p.name.casefold() for p in pins.resolve(scope).iterdir()}
+            if any(Path(f["path"]).name.casefold() in existing for f in batch["files"]):
+                raise ValueError("Batch filename already exists in destination")
         if state != "review" or not candidate:
             if writing:
                 raise ValueError("No current eligible selection")
@@ -147,17 +244,45 @@ def recover(scope, job, target, approved=None):
             return result
         if approved != result["selection"]:
             raise ValueError("Selection changed; review the current plan")
-        client = sorter.QbtClient()
+        client = batch_client or sorter.QbtClient()
+        options = {"paused": "false", "stopped": "false"}
+        if batch and not resume:
+            if client.info(candidate["hash"]):
+                raise ValueError("Batch acquired a qB owner during review")
+            options = {"stopped": "true", "contentLayout": "NoSubfolder",
+                       "filePriorities": ",".join(map(str, batch["priorities"]))}
         pins.recheck()
         preflight([scope], True)
-        client.request("POST", "/api/v2/torrents/add", {
-            "urls": picked["fileUrl"], "savepath": str(scope),
-            "autoTMM": "false", "paused": "false", "stopped": "false",
-        })
+        try:
+            if not resume:
+                client.request("POST", "/api/v2/torrents/add", {
+                    "urls": picked["fileUrl"], "savepath": str(scope),
+                    "autoTMM": "false", **options,
+                })
+        except sorter.QbtError as exc:
+            if batch and getattr(exc.__cause__, "code", None) == 400:
+                detail = exc.__cause__.read(512)
+                if b"filePriorities" in detail:
+                    raise ValueError("qB rejected filePriorities; verify metadata cache and length") from exc
+                if b"Priority" in detail:
+                    raise ValueError("qB rejected a priority value") from exc
+            raise
         pins.recheck()
-        matches = client.info(candidate["hash"])
+        matches = wait_for_owner(client, candidate["hash"])
         if len(matches) != 1 or matches[0].get("save_path") != str(scope):
             raise ValueError("Add sent; verify exact hash and path before any retry")
+        if batch:
+            digest = candidate["hash"]
+            if matches[0]["state"] != "stoppedDL":
+                raise ValueError("Unexpected initial state; inspect existing hash, do not retry")
+            client.invalidate_files(digest)
+            verify_batch_selection(batch, client.files(digest))
+            pins.recheck()
+            preflight([scope], True)
+            client.request("POST", "/api/v2/torrents/start", {"hashes": digest})
+            matches = wait_for_owner(client, digest, started=True)
+            if not matches or matches[0]["state"] in {"stoppedDL", "error", "missingFiles"}:
+                raise ValueError("Batch start not confirmed; inspect existing hash")
         result.update(state="queued", reason=matches[0]["state"])
         return result
 

@@ -347,7 +347,7 @@ def subtitles(scope, files):
     return "completed", "Embedded English tracks detected on all videos"
 
 
-def review(scope, lane, *, on_gaps=None):
+def review(scope, lane, *, on_gaps=None, queue_reader=None):
     if not scope.is_absolute() or ".." in scope.parts or not re.search(r"\[[^]]*w[^]]*\]", scope.name):
         return "review", "Not a marked title directory; do not scan a library root"
     with PinnedPaths([scope]) as pins:
@@ -365,7 +365,7 @@ def review(scope, lane, *, on_gaps=None):
             return "review", "No recognized videos; preserve existing inventory"
         files.sort()
         if lane == "episode-coverage":
-            result = episodes(scope.name, files, live_queue, scope, on_gaps=on_gaps)
+            result = episodes(scope.name, files, queue_reader or live_queue, scope, on_gaps=on_gaps)
         elif lane == "english-subtitles":
             result = subtitles(scope, files)
         else:

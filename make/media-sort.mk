@@ -515,6 +515,9 @@ media-ops-followup-test:
 	python3 -B scripts/media-sort/test_episode_recovery.py
 
 # Reuse a saved qB search for one indexed season. Apply requires a reviewed selection.
+# For a flat batch also specify MEDIA_BATCH_INDEX and MEDIA_BATCH_EPISODES=14,15.
+# Inspect every priority in the metadata-only plan before applying its selection.
+# For an interrupted stopped batch, replan with MEDIA_BATCH_RESUME_HASH before starting.
 .PHONY: media-episode-recovery-plan media-episode-recovery-apply
 media-episode-recovery-plan media-episode-recovery-apply:
 	MEDIA_OPS_URL="$(MEDIA_OPS_URL)" MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" python3 -B scripts/media-sort/episode_recovery.py $(@:media-episode-recovery-%=%)
