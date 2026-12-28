@@ -55,8 +55,11 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(row["coverage"]["unseen"], [])
         self.assertEqual(row["coverage"]["repeated"], list(range(1, 7)))
 
-    def test_bbc_season_edge_gaps(self):
+    def test_season_edge_gaps(self):
         for title, season, marker, total, gap in (
+            ("12 12 12", 1, "7of8Ew0", 8, 8),
+            ("Honey", 1, "5of6Ew0", 6, 6),
+            ("The Golden Life", 1, "9of10Ew0", 10, 10),
             ("MasterChef: The Professionals", 19, "20of21Ew0", 21, 21),
             ("The Marvellous Miniature Workshop", 2, "2-10of10Ew0", 10, 1),
         ):
