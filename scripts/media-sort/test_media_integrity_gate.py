@@ -14,6 +14,7 @@ import threading
 import tempfile
 import time
 import zlib
+from unittest.mock import patch
 
 import media_mount_guard
 
@@ -549,6 +550,20 @@ def main() -> None:
                 "stderr_preview": message.decode(),
                 "truncated": False,
             }]
+            with sqlite3.connect(cache / "receipts.sqlite") as connection:
+                MODULE.remember_file_identity(connection, source, source.stat(), digest)
+            with patch.object(MODULE, "content_hash", wraps=MODULE.content_hash) as hash_file:
+                assert MODULE.inspect_decode_diagnostic(source) == inspected
+                hash_file.assert_not_called()
+                source.write_bytes(b"other media bytes")
+                os.utime(source, (1000, 1000))
+                try:
+                    MODULE.inspect_decode_diagnostic(source)
+                except ValueError as exc:
+                    assert "no failed full-decode diagnostic" in str(exc)
+                else:
+                    raise AssertionError("stale failure reused")
+                hash_file.assert_called_once_with(source)
         finally:
             MODULE.ROOT = old_root
 

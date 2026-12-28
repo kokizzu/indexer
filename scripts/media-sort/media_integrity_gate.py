@@ -155,28 +155,35 @@ def cached_decode_failure(connection, digest, size, profile):
                 'legacy_profile_unknown':True}
     return None
 
+def identity_digest(connection, path, stat_result):
+    row=connection.execute('''SELECT sha256 FROM file_receipt_identities
+        WHERE path=? AND device=? AND inode=? AND size=? AND mtime_ns=? AND ctime_ns=?''',
+        stat_identity(path,stat_result)).fetchone()
+    return row[0] if row else None
+
 def cached_failure_for_identity(path, stat_result, profile):
     database=ROOT/'receipts.sqlite'
     if not database.is_file():return None
     with sqlite3.connect(database,timeout=60) as connection:
         ensure_receipt_schema(connection)
-        identity=stat_identity(path,stat_result)
-        row=connection.execute('''SELECT sha256 FROM file_receipt_identities
-            WHERE path=? AND device=? AND inode=? AND size=? AND mtime_ns=? AND ctime_ns=?''',
-            identity).fetchone()
-        if not row:return None
-        return cached_decode_failure(connection,row[0],stat_result.st_size,profile)
+        digest=identity_digest(connection,path,stat_result)
+        if not digest:return None
+        return cached_decode_failure(connection,digest,stat_result.st_size,profile)
 
 def inspect_decode_diagnostic(path):
     media=Path(path)
     if media.is_symlink() or not media.is_file():
         raise ValueError('media path must be a regular file: '+str(media))
     before=media.stat()
-    digest=content_hash(media)
     database=ROOT/'receipts.sqlite'
     if not database.is_file():
         raise ValueError('full-decode receipt database is missing: '+str(database))
     with sqlite3.connect(database,timeout=30) as connection:
+        # Legacy diagnostic stores may predate file identities.
+        indexed=connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='file_receipt_identities'").fetchone()
+        digest=identity_digest(connection,media,before) if indexed else None
+        if not digest:
+            digest=content_hash(media)
         try:
             rows=connection.execute('''SELECT stage,exit_code,content_zlib,uncompressed_bytes,sha256,created
                 FROM decode_diagnostics WHERE hash=? ORDER BY created DESC,stage''',(digest,)).fetchall()
@@ -185,9 +192,7 @@ def inspect_decode_diagnostic(path):
                 raise ValueError('decode diagnostic table is missing: '+str(database)) from exc
             raise
     after=media.stat()
-    if (before.st_size,before.st_mtime_ns,before.st_ctime_ns,before.st_ino)!=(
-        after.st_size,after.st_mtime_ns,after.st_ctime_ns,after.st_ino
-    ):
+    if stat_identity(media,before)!=stat_identity(media,after):
         raise ValueError('media changed during diagnostic inspection: '+str(media))
     if not rows:
         raise ValueError('no failed full-decode diagnostic matches this file: '+str(media))
