@@ -262,7 +262,10 @@ if [ "\$#" -lt 2 ] || [ "\$#" -gt 3 ] || [ "\$1" != "backup-helper" ]; then
 fi
 
 action="\$2"
-payload="\${3:-{}}"
+payload="\${3:-}"
+if [ -z "\$payload" ]; then
+  payload='{}'
+fi
 case "\$action" in
   backup/estimate|backup/run|backup/archive-sources|backup/archive-stream) ;;
   *)

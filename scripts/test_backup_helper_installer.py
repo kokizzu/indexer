@@ -54,7 +54,7 @@ def main() -> None:
         project = Path(tmp) / "project"
         binary = Path(tmp) / "new-helper"
         project.mkdir(mode=0o700)
-        binary.write_bytes(b"new helper binary fixture\n")
+        binary.write_text('#!/bin/sh\nprintf "%s" "$3"\n')
         binary.chmod(0o700)
 
         targets = {
@@ -88,6 +88,13 @@ def main() -> None:
                 raise SystemExit(f"installer did not publish fixture {name}")
         if targets["binary"].read_bytes() != binary.read_bytes():
             raise SystemExit("installer did not publish the compiled helper fixture")
+        payload = '{"sourceId":"0123456789abcdef01234567"}'
+        for args, expected in [([], "{}"), ([""], "{}"), ([payload], payload)]:
+            actual = subprocess.check_output(
+                [targets["wrapper"], "backup-helper", "backup/archive-stream", *args], text=True
+            )
+            if actual != expected:
+                raise SystemExit(f"wrapper changed archive request: {actual!r} != {expected!r}")
         expected_modes = {"wrapper": 0o755, "binary": 0o755, "sudoers": 0o440}
         for name, target in targets.items():
             if target.stat().st_mode & 0o777 != expected_modes[name]:
