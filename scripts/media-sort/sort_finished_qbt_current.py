@@ -708,6 +708,17 @@ class QbtClient:
                     joiner = "&" if "?" in url else "?"
                     url += joiner + urlencode({key: str(value) for key, value in values.items()})
                 return self.req(url).read().decode("utf-8", errors="replace")
+            if endpoint.split("?", 1)[0] == "/api/v2/torrents/add":
+                folder = Path(str((values or {}).get("savepath") or ""))
+                if not folder.is_absolute() or ".." in folder.parts:
+                    raise ValueError("qB add requires an absolute savepath")
+                # The daemon needs the original path, not this process's /proc fd.
+                with PinnedPaths([folder], write=True) as pins:
+                    pins.resolve(folder)
+                    pins.recheck()
+                    response = self.req(endpoint, values).read()
+                    pins.recheck()
+                    return response.decode("utf-8", errors="replace")
             return self.req(endpoint, values or {}).read().decode("utf-8", errors="replace")
         except Exception as exc:  # repository helper exposes urllib errors directly
             raise QbtError(f"qBittorrent {method} {endpoint} failed: {exc}") from exc

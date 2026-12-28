@@ -253,6 +253,31 @@ def replay_planner_mix(batches, manifests, sources, expected):
           f"stream_median_s={statistics.median(timings[True]):.4f} identical=360")
 
 
+def test_qbt_add_requires_pinned_destination():
+    client = MODULE.QbtClient()
+    endpoint = "/api/v2/torrents/add"
+    folder = Path("/media/fixture/season")
+    values = {"savepath": str(folder), "autoTMM": "false"}
+    with patch.object(MODULE, "PinnedPaths") as guard, patch.object(client, "req") as send:
+        pins = guard.return_value.__enter__.return_value
+        pins.recheck.side_effect = RuntimeError("mount changed")
+        try:
+            client.request("POST", endpoint, values)
+        except MODULE.QbtError as exc:
+            assert "mount changed" in str(exc)
+        else:
+            raise AssertionError("qB add accepted a changed mount")
+        send.assert_not_called()
+        pins.recheck.side_effect = None
+        pins.recheck.reset_mock()
+        send.return_value.read.return_value = b"Ok."
+        assert client.request("POST", endpoint, values) == "Ok."
+        guard.assert_called_with([folder], write=True)
+        pins.resolve.assert_called_with(folder)
+        assert pins.recheck.call_count == 2
+        send.assert_called_once_with(endpoint, values)
+
+
 def test_reviewed_nested_release_extras():
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -1319,6 +1344,7 @@ def main() -> None:
     test_partial_move_samples_exclude_renames_and_preallocation()
     test_previous_as_batch_results_through_full_planner()
     test_mixed_editions_are_not_merge_losers()
+    test_qbt_add_requires_pinned_destination()
     test_reviewed_nested_release_extras()
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
