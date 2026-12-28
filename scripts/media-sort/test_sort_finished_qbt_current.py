@@ -342,6 +342,75 @@ def test_qbt_move_detaches_before_cleanup_sidecars() -> None:
             MODULE.time.sleep = original_sleep
 
 
+def test_western_download_alias_duplicate() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp).resolve()
+        stage = root / "_ws2sort"
+        alias = root / "Downloads" / "_ws2sort"
+        alias.parent.mkdir()
+        stage.mkdir()
+        alias.symlink_to(stage)
+        source = alias / "Animal.Oddballs.S01E03.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv"
+        keeper = stage / "Animal Oddballs S01 [3-3of_w0]" / source.name.replace("1080p", "720p")
+        keeper.parent.mkdir()
+        source.write_bytes(b"larger")
+        keeper.write_bytes(b"keep")
+        row = dict(status="apply", action="delete_qbt_duplicate", hash="abc", source=str(source),
+                   source_size="6", cleanup_path=str(keeper), cleanup_size="4", cleanup_extras="[]")
+
+        class Client:
+            detached = False
+            shared = False
+            swap = False
+
+            def info(self, digest=None):
+                if self.detached:
+                    return []
+                item = dict(hash="abc", name=source.name, content_path=str(source), progress=1,
+                            amount_left=0, size=6, save_path=str(alias))
+                if self.shared and digest is None:
+                    return [item, dict(item, hash="other", content_path=str(stage / source.name))]
+                return [item]
+
+            def files(self, digest):
+                return [dict(name=source.name, size=6, priority=1)]
+
+            def delete(self, digest, delete_files):
+                assert digest == "abc" and not delete_files
+                self.detached = True
+                if self.swap:
+                    source.rename(stage / "original")
+                    source.write_bytes(b"change")
+
+        with patch.object(MODULE, "WESTERN_FINAL", root / "_ws"), \
+                patch.object(MODULE, "WESTERN_DOWNLOAD_ALIAS", alias), \
+                patch.object(MODULE, "english_subtitle_status", return_value=None) as english, \
+                patch.object(MODULE, "verify_media_integrity", MODULE.sha256_file), \
+                patch.object(MODULE, "PinnedPaths") as guard:
+            pins = guard.return_value
+            pins.resolve.side_effect = lambda path: path.resolve(strict=True)
+            client = Client()
+            assert MODULE.apply_rows(client, [row], pins=pins)[0]["result"] == "error"
+            assert not client.detached and source.exists()
+            english.return_value = True
+            client.shared = True
+            assert MODULE.apply_rows(client, [row], pins=pins)[0]["result"] == "error"
+            assert not client.detached and source.exists()
+            client.shared = False
+            with patch.object(MODULE, "WESTERN_FINAL", root / "wrong" / "_ws"):
+                assert MODULE.apply_rows(client, [row], pins=pins)[0]["result"] == "error"
+                assert not client.detached
+            client.swap = True
+            assert MODULE.apply_rows(client, [row], pins=pins)[0]["result"] == "error"
+            assert client.detached and source.read_bytes() == b"change"
+            source.unlink()
+            (stage / "original").rename(source)
+            client = Client()
+            result = MODULE.apply_rows(client, [row], pins=pins)[0]
+            assert result["result"] == "deleted_qbt_and_file", result
+            assert client.detached and not source.exists() and keeper.read_bytes() == b"keep"
+
+
 def test_qbt_duplicate_delete_waits_for_async_removal() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -1202,6 +1271,7 @@ def main() -> None:
     test_mixed_editions_are_not_merge_losers()
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
+    test_western_download_alias_duplicate()
     test_ludwig_untagged_keeper()
     test_ludwig_special_keeps_regular_coverage()
     test_animal_oddballs_untagged_default()

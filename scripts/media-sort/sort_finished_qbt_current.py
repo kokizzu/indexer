@@ -48,6 +48,7 @@ ANIME_STAGING = Path("/media/kyz/sshflashtor/_as-new")
 EASTERN_FINAL = Path("/media/kyz/sshglashtor/_es")
 EASTERN_STAGING = Path("/media/kyz/sshglashtor/_es2sort")
 WESTERN_FINAL = Path("/media/kyz/sshhlashtor/_ws")
+WESTERN_DOWNLOAD_ALIAS = Path("/media/kyz/Sea8TBG/Downloads/_ws2sort")
 
 KNOWN_COMPLETED_FILM_ROUTES = (
     ("adastra", 2019, "western", "Ad Astra", ("Ad Astra",)),
@@ -6271,6 +6272,67 @@ def order_apply_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
     return [row for _, row in indexed]
 
 
+def remove_western_alias_duplicate(client, pins, row, info, source: Path, keeper: Path) -> None:
+    """Never ask qB to delete through a mutable Downloads link."""
+    stage = ws_root_for(source)
+    physical = stage / source.name
+    digest = row["hash"]
+    size = int(row["source_size"])
+    keep_size = int(row["cleanup_size"])
+    if (source.parent != WESTERN_DOWNLOAD_ALIAS or keeper.parent.parent != stage
+            or not re.fullmatch(r".+\.S\d+E\d+\.(?:.+\.)?1080p\.HEVC\.x265-MeGusta\[EZTVx\.to\]\.mkv", source.name)
+            or keeper.name != source.name.replace(".1080p.", ".720p.")
+            or not 0 < keep_size < size or row.get("merge_plan") or row.get("merge_sources")
+            or cleanup_entries(row.get("cleanup_extras", "[]"))
+            or info.get("save_path") != str(source.parent) or info.get("content_path") != str(source)
+            or len(client.files(digest)) != 1
+            or not qbt_single_video_path_matches(client, digest, Path(source.name), size)):
+        raise ValueError("not an exact single-file Western staging duplicate")
+
+    pinned_source = pins.resolve(physical)
+    pinned_keeper = pins.resolve(keeper)
+
+    def snapshot():
+        pins.recheck()
+        if (not source.parent.is_symlink() or source.parent.readlink() != stage
+                or source.resolve(strict=True) != physical or keeper.resolve(strict=True) != keeper):
+            raise ValueError("Western staging link or keeper changed")
+        identities = []
+        for path, pinned, expected in ((physical, pinned_source, size), (keeper, pinned_keeper, keep_size)):
+            stat = pinned.stat()
+            if (pinned.resolve(strict=True) != path or not pinned.is_file()
+                    or stat.st_size != expected or stat.st_nlink != 1):
+                raise ValueError("Western staging identity or size changed")
+            identities.append((stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns))
+        return identities
+
+    def check_owners():
+        for path in current_qbt_paths(client, exclude_hash=digest):
+            if path.name == source.name and same_file_identity(path, physical):
+                raise ValueError("another qB record owns the Western staging file")
+
+    before = snapshot()
+    if not verify_media_integrity(keeper) or english_subtitle_status(keeper, check_untagged=True) is not True:
+        raise ValueError("Western staging keeper lacks playback or English subtitle evidence")
+    check_owners()
+    if snapshot() != before:
+        raise ValueError("Western staging files changed before detach")
+    client.delete(digest, False)
+    for _ in range(30):
+        if not qbt_has_hash(client, digest):
+            break
+        time.sleep(1)
+    else:
+        raise ValueError("qB detach not verified; duplicate retained")
+    check_owners()
+    if snapshot() != before:
+        raise ValueError("Western staging files changed after detach; duplicate retained")
+    pinned_source.unlink()
+    pins.recheck()
+    if physical.exists() or source.exists() or keeper.stat().st_size != keep_size:
+        raise ValueError("Western staging removal verification failed")
+
+
 def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                pins: PinnedPaths | None = None) -> list[dict[str, str]]:
     results: list[dict[str, str]] = []
@@ -6373,6 +6435,16 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                 keeper = Path(row.get("cleanup_path") or "")
                 if not keeper.is_file() or keeper.stat().st_size != int(row.get("cleanup_size") or -1):
                     result["detail"] = "verified keeper is missing or changed; duplicate retained"
+                    results.append(result)
+                    continue
+                if pins is not None and current_source.parent == WESTERN_DOWNLOAD_ALIAS:
+                    try:
+                        remove_western_alias_duplicate(client, pins, row, info, current_source, keeper)
+                    except Exception as exc:
+                        result["detail"] = f"Western staging cleanup failed: {exc}"
+                    else:
+                        result["result"] = "deleted_qbt_and_file"
+                        result["detail"] = "detached exact qB record and removed verified duplicate through Western mount pin"
                     results.append(result)
                     continue
                 try:
