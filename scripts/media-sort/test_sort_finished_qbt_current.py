@@ -1514,6 +1514,17 @@ def test_preferred_episode_in_stale_marker_folder():
             assert row["cleanup_path"] == str(keeper)
             assert not row["merge_plan"] and not row["rename_from"]
 
+            # A larger second preferred release must not relocate the season either.
+            source = source.rename(root / "[ASW] PSYREN - 10 [1080p HEVC][3D96E96D].mkv")
+            info.update(name=source.name, content_path=str(source))
+            MODULE.reset_library_index()
+            row, = MODULE.build_plan(Client())
+            assert row["action"] == "delete_qbt_duplicate", row["reason"]
+            assert row["cleanup_path"] == str(keeper)
+            assert row["merge_count"] == "0" and not row["merge_sources"]
+            assert not row["merge_plan"] and not row["rename_from"]
+            assert row["destination"] == str(keeper)
+
 
 def main() -> None:
     test_preferred_episode_in_stale_marker_folder()

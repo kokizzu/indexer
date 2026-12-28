@@ -4845,7 +4845,7 @@ def build_plan(
                     row["cleanup_size"] = str(winner_path.stat().st_size)
                     row["cleanup_extras"] = cleanup_snapshot(cleanup_extras)
                     # A single existing season needs no relocation to discard a redundant feed item.
-                    if (source_group in {"ToonHub", "MeGusta"} and rename_from
+                    if (source_group in PREFERRED_GROUPS | {"ToonHub", "MeGusta"} and rename_from
                             and merge_sources == [rename_from] and winner_path.parent == rename_from
                             and group_of(winner_path.name) in PREFERRED_GROUPS and not losers
                             and winner_path.stat().st_size < source.stat().st_size
