@@ -461,6 +461,8 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://www.moviezine.se/recensioner/fler-norrlandska-mord-i-snon-hos-netflix
+    (2, 6, {"thearemurders", "theåremurders", "åremorden", "aremorden"}),
     # https://www.tvnz.co.nz/tvseries/europes-secret-christmas-markets
     (1, 2, {"europessecretchristmasmarkets", "europessecretchristmasmarkets2026"}),
     # https://thetv.jp/program/0001070339/plot/
