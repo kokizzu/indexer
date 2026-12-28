@@ -3017,12 +3017,18 @@ def english_subtitle_status(path: Path, *, check_untagged: bool = False) -> bool
     streams = receipt.get("english_subtitle_streams")
     if check_untagged and streams == []:
         # An unlabelled dialogue track can spare a full decode of a larger sibling.
-        tracks = [s for s in receipt.get("subtitle_streams", [])
+        subtitles = receipt.get("subtitle_streams", [])
+        tracks = [s for s in subtitles
                   if s.get("codec") == "subrip" and not s.get("forced")
                   and s.get("language") in ("", "und")]
         if len(tracks) > 1:
-            # The default chooses which track to sample, not its language.
-            tracks = [s for s in tracks if s.get("default")]
+            defaults = [s for s in subtitles if s.get("default")]
+            if len(defaults) != 1:
+                return False
+            # Sample the default, or its immediate dialogue companion after a forced track.
+            # Only the text inspection below can establish an English signal.
+            sample = defaults[0]["index"] + int(bool(defaults[0].get("forced")))
+            tracks = [s for s in tracks if s["index"] == sample]
         if len(tracks) == 1:
             from inspect_embedded_subtitle import inspect_embedded_subtitle
             try:

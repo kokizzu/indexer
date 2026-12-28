@@ -505,6 +505,26 @@ def test_animal_oddballs_untagged_default() -> None:
                 assert verify.call_count == 2
 
 
+def test_gift_forced_default_is_not_dialogue() -> None:
+    path = Path("/example/Gift.2026.S01E08.720p.HEVC.x265-MeGusta[EZTVx.to].mkv")
+    tracks = [dict(index=i, codec="subrip", language="", forced=i == 2, default=i == 2)
+              for i in range(2, 37)]
+    receipt = dict(english_subtitle_streams=[], subtitle_streams=tracks)
+    with patch.object(MODULE, "inspect_cached_receipt", return_value=receipt), \
+            patch.object(MODULE, "PinnedPaths") as pins, \
+            patch("inspect_embedded_subtitle.inspect_embedded_subtitle") as inspect:
+        pins.return_value.__enter__.return_value.resolve.return_value = path
+        inspect.return_value = dict(english_signal=True, cue_count=1047)
+        assert MODULE.english_subtitle_status(path, check_untagged=True)
+        assert inspect.call_args.args == (path, 3)
+        inspect.return_value = dict(english_signal=False, cue_count=1047)
+        assert not MODULE.english_subtitle_status(path, check_untagged=True)
+        inspect.reset_mock()
+        tracks[1]["language"] = "ita"
+        assert not MODULE.english_subtitle_status(path, check_untagged=True)
+        inspect.assert_not_called()
+
+
 def test_ace_finale_cross_group() -> None:
     from tempfile import TemporaryDirectory
     from unittest.mock import patch
@@ -1148,6 +1168,7 @@ def main() -> None:
     test_qbt_duplicate_delete_waits_for_async_removal()
     test_ludwig_untagged_keeper()
     test_animal_oddballs_untagged_default()
+    test_gift_forced_default_is_not_dialogue()
     test_ace_finale_cross_group()
     test_dandivine_batch_uses_existing_title()
     test_single_qbt_candidate_skips_duplicate_probes()
