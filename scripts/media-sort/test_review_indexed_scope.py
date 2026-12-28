@@ -7,6 +7,24 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_eastern_staging_gaps_require_exact_title_and_season(self):
+        for title, season, total, gap in (
+            ("A Love Other Than Yours", 1, 14, 14),
+            ("Final Table", 1, 12, 3),
+            ("LOL Last One Laughing Philippines", 2, 6, 4),
+            ("Between Steps", 1, 12, None),
+        ):
+            files = [Path(f"{title} S{season:02}E{n:02}.mkv") for n in range(1, total + 1) if n != gap]
+            gaps = []
+            state, reason = review.episodes(f"{title} S{season:02} 2026 [1of_w0]", files, lambda: [],
+                                            on_gaps=lambda *args: gaps.extend(args[-1]))
+            self.assertEqual(review.season_identity(title, season)[2], {total})
+            self.assertEqual(gaps, [gap] if gap else [], reason)
+            self.assertEqual(state, "review" if gap else "completed")
+            self.assertNotIn(total, review.season_identity(title + " Special", season)[2])
+        self.assertNotIn(12, review.season_identity("The Final Table", 1)[2])
+        self.assertNotIn(6, review.season_identity("LOL Last One Laughing Philippines", 1)[2])
+
     def test_edition_probe_reuses_receipt_without_decoding(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(review, "PinnedPaths") as pins:
             video = Path(temp).resolve() / "[Group] Title S01E01.mkv"

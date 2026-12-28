@@ -567,6 +567,10 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("aloveotherthanyours", 1): 14,  # https://www.tvmaze.com/shows/91451/a-love-other-than-yours
+    ("finaltable", 1): 12,  # https://www.primevideo.com/detail/0N3OHMS8K24DKH0IKMV9A7BS5U
+    ("lollastonelaughingphilippines", 2): 6,  # https://www.primevideo.com/detail/0KJBDA1XBBCGLLRSIOAISFT4Y7
+    ("betweensteps", 1): 12,  # https://www.hulu.com/series/between-steps-994e7dec-fcbd-416e-ab2e-b4de8cc6d154
     ("911nashville", 1): 18,  # https://www.tvmaze.com/shows/82759/9-1-1-nashville/episodeguide
     ("911lonestar", 5): 12,  # https://www.tvmaze.com/seasons/152341/9-1-1-lone-star-season-5
     ("andrewtatetoxicempire", 1): 4,  # https://www.hbomax.com/show/205d71fa-f5c5-46f7-80bd-b6350c107fa7/s1/e4-toxic-takedown/476d5de0-9146-482c-9e62-dd3554ecdcc3
