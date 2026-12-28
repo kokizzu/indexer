@@ -1604,6 +1604,13 @@ def main() -> None:
         "qbt-dependent", "qbt-keeper",
     ], "duplicate relying on a qB-managed keeper must be removed before that keeper"
 
+    for absolute in (13, 24):
+        result = MODULE.global_anime_episode(
+            f"[SubsPlease] Yasei no Last Boss ga Arawareta! - {absolute} (480p) [6FD5E1BF].mkv"
+        )
+        assert result and result[2:] == (2, absolute - 12, 12), result
+    assert not MODULE.global_anime_episode("[ASW] Yasei no Last Boss ga Arawareta! - 25.mkv")
+
     black_clover_181 = MODULE.global_anime_episode(
         "[SubsPlease] Black Clover - 181 (480p) [hash].mkv"
     )

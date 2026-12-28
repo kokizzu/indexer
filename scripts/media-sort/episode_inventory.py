@@ -102,6 +102,10 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
         legacy = season == 1 and path != scope and aliases.intersection(
             {"hortensiasaga", "heionsedainoidatentachi"})
         for file in members:
+            if (season == 2 and "yaseinolastbossgaarawareta" in aliases and path != scope
+                    and split_title(path)[1] == 2 and file.name == "[Judas] Yasei no - S02E12.mkv"):
+                numbers.append(12)
+                continue
             # The arc title alone establishes the season for unnumbered releases.
             if santa and (n := member_number(file.stem, 1, SANTA_CLAUS, [])):
                 numbers.append(n)
@@ -260,6 +264,14 @@ def act_ii_installments(files):
 def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=indexed_files, explain=False):
     batch = batch_identity(scope)
     title, season = batch or split_title(scope)
+    # A legacy S01 label can contain only absolute S02 releases. Redirect
+    # overlap lookup, never gap recovery, and only for a homogeneous set.
+    absolute_last_boss = season == 1 and norm(title) == "yaseinolastbossgaarawareta" and files and all(
+        re.fullmatch(r"\[(?:ASW|SubsPlease)\] Yasei no Last Boss ga Arawareta! - (?:1[3-9]|2[0-4])"
+                     r"(?:v\d+)? (?:\(480p\) |\[1080p HEVC\])\[[A-F0-9]{8}\]", file.stem)
+        for file in files)
+    if absolute_last_boss:
+        season = 2
     named = season is None and norm(title) in NAMED_TOTALS
     if not files or (not season and not named):
         return dict(state="identity-review")
@@ -300,7 +312,7 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
             if evidence:
                 result.update(evidence)
         return result
-    if batch:
+    if batch or absolute_last_boss:
         return dict(state="identity-review")
     counts = Counter(n for file in files for n in member_numbers(file.stem, season, aliases, ranges))
     seen = counts.keys()

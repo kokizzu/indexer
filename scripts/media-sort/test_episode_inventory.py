@@ -7,6 +7,26 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_absolute_last_boss_batch_checks_second_season_only(self):
+        title = "Yasei no Last Boss ga Arawareta!"
+        scope = Path(title + " S01 [24-24of_w0]")
+        first = Path(title + " S01 2025 [12EwX]")
+        second = Path(f"A Wild Last Boss Appeared!, {title} S02 2026 [12EwX]")
+        files = [scope / f"[{group}] {title} - 24 (480p) [6FD5E1BF].mkv" for group in ("ASW", "SubsPlease")]
+        batch = [second / f"[ASW] {title} - {n}.mkv" for n in range(13, 24)]
+        batch.append(second / "[Judas] Yasei no - S02E12.mkv")
+
+        def inspect():
+            return inspect_season(scope, files, [], [first, second], [], 0, explain=True,
+                                  video_reader=lambda path: batch if path == second else [])
+
+        row = inspect()
+        self.assertEqual(row.get("others"), [str(second)])
+        self.assertEqual(row["coverage"]["folders"][str(second)], list(range(1, 13)))
+        self.assertEqual(row["coverage"]["repeated"], [12])
+        files.append(scope / f"[ASW] {title} - 01.mkv")
+        self.assertNotIn("coverage", inspect())
+
     def test_mao_requires_both_broadcast_endpoints(self):
         scope = Path("MAO S01 [26of_w0]")
         peer = Path("MAO S01 [17-17of_w0]")

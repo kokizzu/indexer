@@ -123,6 +123,13 @@ _EPISODE_SET_CACHE: dict[tuple[str, int, tuple[str, ...]], frozenset[int]] = {}
 MEDIA_MOUNT_PREFLIGHT_ACTIVE = False
 GLOBAL_ANIME_EPISODE_NUMBERING = (
     (
+        # https://www.lastboss-anime.com/story/24.html
+        "yasei no last boss ga arawareta",
+        "A Wild Last Boss Appeared!, Yasei no Last Boss ga Arawareta!",
+        ((1, 12, 1, 0), (13, 24, 2, 12)),
+        12,
+    ),
+    (
         "black clover",
         "Black Clover",
         ((171, 183, 2, 170),),
