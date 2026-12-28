@@ -39,6 +39,36 @@ AND i.item_id=? AND i.state IN ('pending','running')))`, id).Scan(&active)
 	return active, err
 }
 
+// RecoverArrivalClaim requires the exclusive arrival worker lock. Never reset
+// another queue, or completed/held items from an earlier attempt.
+func (s *Store) RecoverArrivalClaim(id string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().UTC().Format(timeLayout)
+	result, err := tx.Exec(`UPDATE media_ops_runs SET status='interrupted', phase='interrupted',
+updated_at=? WHERE id=? AND task='arrival-decode' AND queue_name='arrival-check' AND status='running'`, now, id)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n == 0 {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE media_ops_items SET state='pending',updated_at=?
+WHERE run_id=? AND state='running'`, now, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE media_ops_run_steps SET status='interrupted',finished_at=?,updated_at=?,
+elapsed_ms=MAX(0, CAST((julianday(?) - julianday(started_at)) * 86400000 AS INTEGER))
+WHERE run_id=? AND finished_at=''`, now, now, now, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // ClaimWorkerRun never recovers a running job or selects a different run.
 func (s *Store) ClaimWorkerRun(queue, task, id string) error {
 	tx, err := s.db.Begin()

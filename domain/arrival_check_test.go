@@ -4,8 +4,30 @@ import (
 	"testing"
 	"time"
 
+	"indexer/conf"
 	"indexer/model"
 )
+
+func TestArrivalWorkerExclusive(t *testing.T) {
+	db := t.TempDir() + "/progress.sqlite"
+	first, err := lockArrivalWorker(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if second, err := lockArrivalWorker(db); err == nil {
+		second.Close()
+		t.Fatal("concurrent recovery allowed")
+	}
+}
+
+func TestArrivalWorkerMountPins(t *testing.T) {
+	d := arrivalDomain(conf.Config{})
+	defer d.releaseMediaMountPins()
+	if d.mediaMountPins == nil {
+		t.Fatal("cannot retain verified mounts during decode")
+	}
+}
 
 func TestArrivalItemsExactSelection(t *testing.T) {
 	const scope = "/media/series"

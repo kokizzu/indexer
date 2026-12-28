@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"syscall"
 	"time"
 
 	"indexer/conf"
@@ -59,7 +60,11 @@ func arrivalToken(items []mediaops.PlanItem) string {
 }
 
 func arrivalDomain(cfg conf.Config) *Domain {
-	return &Domain{Cfg: cfg, Store: model.NewStore(cfg, &http.Client{Timeout: time.Minute}), mediaMountGuard: mediamount.New(cfg.MediaMountExpectationsPath)}
+	return &Domain{
+		Cfg: cfg, Store: model.NewStore(cfg, &http.Client{Timeout: time.Minute}),
+		mediaMountGuard: mediamount.New(cfg.MediaMountExpectationsPath),
+		mediaMountPins:  map[string]*mediamount.PinnedPath{},
+	}
 }
 
 // PlanArrivals revalidates the reviewed selection before enqueueing. An empty token is preview-only.
@@ -128,6 +133,19 @@ func PlanArrivals(cfg conf.Config, paths []string, token string) (string, []medi
 	return run.ID, items, nil
 }
 
+// The lock lives on the state directory, not the SQLite database or a disposable lock file.
+func lockArrivalWorker(db string) (*os.File, error) {
+	dir, err := os.Open(filepath.Dir(db))
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		dir.Close()
+		return nil, fmt.Errorf("arrival worker lock: %w", err)
+	}
+	return dir, nil
+}
+
 // RunArrivals shares integrity pause controls, device locks and receipts with the live scan.
 func RunArrivals(cfg conf.Config, id string) error {
 	if id == "" {
@@ -137,11 +155,20 @@ func RunArrivals(cfg conf.Config, id string) error {
 	if !d.mediaMountGuard.Enabled() {
 		return fmt.Errorf("mount guard required")
 	}
+	defer d.releaseMediaMountPins()
+	lock, err := lockArrivalWorker(cfg.MediaOpsDB)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	store, err := mediaops.AttachWorker(cfg.MediaOpsDB)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
+	if err := store.RecoverArrivalClaim(id); err != nil {
+		return err
+	}
 	if err := store.ClaimWorkerRun(arrivalQueue, arrivalTask, id); err != nil {
 		return err
 	}

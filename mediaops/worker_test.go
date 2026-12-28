@@ -6,6 +6,35 @@ import (
 	"testing"
 )
 
+func TestRecoverArrivalClaim(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, id := range []string{"arrival-check", "integrity-check"} {
+		if _, _, err := s.EnqueueRunWithItemsUnique(Run{ID: id, QueueName: id, Task: "arrival-decode"}, []PlanItem{{ID: "one", State: "pending"}, {ID: "two", State: "pending"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ClaimWorkerRun(id, "arrival-decode", id); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpdateItem(id, "one", "running", "", ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpdateItem(id, "two", "verified", "", ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RecoverArrivalClaim(id); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := s.SnapshotForRun(id)
+		if err != nil || snap.Run.Verified != 1 || (id == "arrival-check" && snap.Run.Pending != 1) || (id == "integrity-check" && snap.Run.Running != 1) {
+			t.Fatalf("bad recovery %+v %v", snap.Run, err)
+		}
+	}
+}
+
 func TestAttachWorkerLeavesScanRunning(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "live #1.sqlite")
 	if w, err := AttachWorker(path); err == nil {

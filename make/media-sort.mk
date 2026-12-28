@@ -583,6 +583,10 @@ media-ops-arrivals-start:
 media-ops-arrivals-resume:
 	go run ./cmd/arrival-check resume
 
+.PHONY: media-ops-arrivals-log
+media-ops-arrivals-log:
+	journalctl --user -u indexer-arrival-check.service -n 30 --no-pager
+
 media-ops-arrivals-worker:
 	go run ./cmd/arrival-check worker
 
