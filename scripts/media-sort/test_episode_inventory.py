@@ -7,6 +7,25 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_kamui_mixed_peer_never_supplies_ninja_episodes(self):
+        scope = Path("KAMUI Hes Behind You, Kamui, the One Standing Behind You S01 2026 [2-2of_w0]")
+        peer = Path("Kamui S01 [13of_w0]")
+        files = [scope / "KAMUI.Hes.Behind.You.S01E02.1080p.mkv"]
+        ninja = peer / "[Sokudo] Ninja Kamui - S01E01 v2 [1080p AV1][dual audio].mkv"
+        batch = [peer / "KAMUI.Hes.Behind.You.S01E12.REPACK.1080p.mkv", ninja]
+
+        def inspect():
+            return inspect_season(scope, files, [], [peer], [], 0, explain=True, video_reader=lambda _: batch)
+
+        row = inspect()
+        self.assertEqual(row["state"], "overlap")
+        self.assertEqual(row["coverage"]["total"], 12)
+        self.assertEqual(row["coverage"]["folders"][str(peer)], [12])
+        self.assertEqual(row["coverage"]["unassigned"], [str(ninja)])
+        self.assertIn(1, row["coverage"]["unseen"])
+        batch.append(peer / "[Sokudo] Ninja Kamui - S01E14 [1080p AV1][dual audio].mkv")
+        self.assertNotIn("coverage", inspect())
+
     def test_aoashi_first_season_is_not_second_cour(self):
         scope = Path("Ao Ashi, Aoashi S02 2026 [12of24Ew0]=check")
         peer = Path("Ao Ashi [24Ew0]")

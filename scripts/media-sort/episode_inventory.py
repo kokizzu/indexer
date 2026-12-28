@@ -23,6 +23,8 @@ def indexed_files(path):
 
 # Report-only boundaries, not season totals for routing or recovery.
 OVERLAP_RELEASES = {
+    # https://aeoncinema-video.unext.jp/title/SID0305860?aeon=1
+    (1, "kamuihesbehindyou"): (12, "broadcast"),
     # https://aoashi-pr.com/news/642/
     (2, "aoashi"): (12, "first-cour"),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26647
@@ -120,6 +122,12 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
         legacy = season == 1 and path != scope and aliases.intersection(
             {"hortensiasaga", "heionsedainoidatentachi"})
         for file in members:
+            # A mixed peer also holds a different series (https://www.adultswim.com/videos/ninja-kamui).
+            if (season == 1 and "kamuihesbehindyou" in aliases and path != scope
+                    and re.fullmatch(r"\[Sokudo\] Ninja Kamui - S01E(?:0[1-9]|1[0-3])(?: v2)? "
+                                     r"\[1080p AV1\]\[dual audio\]", file.stem)):
+                unassigned.append(str(file))
+                continue
             if (season == 2 and "yaseinolastbossgaarawareta" in aliases and path != scope
                     and split_title(path)[1] == 2 and file.name == "[Judas] Yasei no - S02E12.mkv"):
                 numbers.append(12)
