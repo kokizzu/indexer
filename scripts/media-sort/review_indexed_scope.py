@@ -377,6 +377,7 @@ def overlap_lookup_keys(season, aliases):
     for number, names in (
         (1, {"003sevenmortalsins", "sevenmortalsins"}),
         (1, KIMIAI),
+        (2, {"kaijuno8", "kaijuu8gou"}),
         (2, {"hitorinoshita", "hitorinoshitatheoutcast"}),
         (5, {"goldenkamuy", "goldenkamuy2018"}),
     ):

@@ -847,6 +847,30 @@ class InventoryTest(unittest.TestCase):
                 self.assertEqual(result["coverage"]["repeated"], [ep])
                 self.assertEqual(result["coverage"]["folders"][str(scope)], [ep])
 
+    def test_kaiju_absolute_peer_and_special_only_scope(self):
+        scope = Path("Kaiju No 8 S02 [0-0of_w0]")
+        peer = Path("Kaijuu 8-gou S02 2025 [13-23EwE]")
+        special = scope / "Kaiju.No..8.S02E00.Special.Episode.Hoshinas.Day.Off.1080p.mkv"
+        files = [peer / f"[EMBER] Kaijuu 8-gou - {n}.mkv" for n in range(13, 24)]
+        row = inspect_season(scope, [special], [], [peer], [], 0, video_reader=lambda _: files, explain=True)
+        self.assertEqual(row["state"], "overlap")
+        self.assertEqual(row["review"]["observed"][str(peer)], list(range(1, 12)))
+        self.assertEqual(row["review"]["unassigned"], [str(special)])
+        self.assertNotIn("coverage", row)
+
+    def test_edgerunners_judas_abbreviation_only_in_season_two(self):
+        scope = Path("Cyberpunk: Edgerunners S02 2026 [1of_w0]")
+        peer = Path("Cyberpunk: Edgerunners S02 2026 [10EwE]")
+        first = scope / "Cyberpunk.Edgerunners.S02E01.1080p.mkv"
+        files = [peer / f"[Judas] Cyberpunk - S02E{n:02}.mkv" for n in range(1, 11)]
+        files[5] = peer / "[Judas] Cyberpunk - S02E06..mkv"
+        row = inspect_season(scope, [first], [], [peer], [], 0, video_reader=lambda _: files, explain=True)
+        self.assertEqual(row["coverage"]["unseen"], [])
+        self.assertEqual(row["coverage"]["repeated"], [1])
+        files[5] = peer / "[Judas] Cyberpunk - S01E06.mkv"
+        self.assertNotIn("coverage", inspect_season(scope, [first], [], [peer], [], 0,
+                                                    video_reader=lambda _: files, explain=True))
+
     def test_overlap_keeps_unassigned_files_out_of_regular_numbers(self):
         for title, season, extra, ep in (
             ("Love Live! Superstar!!", 2, "11", 11),

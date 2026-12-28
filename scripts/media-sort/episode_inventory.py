@@ -41,6 +41,14 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
     hitori = season == 2 and aliases.intersection({"hitorinoshita", "hitorinoshitatheoutcast"})
     if hitori and total is None:
         total = 24
+    # https://www.cyberpunk.net/en/edgerunners2
+    edgerunners = season == 2 and "cyberpunkedgerunners" in aliases
+    if edgerunners and total is None:
+        total = 10
+    # https://kaiju-no8.net/onair/ lists Hoshina separately from S02.
+    kaiju = season == 2 and aliases.intersection({"kaijuno8", "kaijuu8gou"})
+    if kaiju and total is None:
+        total = 11
     counts = Counter()
     folders = {}
     unassigned = []
@@ -67,6 +75,19 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
         legacy = season == 1 and path != scope and aliases.intersection(
             {"hortensiasaga", "heionsedainoidatentachi"})
         for file in members:
+            if edgerunners:
+                short = re.fullmatch(r"\[Judas\] Cyberpunk - S02E(0[1-9]|10)\.?", file.stem)
+                if short:
+                    numbers.append(int(short[1]))
+                    continue
+            if kaiju:
+                absolute = re.fullmatch(r"\[EMBER\] Kaijuu 8-gou - (1[3-9]|2[0-3])", file.stem)
+                if absolute and re.search(r"\bS02\b", path.name):
+                    numbers.append(int(absolute[1]) - 12)
+                    continue
+                if file.stem.startswith("Kaiju.No..8.S02E00.Special.Episode.Hoshinas.Day.Off."):
+                    unassigned.append(str(file))
+                    continue
             if war:
                 n = (member_number(file.stem, 1, BLEACH_WAR, []) or
                      member_number(file.stem, 17, BLEACH_WAR | {"bleach"}, []))
