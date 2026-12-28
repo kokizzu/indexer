@@ -7,6 +7,36 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_act_ii_mixed_folder_reports_both_installments_without_queueing(self):
+        scope = Path("Ace of Diamond Act II S02 [1-5,25-52of_w0]")
+        files = [scope / f"[HorribleSubs] Ace of Diamond Act II - {n} [480p].mkv" for n in range(25, 53)]
+        files += [scope / "[ASW] Ace of Diamond Act II S2 - 23 [1080p HEVC][C75A3064].mkv",
+                  scope / "[SubsPlease] Ace of Diamond Act II S2 - 23 (480p) [4DBBF998].mkv"]
+        row = inspect_season(scope, files, [], [], [], 0)
+        self.assertEqual(row["state"], "numbering-review")
+        self.assertNotIn("missing", row)
+        self.assertEqual(row["installments"]["S03"], list(range(25, 53)))
+        self.assertEqual(row["installments"]["S04"], [23, 23])
+        self.assertIn(str(scope), report_rows({str(scope): row}, ""))
+        for extra in ("Ace of Diamond Act II S2 - 26", "Ace of Diamond Act II - 53",
+                      "Ace of Diamond Act II S2 - 23.5", "Another Show - 04"):
+            result = inspect_season(scope, files + [scope / (extra + ".mkv")], [], [], [], 0)
+            self.assertNotIn("installments", result)
+
+    def test_act_ii_second_season_ignores_ambiguous_folder_markers(self):
+        scope = Path("Diamond no Ace, Ace of the Diamond Act II Second Season, Dia no Ace S04 2026 [22of_w0]")
+        files = [scope / "[SubsPlease] Ace of Diamond Act II S2 - 21 (480p) [5B3CB6E1].mkv",
+                 scope / "[Judas] Dia no Ace - S04E21.mkv",
+                 scope / "Ace.of.the.Diamond.S04E22.720p.HEVC.x265-MeGusta[EZTVx.to].mkv"]
+        other = Path("Diamond no Ace [1of_w0]")
+        row = inspect_season(scope, files, [], [other], [], 0)
+        self.assertEqual(row["state"], "overlap")
+        self.assertEqual(row["installments"], {"S04": [21, 21, 22]})
+        self.assertNotIn("coverage", row)
+        clean = Path("Ace of the Diamond Act II Second Season S04 [1of25Ew0]")
+        one = clean / "Ace.of.the.Diamond.Act.II.Second.Season.S04E01.mkv"
+        self.assertEqual(inspect_season(clean, [one], [], [], [], 0)["state"], "candidate")
+
     def test_judas_wrapper_only_supplies_overlap_evidence(self):
         scope = Path("[Judas] Bem (Season 1) [1080p][HEVC x265 10bit][Eng-Sub]")
         final = Path("Bem 2019 [12Ew0]")

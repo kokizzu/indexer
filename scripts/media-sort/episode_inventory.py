@@ -10,7 +10,7 @@ import time
 
 from media_mount_guard import PinnedPaths, preflight
 from review_indexed_scope import (NAMED_TOTALS, alias_index, batch_identity, check_segment_order, expand_aliases, folder_index,
-                                  member_numbers, norm, regular_files, season_identity,
+                                  member_number, member_numbers, norm, regular_files, season_identity,
                                   queue_coverage, season_overlaps, split_title, stalled, trailing_aliases)
 import sort_finished_qbt_current as sorter
 
@@ -53,6 +53,30 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
                 repeated=sorted(n for n, count in counts.items() if count > 1))
 
 
+def act_ii_installments(files):
+    # Legacy S02 mixes the original Act II and its sequel. Show every copy,
+    # but never derive missing episodes or edition equivalence from this split.
+    # https://www.crunchyroll.com/watch/GY8DE8J5Y/ace-of-diamond
+    # https://diaace.com/arrivals/8318/
+    parts = {"S03": [], "S04": []}
+    for file in files:
+        stem = file.stem
+        if re.match(r"(?i)^(?:\[[^]]+\]\s*)?Ace of Diamond Act II - ", stem):
+            n = member_number(stem, 1, {"aceofdiamondactii"}, [])
+            if not n or n > 52:
+                return {}
+            parts["S03"].append(n)
+            continue
+        if re.match(r"(?i)^(?:\[[^]]+\]\s*)?Ace of Diamond Act II S2 - ", stem):
+            n = member_number(stem, 2, {"aceofdiamondactii"}, [])
+        else:
+            n = member_number(stem, 4, {"dianoace", "aceofthediamond", "diamondnoace"}, [])
+        if not n or n > 25:
+            return {}
+        parts["S04"].append(n)
+    return {key: sorted(values) for key, values in parts.items() if values}
+
+
 def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=indexed_files):
     batch = batch_identity(scope)
     title, season = batch or split_title(scope)
@@ -70,6 +94,13 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
     lookup = rows if isinstance(rows, dict) else alias_index(rows, season)
     expand_aliases(aliases, lookup)
     others = season_overlaps(scope, season, aliases | trailing_aliases(scope), folders)
+    if ((season == 2 and norm(title) == "aceofdiamondactii") or
+            (others and season == 4 and "aceofthediamondactiisecondseason" in aliases)):
+        result = dict(state="overlap", others=sorted(others)) if others else dict(state="numbering-review")
+        parts = act_ii_installments(files)
+        if parts:
+            result["installments"] = parts
+        return result
     if others:
         result = dict(state="overlap", others=sorted(others))
         # ITVX numbers Supernova Part 2 as S01E20. Only use this order for overlap evidence.
@@ -118,7 +149,8 @@ def report_rows(results, focus=""):
     # A folder marker alone is not evidence of a released, unowned episode.
     return {p: r for p, r in results.items()
             if r["state"] in ("covered", "total-review", "queue-review") or r.get("stalled") or r.get("coverage")
-            or r.get("repeated") or (r["state"] == "candidate" and r.get("known") and r.get("missing"))}
+            or r.get("repeated") or r.get("installments")
+            or (r["state"] == "candidate" and r.get("known") and r.get("missing"))}
 
 
 def main():
