@@ -61,7 +61,7 @@ func TestBackupArchiveManifestKeepsAvailableSourcesWhenOthersAreMissing(t *testi
 		t.Fatal(err)
 	}
 	dom := New(conf.Config{
-		BackupSources: []string{filepath.Join(root, "missing"), available},
+		BackupSources: []string{filepath.Join(root, "missing"), available, available, filepath.Join(available, "file.txt")},
 	})
 	manifest, err := dom.backupArchiveManifest()
 	if err != nil {

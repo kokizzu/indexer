@@ -538,6 +538,10 @@ func (d *Domain) validateBackupConfig() error {
 }
 
 func (d *Domain) backupSources() ([]string, []string, error) {
+	return d.resolveBackupSources(true)
+}
+
+func (d *Domain) resolveBackupSources(reportRedundant bool) ([]string, []string, error) {
 	if len(d.Cfg.BackupSources) == 0 {
 		return nil, nil, errors.New("BACKUP_SOURCES is empty")
 	}
@@ -576,14 +580,18 @@ func (d *Domain) backupSources() ([]string, []string, error) {
 			continue
 		}
 		if backupPathExcluded(source, excludes) {
-			warnings = append(warnings, fmt.Sprintf("backup source %s skipped because it matches EXCLUDE_SOURCES", source))
+			if reportRedundant {
+				warnings = append(warnings, fmt.Sprintf("backup source %s skipped because it matches EXCLUDE_SOURCES", source))
+			}
 			continue
 		}
 		out = append(out, source)
 	}
 	sort.Strings(out)
 	out, overlapWarnings := removeOverlappedBackupSources(out)
-	warnings = append(warnings, overlapWarnings...)
+	if reportRedundant {
+		warnings = append(warnings, overlapWarnings...)
+	}
 	if len(out) == 0 {
 		if len(warnings) > 0 {
 			return nil, warnings, errors.New(strings.Join(warnings, "; "))

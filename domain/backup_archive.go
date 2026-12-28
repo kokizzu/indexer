@@ -2,6 +2,7 @@ package domain
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,10 +10,12 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/syslog"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -81,25 +84,44 @@ func (d *Domain) BackupArchiveStreamResult(sourceID string, output io.Writer) er
 		}
 		return nil
 	}
-	return d.streamBackupArchive(sourceID, output)
+	err := d.streamBackupArchive(sourceID, output)
+	// The sudo caller discards stderr. Only record opaque IDs and fixed
+	// error categories here, never raw filesystem errors or paths.
+	if err != nil && os.Getenv("INDEXER_BACKUP_HELPER_CHILD") == "1" {
+		if _, validErr := archiveSourcePayload(sourceID); validErr == nil {
+			if logger, logErr := syslog.New(syslog.LOG_ERR|syslog.LOG_USER, "indexer-backup"); logErr == nil {
+				_ = logger.Err(sourceID + ": " + err.Error())
+				_ = logger.Close()
+			}
+		}
+	}
+	return err
 }
 
 func (d *Domain) backupArchiveManifest() (BackupArchiveManifest, error) {
-	sources, warnings, err := d.backupSources()
+	sources, warnings, err := d.resolveBackupSources(false)
 	if err != nil {
 		return BackupArchiveManifest{}, errors.New("backup archive sources are unavailable")
 	}
 	manifest := BackupArchiveManifest{SkippedSources: len(warnings)}
 	excludes := backupExcludes(d.Cfg.ExcludeSources)
+	groups := make(map[string]*homeArchive)
 	for _, source := range sources {
 		absolute, err := filepath.Abs(source)
 		if err != nil {
 			manifest.SkippedSources++
 			continue
 		}
-		bytes, files, err := backupArchiveTreeStats(absolute, excludes)
+		bytes, files, err := backupArchiveTreeStats(absolute, excludes, 0)
 		if err != nil {
 			manifest.SkippedSources++
+			continue
+		}
+		if home := archiveHome(absolute); home != "" && bytes < separateArchiveBytes {
+			if groups[home] == nil {
+				groups[home] = &homeArchive{}
+			}
+			groups[home].add(absolute, bytes, files)
 			continue
 		}
 		manifest.Sources = append(manifest.Sources, BackupArchiveSource{
@@ -108,6 +130,14 @@ func (d *Domain) backupArchiveManifest() (BackupArchiveManifest, error) {
 			SourceBytes:   bytes,
 			Files:         files,
 		})
+	}
+	homes := make([]string, 0, len(groups))
+	for home := range groups {
+		homes = append(homes, home)
+	}
+	sort.Strings(homes)
+	for _, home := range homes {
+		manifest.Sources = append(manifest.Sources, groups[home].metadata(home))
 	}
 	if len(manifest.Sources) == 0 {
 		return BackupArchiveManifest{}, errors.New("backup archive sources are unavailable")
@@ -119,7 +149,7 @@ func (d *Domain) streamBackupArchive(sourceID string, output io.Writer) error {
 	if len(sourceID) != 24 {
 		return errors.New("backup archive source is unavailable")
 	}
-	sources, _, err := d.backupSources()
+	sources, _, err := d.resolveBackupSources(false)
 	if err != nil {
 		return errors.New("backup archive source is unavailable")
 	}
@@ -128,7 +158,11 @@ func (d *Domain) streamBackupArchive(sourceID string, output io.Writer) error {
 		if err != nil || backupArchiveSourceID(absolute) != sourceID {
 			continue
 		}
-		return streamBackupArchiveTree(absolute, backupExcludes(d.Cfg.ExcludeSources), output)
+		return streamBackupArchiveTree([]string{absolute}, backupExcludes(d.Cfg.ExcludeSources), output)
+	}
+	// Reconstruct membership from trusted configuration, never from request paths.
+	if strings.HasPrefix(sourceID, homeGroupTag) {
+		return streamHomeGroup(sourceID, sources, backupExcludes(d.Cfg.ExcludeSources), output)
 	}
 	return errors.New("backup archive source is unavailable")
 }
@@ -161,7 +195,7 @@ func backupArchiveSourcePrefix(source string) string {
 	return clean + "--" + backupArchiveSourceID(source)[:12]
 }
 
-func backupArchiveTreeStats(source string, excludes []string) (int64, int64, error) {
+func backupArchiveTreeStats(source string, excludes []string, limit int64) (int64, int64, error) {
 	var sourceBytes int64
 	var files int64
 	err := filepath.WalkDir(source, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -181,6 +215,9 @@ func backupArchiveTreeStats(source string, excludes []string) (int64, int64, err
 		if info.Mode().IsRegular() {
 			sourceBytes += info.Size()
 			files++
+			if limit > 0 && sourceBytes >= limit {
+				return filepath.SkipAll
+			}
 		} else if info.Mode()&os.ModeSymlink != 0 {
 			files++
 		} else if !info.IsDir() {
@@ -194,7 +231,7 @@ func backupArchiveTreeStats(source string, excludes []string) (int64, int64, err
 	return sourceBytes, files, nil
 }
 
-func streamBackupArchiveTree(source string, excludes []string, output io.Writer) error {
+func streamBackupArchiveTree(sources []string, excludes []string, output io.Writer) error {
 	zstd, err := exec.LookPath("zstd")
 	if err != nil {
 		return errors.New("zstd is unavailable")
@@ -213,12 +250,13 @@ func streamBackupArchiveTree(source string, excludes []string, output io.Writer)
 		return errors.New("backup compressor could not start")
 	}
 	tarWriter := tar.NewWriter(input)
-	walkErr := writeBackupTar(tarWriter, source, excludes)
-	if walkErr != nil {
-		cancel()
-		_ = input.Close()
-		_ = command.Wait()
-		return errors.New("backup source could not be archived")
+	for _, source := range sources {
+		if err := writeBackupTar(tarWriter, source, excludes); err != nil {
+			cancel()
+			_ = input.Close()
+			_ = command.Wait()
+			return err
+		}
 	}
 	if err := tarWriter.Close(); err != nil {
 		cancel()
@@ -238,6 +276,7 @@ func streamBackupArchiveTree(source string, excludes []string, output io.Writer)
 }
 
 func writeBackupTar(output *tar.Writer, source string, excludes []string) error {
+	var staging bytes.Buffer
 	return filepath.WalkDir(source, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return errors.New("backup source could not be read")
@@ -262,6 +301,15 @@ func writeBackupTar(output *tar.Writer, source string, excludes []string) error 
 				return errors.New("backup source could not be read")
 			}
 		}
+		var reader io.Reader
+		if info.Mode().IsRegular() {
+			var closeReader func()
+			reader, info, closeReader, err = backupFileReader(path, &staging, openBackupFile)
+			if err != nil {
+				return err
+			}
+			defer closeReader()
+		}
 		header, err := tar.FileInfoHeader(info, link)
 		if err != nil {
 			return errors.New("backup source could not be archived")
@@ -284,19 +332,11 @@ func writeBackupTar(output *tar.Writer, source string, excludes []string) error 
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		file, err := os.Open(path)
-		if err != nil {
-			return errors.New("backup source could not be read")
+		if _, err := io.CopyN(output, reader, info.Size()); err != nil {
+			return errors.New("backup file transfer failed")
 		}
-		written, copyErr := io.CopyN(output, file, info.Size())
-		after, statErr := file.Stat()
-		closeErr := file.Close()
-		changed := copyErr != nil || written != info.Size() || statErr != nil || closeErr != nil
-		if !changed {
-			changed = after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime())
-		}
-		if changed {
-			return errors.New("backup source changed while being archived")
+		if file, direct := reader.(*os.File); direct && !backupFileStable(file, info) {
+			return errBackupChanged
 		}
 		return nil
 	})

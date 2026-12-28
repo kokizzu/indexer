@@ -178,7 +178,20 @@ source metadata and zstd streams only to a process connected over loopback; the
 helper reads configured sources and writes archive bytes to stdout. The paired
 Mastermind worker owns destination writes and latest-only retention. After
 changing the helper, refresh the installed wrapper and binary with `make
-install-backup-sudoers` before enabling this archive path.
+backup-helper-install-verify` before enabling this archive path.
+
+Configured sources under each Linux home directory smaller than 1 GiB each
+share one tar stream. Larger sources remain separate. The helper checks group
+membership again when streaming and rejects stale selections. Archive skip
+counts exclude redundant, nested and intentionally excluded entries. Missing
+sources still count. The separate config view retains all warnings.
+
+Before emitting a tar header, the helper retries unstable reads up to three
+attempts for files up to 8 MiB and recent files up to 1 GiB (modified within
+24 hours). The latter use a private unlinked temporary file, one at a time.
+Other large files stream directly with a final stability check. Persistent
+changes fail the stream. Helper errors go to local syslog as fixed categories
+and opaque IDs. This is a file-level backup, not an application snapshot.
 
 `make backup-helper-install-verify` installs the compiled helper with a
 root-only rollback snapshot, then checks root reads and backup-user destination
