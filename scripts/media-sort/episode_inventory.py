@@ -9,7 +9,8 @@ import sys
 import time
 
 from media_mount_guard import PinnedPaths, preflight
-from review_indexed_scope import (BLEACH_WAR, KIMIAI, NAMED_TOTALS, alias_index, batch_identity,
+from review_indexed_scope import (BLEACH_WAR, BUNNY_GIRL_S2, KIMIAI, NAMED_TOTALS, SANTA_CLAUS,
+                                  alias_index, batch_identity,
                                   check_segment_order, expand_aliases, folder_index,
                                   member_number, member_numbers, norm, regular_files, season_identity,
                                   queue_coverage, season_overlaps, split_title, stalled, trailing_aliases)
@@ -53,6 +54,10 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
     apothecary = season == 2 and "kusuriyanohitorigoto" in aliases
     if apothecary and total is None:
         total = 24
+    # https://www.crunchyroll.com/watch/GN7UND5E1/no-dreams-of-santa-claus
+    santa = season == 2 and bool(BUNNY_GIRL_S2 & aliases)
+    if santa and total is None:
+        total = 13
     counts = Counter()
     folders = {}
     unassigned = []
@@ -83,6 +88,10 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
         legacy = season == 1 and path != scope and aliases.intersection(
             {"hortensiasaga", "heionsedainoidatentachi"})
         for file in members:
+            # The arc title alone establishes the season for unnumbered releases.
+            if santa and (n := member_number(file.stem, 1, SANTA_CLAUS, [])):
+                numbers.append(n)
+                continue
             if apothecary:
                 absolute = re.fullmatch(
                     r"(?:S02E(\d{2}) - )?\[(?:ASW|EMBER|SubsPlease)\] Kusuriya no Hitorigoto - "

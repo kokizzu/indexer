@@ -376,6 +376,10 @@ def trailing_aliases(path):
     return title_keys(match[1]) if match else set()
 
 
+SANTA_CLAUS = {"seishunbutayarouwasantaclausnoyumewominai", "rascaldoesnotdreamofsantaclaus"}
+BUNNY_GIRL_S2 = SANTA_CLAUS | {"rascaldoesnotdreamofbunnygirlsenpai"}
+
+
 def overlap_lookup_keys(season, aliases):
     # Only veto gap recovery. Legacy batches can use absolute numbering,
     # so these keys must not authorize per-file matches or moves.
@@ -390,6 +394,7 @@ def overlap_lookup_keys(season, aliases):
         (1, {"003sevenmortalsins", "sevenmortalsins"}),
         (1, KIMIAI),
         (2, {"kaijuno8", "kaijuu8gou"}),
+        (2, BUNNY_GIRL_S2),
         (2, {"hitorinoshita", "hitorinoshitatheoutcast"}),
         (5, {"goldenkamuy", "goldenkamuy2018"}),
     ):

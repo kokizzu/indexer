@@ -7,6 +7,23 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_bunny_girl_second_season_finds_only_santa_claus(self):
+        title = "Rascal Does Not Dream of Bunny Girl Senpai"
+        scope = Path(title + " S02 [4-4of_w0]")
+        peer = Path("Seishun Buta Yarou wa Santa Claus no Yume wo Minai [13Ew0]")
+        files = [peer / f"[ASW] Seishun Buta Yarou wa Santa Claus no Yume wo Minai - {n:02} [1080p HEVC][2A18F23F].mkv"
+                 for n in range(1, 14)]
+        others = [peer, Path(title + " S01 [13Ew0]"), Path("Rascal Does Not Dream of a Dreaming Girl [w0]")]
+        staged = scope / "Rascal.Does.Not.Dream.of.Bunny.Girl.Senpai.S02E04.Champion.of.Justice.mkv"
+        row = inspect_season(scope, [staged], [], others, [], 0, explain=True, video_reader=lambda _: files)
+        self.assertEqual(row.get("others"), [str(peer)])
+        self.assertEqual(row["coverage"]["repeated"], [4])
+        self.assertEqual(row["coverage"]["unseen"], [])
+        self.assertNotIn("missing", row)
+        files.append(peer / "[ASW] Rascal Does Not Dream of Bunny Girl Senpai - 01.mkv")
+        row = inspect_season(scope, [staged], [], others, [], 0, explain=True, video_reader=lambda _: files)
+        self.assertNotIn("coverage", row)
+
     def test_other_way_matches_ascii_release_in_accented_folder(self):
         scope = Path("90 Day Fiancé: The Other Way S08 2026 [10of_w0]=check")
         files = [scope / f"90.Day.Fiance.The.Other.Way.S08E{n:02}.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv"
