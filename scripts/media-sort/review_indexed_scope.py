@@ -501,6 +501,15 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://wetv.vip/zh-cn/play/mjyhfmr32iyqzjz
+    (6, 26, {"hitorinoshita", "hitorinoshitatheoutcast"}),
+    # https://www.iqiyi.com/a_1lds0jasuwt.html
+    (2, 24, {"howdareyou", "chenghetitong"}),
+    # https://thetvdb.com/series/full-time-magister/seasons/official/7
+    (7, 12, {"quanzhifashi", "fulltimemagister"}),
+    # https://www.tvmaze.com/shows/69453/reborn-as-a-vending-machine-i-now-wander-the-dungeon/episodeguide
+    (3, 12, {"orejihanki", "jidouhanbaikiniumarekawattaorewameikyuuosamayou",
+             "jidouhanbaikiniumarekawattaorewameikyuuwosamayou", "rebornasavendingmachineinowwanderthedungeon"}),
     # The previously unaired finale is E13, not an extra.
     # https://osomatsusan.com/osmt10th/news/detail/?id=1132994
     (4, 13, {"osomatsusan", "mrosomatsu"}),
@@ -656,6 +665,7 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("falsememory", 1): 7,  # https://www.bilibili.com/bangumi/media/md23774118
     ("batwheels", 4): 9,  # https://www.hbomax.com/show/452d85bb-bb46-4f16-bc58-26e5391d200d/s4
     ("getjiro", 1): 10,  # https://www.tvmaze.com/shows/77795/get-jiro/episodeguide
     ("thedailylifeoftheimmortalking", 3): 12,  # https://www.primevideo.com/detail/0KFNGYTFUO4W871STAMZJZ56CY/

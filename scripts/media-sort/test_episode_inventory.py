@@ -16,6 +16,10 @@ class InventoryTest(unittest.TestCase):
 
     def test_staged_ranges_against_existing_seasons(self):
         for name, alias, season, first, last, archived, total in (
+            ("False Memory", "False Memory", 1, 1, 7, 7, 7),
+            ("Hitori no Shita - The Outcast", "Hitori no Shita", 6, 1, 26, 26, 26),
+            ("Quanzhi Fashi", "Full-Time Magister", 7, 1, 12, 12, 12),
+            ("Reborn as a Vending Machine I Now Wander the Dungeon", "Orejihanki", 3, 12, 12, 12, 12),
             ("Osomatsu-san", "Mr. Osomatsu", 4, 13, 13, 12, 13),
             ("Classroom of the Elite", "Youjitsu", 4, 1, 9, 16, 16),
             ("Get Jiro!", "Get Jiro", 1, 7, 10, 10, 10),
@@ -36,6 +40,7 @@ class InventoryTest(unittest.TestCase):
 
     def test_overlap_coverage_does_not_depend_on_starting_alias(self):
         for name, alias, season, total in (
+            ("How Dare You", "Cheng He Titong", 2, 24),
             ("Flaming Dodgeball Girl Danko", "Honoo no Toukyuujo Dodge Danko", 1, 12),
             ("Nigetsuri", "Always a Catch", 1, 12),
             ("Reiwa no Dara-san", "Dara-san of the Reiwa Era", 1, 13),
