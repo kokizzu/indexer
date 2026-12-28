@@ -461,6 +461,10 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://www.tvmaze.com/shows/90249/100-days-of-deception
+    (1, 16, {"100daysofdeception", "100daysoflies"}),
+    # https://www.tvmaze.com/shows/88082/where-the-mask-ends (30-episode streaming order)
+    (1, 30, {"jiajinchai", "wherethemaskends"}),
     # https://www.moviezine.se/recensioner/fler-norrlandska-mord-i-snon-hos-netflix
     (2, 6, {"thearemurders", "theåremurders", "åremorden", "aremorden"}),
     # https://www.tvnz.co.nz/tvseries/europes-secret-christmas-markets

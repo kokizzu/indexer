@@ -24,6 +24,27 @@ class RecoveryTest(unittest.TestCase):
         owner = dict(name=name.replace("2026 ", ""), hash="b" * 40)
         self.assertIsNone(select([release(name)], [owner], 1, 2, aliases, ranges))
 
+    def test_eastern_subset_requires_matching_identity_and_actual_coverage(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(
+                recovery.sorter, "EASTERN_STAGING", Path(root)), patch.object(recovery, "PinnedPaths") as pins:
+            pins.resolve.side_effect = lambda p: p
+            prefix = "100 Days of Deception S01 2026 KOREAN "
+            scope = Path(root) / (prefix + "[12of16Ew0]=raw=check")
+            peer = Path(root) / (prefix + "[-8,10-12of16Ew0]=raw=check")
+            for folder in (scope, peer):
+                folder.mkdir()
+                (folder / "100.Days.of.Deception.S01E05.mkv").write_bytes(b"video")
+            (scope / "100.Days.of.Deception.S01E06.mkv").write_bytes(b"video")
+            evidence = recovery.duplicate_evidence(scope, peer, pins)
+            self.assertEqual(len(evidence[str(peer)]), 1)
+            for other in (scope, Path(str(peer).replace("2026", "2025")),
+                          Path(str(peer).replace("KOREAN", "CHINESE")), Path(str(peer) + "=unc")):
+                with self.assertRaises(ValueError):
+                    recovery.duplicate_evidence(scope, other, pins)
+            (peer / "100.Days.of.Deception.S01E13.mkv").write_bytes(b"video")
+            with self.assertRaises(ValueError):
+                recovery.duplicate_evidence(scope, peer, pins)
+
     def test_explicit_duplicate_peer_does_not_hide_unrelated_gap(self):
         with tempfile.TemporaryDirectory() as root, \
                 patch.object(recovery, "PinnedPaths") as guard, \

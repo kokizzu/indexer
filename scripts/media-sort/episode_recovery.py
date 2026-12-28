@@ -197,18 +197,26 @@ def wait_for_owner(client, digest, *, started=False):
 
 
 def duplicate_evidence(scope, peer, pins):
-    """A misplaced Western staging subset can veto a gap, never supply a missing episode."""
+    """An explicit staging subset can veto a gap, never supply a missing episode."""
     title, season = review.split_title(scope)
-    _, ranges, totals = review.season_identity(title, season)
-    if (scope.parent != sorter.ANIME_STAGING or peer.parent != sorter.ws_root_for(None)
+    aliases, ranges, totals = review.season_identity(title, season)
+    eastern = scope.parent == peer.parent == sorter.EASTERN_STAGING
+    cartoon = scope.parent == sorter.ANIME_STAGING and peer.parent == sorter.ws_root_for(None)
+    if (scope == peer or not (eastern or cartoon)
             or not season or review.split_title(peer) != (title, season)
             or len(totals) != 1 or ranges or "MEDIA_BATCH_INDEX" in os.environ):
-        raise ValueError("Expected the same unambiguous cartoon season in both staging roots")
+        raise ValueError("Expected the same unambiguous season in supported staging folders")
     total = next(iter(totals))
+    label = r"(?: (\d{4}))?"
+    if eastern:
+        # Require identical year and region, not just matching normalized names.
+        if scope.name.partition("[")[0] != peer.name.partition("[")[0]:
+            raise ValueError("Different Eastern staging labels")
+        label = r" (\d{4}) (?:KOREAN|CHINESE)"
     years = set()
     evidence = {}
     for folder in (scope, peer):
-        marker = re.fullmatch(re.escape(title) + rf" S{season:02}(?: (\d{{4}}))? "
+        marker = re.fullmatch(re.escape(title) + rf" S{season:02}{label} "
                               rf"\[[-,0-9]+of(?:_|{total}E)w\d+\](?:=(?:raw|check))*", folder.name)
         path = pins.resolve(folder)
         if not marker or path.resolve(strict=True) != folder:
@@ -223,7 +231,7 @@ def duplicate_evidence(scope, peer, pins):
                 raise ValueError("Unverified staging member")
             if item.suffix.lower() in {".srt", ".ass", ".vtt"}:
                 continue
-            number = review.member_number(item.stem, season, {review.norm(title)}, [])
+            number = review.member_number(item.stem, season, aliases if eastern else {review.norm(title)}, [])
             if (item.suffix.lower() not in {".mkv", ".mp4"} or not stat.st_size or not number
                     or number > total or not re.search(rf"(?i)\bS{season:02}E\d+", item.stem)):
                 raise ValueError("Ambiguous staging episode")
