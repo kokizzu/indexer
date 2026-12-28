@@ -28,6 +28,7 @@ type Config struct {
 	SortedRoots                []string
 	UnsortedRoots              []string
 	BackupSources              []string
+	BackupSQLiteSources        map[string]bool `json:"-"`
 	ExcludeSources             []string
 	BackupTarget               string
 	BackupSchedulerEnabled     bool

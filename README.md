@@ -193,6 +193,18 @@ mixed version. Files over 8 MiB use one private unlinked temporary file at
 a time, requiring free space for the largest file. Read and write errors still
 fail the stream. Helper errors go to local syslog as fixed categories and opaque IDs.
 
+For live SQLite databases, create a private mode-0600 `backup-sqlite.local.json`
+in the project root. Use a JSON array of unique absolute database paths,
+for example `["/data/app.sqlite"]`. Keep them inside the existing source
+selection and out of `EXCLUDE_SOURCES`. Omit the file for ordinary file handling.
+The archive helper uses `/usr/bin/sqlite3` as the database owner to take an
+online snapshot in a read transaction. It stores that snapshot at the original
+archive path and skips the matching WAL, SHM and rollback journal. Each database
+has its own snapshot time. Allow local temporary space for the largest database
+and WAL growth during copying. A failed snapshot, failed `quick_check` or
+one-hour timeout fails that source. The helper never falls back to a raw copy
+on a snapshot failure. Reinstall the helper after updating its code.
+
 `make backup-helper-install-verify` installs the compiled helper with a
 root-only rollback snapshot, then checks root reads and backup-user destination
 writes using a temporary mode-000 source fixture. The fixture does not inspect

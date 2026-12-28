@@ -7,6 +7,7 @@ import json
 import os
 import pwd
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -91,6 +92,14 @@ def main() -> None:
         protected.write_bytes(payload)
         protected.chmod(0)
         os.chown(protected, 0, 0)
+        database = source / "live.sqlite"
+        live = sqlite3.connect(database)
+        live.execute("PRAGMA journal_mode=WAL")
+        live.execute("CREATE TABLE sample(value INTEGER)")
+        live.execute("INSERT INTO sample VALUES (42)")
+        live.commit()
+        live.execute("INSERT INTO sample VALUES (99)")
+        (project / "backup-sqlite.local.json").write_text(json.dumps([str(database)]))
 
         denied = subprocess.run(
             ["runuser", "-u", destination_user.pw_name, "--", "python3", "-c", READ_DENIAL_CODE, str(protected)],
@@ -153,6 +162,7 @@ def main() -> None:
         helper.stdout.close()
         writer.stdin.close()
         helper_rc = helper.wait()
+        live.close()
         writer_error = writer.stderr.read().decode("utf-8", errors="replace") if writer.stderr else ""
         writer_rc = writer.wait()
         if helper_rc != 0:
@@ -175,8 +185,13 @@ def main() -> None:
             decoder.kill()
             fail("zstd could not decode the fixture archive")
         found = False
+        restored = project / "restored.sqlite"
         with tarfile.open(fileobj=decoder.stdout, mode="r|") as tar:
             for member in tar:
+                if "/protected-source/live.sqlite-" in member.name:
+                    fail("unexpected SQLite sidecar in fixture archive")
+                if member.name.endswith("/protected-source/live.sqlite"):
+                    restored.write_bytes(tar.extractfile(member).read())
                 if member.name.endswith("/protected-source/fixture.txt"):
                     extracted = tar.extractfile(member)
                     if extracted is None or extracted.read() != payload:
@@ -186,6 +201,15 @@ def main() -> None:
         decoder.stdout.close()
         if decoder.wait() != 0 or not found:
             fail("user-owned fixture archive verification failed")
+        if not restored.is_file():
+            fail("missing SQLite snapshot")
+        check = sqlite3.connect(restored)
+        try:
+            if check.execute("SELECT value FROM sample").fetchall() != [(42,)]:
+                fail("SQLite fixture did not recover exactly the committed row")
+        finally:
+            check.close()
+        print("restored committed SQLite WAL data without sidecars")
 
     print("root read a mode-000 source; the backup user wrote and verified the archive")
 

@@ -104,7 +104,7 @@ func (d *Domain) backupArchiveManifest() (BackupArchiveManifest, error) {
 		return BackupArchiveManifest{}, errors.New("backup archive sources are unavailable")
 	}
 	manifest := BackupArchiveManifest{SkippedSources: len(warnings)}
-	excludes := backupExcludes(d.Cfg.ExcludeSources)
+	excludes := d.archiveExcludes()
 	groups := make(map[string]*homeArchive)
 	for _, source := range sources {
 		absolute, err := filepath.Abs(source)
@@ -158,11 +158,11 @@ func (d *Domain) streamBackupArchive(sourceID string, output io.Writer) error {
 		if err != nil || backupArchiveSourceID(absolute) != sourceID {
 			continue
 		}
-		return streamBackupArchiveTree([]string{absolute}, backupExcludes(d.Cfg.ExcludeSources), output)
+		return d.streamBackupArchiveTree([]string{absolute}, d.archiveExcludes(), output)
 	}
 	// Reconstruct membership from trusted configuration, never from request paths.
 	if strings.HasPrefix(sourceID, homeGroupTag) {
-		return streamHomeGroup(sourceID, sources, backupExcludes(d.Cfg.ExcludeSources), output)
+		return d.streamHomeGroup(sourceID, sources, d.archiveExcludes(), output)
 	}
 	return errors.New("backup archive source is unavailable")
 }
@@ -231,7 +231,7 @@ func backupArchiveTreeStats(source string, excludes []string, limit int64) (int6
 	return sourceBytes, files, nil
 }
 
-func streamBackupArchiveTree(sources []string, excludes []string, output io.Writer) error {
+func (d *Domain) streamBackupArchiveTree(sources []string, excludes []string, output io.Writer) error {
 	zstd, err := exec.LookPath("zstd")
 	if err != nil {
 		return errors.New("zstd is unavailable")
@@ -251,7 +251,7 @@ func streamBackupArchiveTree(sources []string, excludes []string, output io.Writ
 	}
 	tarWriter := tar.NewWriter(input)
 	for _, source := range sources {
-		if err := writeBackupTar(tarWriter, source, excludes); err != nil {
+		if err := d.writeBackupTar(tarWriter, source, excludes); err != nil {
 			cancel()
 			_ = input.Close()
 			_ = command.Wait()
@@ -275,7 +275,7 @@ func streamBackupArchiveTree(sources []string, excludes []string, output io.Writ
 	return nil
 }
 
-func writeBackupTar(output *tar.Writer, source string, excludes []string) error {
+func (d *Domain) writeBackupTar(output *tar.Writer, source string, excludes []string) error {
 	var staging bytes.Buffer
 	return filepath.WalkDir(source, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -291,6 +291,9 @@ func writeBackupTar(output *tar.Writer, source string, excludes []string) error 
 		if err != nil {
 			return errors.New("backup source could not be read")
 		}
+		if d.Cfg.BackupSQLiteSources[path] && !info.Mode().IsRegular() {
+			return errors.New("configured SQLite source is not a regular file")
+		}
 		if !info.IsDir() && !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
 			return nil
 		}
@@ -304,7 +307,11 @@ func writeBackupTar(output *tar.Writer, source string, excludes []string) error 
 		var reader io.Reader
 		if info.Mode().IsRegular() {
 			var closeReader func()
-			reader, info, closeReader, err = backupFileReader(path, &staging, openBackupFile)
+			if d.Cfg.BackupSQLiteSources[path] {
+				reader, info, closeReader, err = backupSQLiteReader(path, info)
+			} else {
+				reader, info, closeReader, err = backupFileReader(path, &staging, openBackupFile)
+			}
 			if err != nil {
 				return err
 			}

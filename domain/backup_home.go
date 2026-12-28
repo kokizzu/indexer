@@ -42,7 +42,7 @@ func (g *homeArchive) metadata(home string) BackupArchiveSource {
 	return BackupArchiveSource{ID: id, ArchivePrefix: label + "__--" + id[:12], SourceBytes: g.bytes, Files: g.files}
 }
 
-func streamHomeGroup(id string, sources, excludes []string, output io.Writer) error {
+func (d *Domain) streamHomeGroup(id string, sources, excludes []string, output io.Writer) error {
 	groups := make(map[string]*homeArchive)
 	for _, src := range sources {
 		path, err := filepath.Abs(src)
@@ -64,7 +64,7 @@ func streamHomeGroup(id string, sources, excludes []string, output io.Writer) er
 	}
 	for home, group := range groups {
 		if group.metadata(home).ID == id {
-			return streamBackupArchiveTree(group.paths, excludes, output)
+			return d.streamBackupArchiveTree(group.paths, excludes, output)
 		}
 	}
 	return errors.New("backup home selection changed")

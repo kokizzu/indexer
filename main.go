@@ -114,6 +114,13 @@ func main() {
 			log.Fatal("usage: indexer-backup-helper backup-helper <backup/estimate|backup/run|backup/archive-sources|backup/archive-stream> [json-payload]")
 		}
 		action := os.Args[2]
+		if action == domain.BackupArchiveSourcesAction || action == domain.BackupArchiveStreamAction {
+			selection, err := domain.LoadBackupSQLiteSources("backup-sqlite.local.json")
+			if err != nil {
+				log.Fatal("invalid local SQLite backup configuration")
+			}
+			dom.Cfg.BackupSQLiteSources = selection
+		}
 		switch action {
 		case domain.BackupArchiveSourcesAction:
 			manifest, rc := dom.BackupArchiveManifestResult()

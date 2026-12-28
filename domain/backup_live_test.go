@@ -55,7 +55,7 @@ func TestBackupArchiveLiveFile(t *testing.T) {
 				}
 			}}
 			tw := tar.NewWriter(w)
-			if err := writeBackupTar(tw, path, nil); err != nil {
+			if err := new(Domain).writeBackupTar(tw, path, nil); err != nil {
 				t.Fatal(err)
 			}
 			if err := tw.Close(); err != nil {

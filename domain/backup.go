@@ -569,6 +569,9 @@ func (d *Domain) resolveBackupSources(reportRedundant bool) ([]string, []string,
 	}
 	out := make([]string, 0, len(candidates))
 	excludes := backupExcludes(d.Cfg.ExcludeSources)
+	if !reportRedundant {
+		excludes = d.archiveExcludes()
+	}
 	for _, source := range candidates {
 		info, err := os.Stat(source)
 		if err != nil {
