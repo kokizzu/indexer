@@ -501,6 +501,12 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29072
+    (1, 12, {"oninohanayome", "theogresbride"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29128
+    (1, 11, {"futsutsukanaakujodewagozaimasuga", "thoughiamanineptvillainess"}),
+    # https://www.tvmaze.com/episodes/3584768/the-beginning-after-the-end-2x12-the-king-enrolls
+    (2, 12, {"tbate", "thebeginningaftertheend", "saikyounoousamanidomenojinseiwananiosuru"}),
     # https://anime.magireco.com/story/ lists a separate special between 7 and 8.
     (2, 8, {"magiarecord"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=24505

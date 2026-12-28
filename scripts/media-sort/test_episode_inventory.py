@@ -7,6 +7,23 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_overlap_coverage_does_not_depend_on_starting_alias(self):
+        for name, alias, season, total in (
+            ("Oni no Hanayome", "The Ogres Bride", 1, 12),
+            ("Futsutsuka na Akujo dewa Gozaimasu ga", "Though I Am An Inept Villainess", 1, 11),
+            ("Tbate", "The Beginning After the End", 2, 12),
+        ):
+            folders = [Path(f"{title} S{season:02} [1of_w0]") for title in (name, alias)]
+            assets = {folders[0]: [folders[0] / f"[ASW] {name} S{season} - 01.mkv"],
+                      folders[1]: [folders[1] / f"{alias.replace(' ', '.')}.S{season:02}E{total}.1080p.mkv"]}
+            for scope in folders:
+                with self.subTest(scope=scope):
+                    row = inspect_season(scope, assets[scope], [], folders, [], 0,
+                                         video_reader=assets.__getitem__, explain=True)
+                    self.assertEqual(row["state"], "overlap")
+                    self.assertEqual(row["coverage"]["unseen"], list(range(2, total)))
+                    self.assertNotIn("missing", row)
+
     def test_focused_overlap_explains_mixed_folders_without_inferring_gaps(self):
         scope = Path("Tougen Anki S01 [1of_w0]")
         other = Path("Tougen Anki S01 [24Ew0]")
