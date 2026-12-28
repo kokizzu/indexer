@@ -505,6 +505,21 @@ def test_animal_oddballs_untagged_default() -> None:
                 assert verify.call_count == 2
 
 
+def test_gift_season_year_not_repeated() -> None:
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        rule = MODULE.Rule("generic_live_action_episode", "live_action_episode",
+                           root, "Gift 2026", ("Gift 2026",), 1, 8)
+        for year in ("", " 2026", " 2027"):
+            old = root / f"Gift 2026 S01{year} [4-4of_w0]"
+            old.mkdir()
+            (old / "Gift.2026.S01E04.1080p.HEVC.x265-MeGusta.mkv").touch()
+            with patch.object(MODULE, "matching_dirs", return_value=[old]):
+                target = MODULE.destination_for(rule)[0]
+            suffix = " 2027" if year == " 2027" else ""
+            assert target.name == f"Gift 2026 S01{suffix} [4-4,8of_w0]", target
+
+
 def test_gift_forced_default_is_not_dialogue() -> None:
     path = Path("/example/Gift.2026.S01E08.720p.HEVC.x265-MeGusta[EZTVx.to].mkv")
     tracks = [dict(index=i, codec="subrip", language="", forced=i == 2, default=i == 2)
@@ -1169,6 +1184,7 @@ def main() -> None:
     test_ludwig_untagged_keeper()
     test_animal_oddballs_untagged_default()
     test_gift_forced_default_is_not_dialogue()
+    test_gift_season_year_not_repeated()
     test_ace_finale_cross_group()
     test_dandivine_batch_uses_existing_title()
     test_single_qbt_candidate_skips_duplicate_probes()

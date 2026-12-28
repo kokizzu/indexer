@@ -3889,7 +3889,6 @@ def destination_for(
             existing_year = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", old.name)
         if existing_year:
             year = int(existing_year.group(0))
-    year_suffix = f" {year}" if year is not None else ""
     total, watch_state, suffix = folder_marker_metadata(old.name) if old else (None, "w0", "")
     if rule.total is not None:
         total = rule.total
@@ -3939,6 +3938,9 @@ def destination_for(
                 display = ", ".join(rule.aliases)
             else:
                 display = old.name[:season_match.start()].strip()
+    year_suffix = ""
+    if year is not None and not re.search(rf"(?<!\d){year}$", display):
+        year_suffix = f" {year}"
     marker = format_episode_marker(all_eps, watch_state=watch_state, total=total)
     target = target_root / f"{display} S{rule.season:02d}{year_suffix} {marker}{suffix}"
     if old and not merge_sources and old != target and defer_marker(old, target):
