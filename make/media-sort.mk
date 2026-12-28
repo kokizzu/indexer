@@ -571,6 +571,21 @@ media-ops-delete-queue:
 	@test -n "$(MEDIA_OPS_SOURCE)" || { printf '%s\n' 'Set MEDIA_OPS_SOURCE to the exact reviewed duplicate path'; exit 2; }
 	MEDIA_OPS_MANAGE_ACTION=delete MEDIA_OPS_MANAGE_SOURCE="$(MEDIA_OPS_SOURCE)" MEDIA_OPS_URL="$(MEDIA_OPS_URL)" go run main.go cli manage remote-queue
 
+.PHONY: media-ops-arrivals-plan media-ops-arrivals-start media-ops-arrivals-resume media-ops-arrivals-worker
+# MEDIA_ARRIVALS is a JSON array of exact indexed paths in one title folder.
+# Start with MEDIA_ARRIVAL_TOKEN from plan; resume a queued/interrupted MEDIA_ARRIVAL_RUN only.
+media-ops-arrivals-plan:
+	go run ./cmd/arrival-check plan
+
+media-ops-arrivals-start:
+	go run ./cmd/arrival-check start
+
+media-ops-arrivals-resume:
+	go run ./cmd/arrival-check resume
+
+media-ops-arrivals-worker:
+	go run ./cmd/arrival-check worker
+
 .PHONY: media-ops-integrity-check
 media-ops-integrity-check:
 	@test -n "$$MEDIA_AUDIT_FILE" || { printf '%s\n' 'Set MEDIA_AUDIT_FILE to an absolute media path'; exit 2; }
