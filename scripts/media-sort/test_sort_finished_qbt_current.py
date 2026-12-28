@@ -1095,6 +1095,19 @@ def test_library_title_hints_include_known_aliases() -> None:
     } <= hints, hints
 
 
+def test_other_way_accented_scope_and_exact_season() -> None:
+    title = "90 Day Fiance The Other Way"
+    hints = MODULE.library_title_hints([{"name": title + " S08E13 1080p HEVC x265-MeGusta"}])
+    assert "90dayfianctheotherway" in hints and "90dayfiancetheotherway" in hints, hints
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        expected = root / "90 Day Fiancé: The Other Way S08 2026 [10of_w0]=check"
+        expected.mkdir()
+        (root / "90 Day Fiancé S08 [13Ew0]").mkdir()
+        (root / "90 Day Fiancé: The Other Way S07 [13Ew0]").mkdir()
+        assert MODULE.matching_dirs(root, (title,), 8) == [expected]
+
+
 def test_library_title_hints_drop_per_episode_release_noise() -> None:
     infos = [
         {
@@ -1372,6 +1385,7 @@ def main() -> None:
     test_legacy_library_snapshot_without_scope_ack_is_accepted_as_full_snapshot()
     test_library_snapshot_explicitly_denied_title_scope_is_rejected()
     test_library_title_hints_include_known_aliases()
+    test_other_way_accented_scope_and_exact_season()
     test_library_title_hints_drop_per_episode_release_noise()
     test_stream_plan_batches_index_fetch_and_persists_each_title_group()
     test_stream_plan_holds_one_title_failure_and_continues()

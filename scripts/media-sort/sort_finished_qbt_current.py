@@ -1419,14 +1419,23 @@ def existing_season_folders(
     return tuple(result)
 
 
+# The index drops accented characters while scene names transliterate them.
+# Keep this pair scoped to the spin-off, not the entire franchise.
+OTHER_WAY_TITLES = ("90 Day Fiancé: The Other Way", "90 Day Fiance The Other Way")
+OTHER_WAY_KEYS = frozenset(map(norm, OTHER_WAY_TITLES))
+
+
 def title_keys(value: str) -> set[str]:
     display, aliases = known_anime_aliases(value)
-    return {
+    keys = {
         key
         for item in (value, display, *aliases)
         for part in item.split(",")
         if len(key := norm(part.strip())) >= 5
     }
+    if keys & OTHER_WAY_KEYS:
+        keys.update(OTHER_WAY_KEYS)
+    return keys
 
 
 def library_title_hints(
@@ -2588,12 +2597,13 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
         season, episode = loose
         title = display_title(name)
         eastern = staging_root.name == "_es2sort"
+        aliases = OTHER_WAY_TITLES if not eastern and norm(title) in OTHER_WAY_KEYS else (title,)
         return Rule(
             "generic_live_action_episode",
             "live_action_episode",
             staging_root if eastern else ws_root_for(source),
-            title,
-            (title,),
+            aliases[0],
+            aliases,
             season,
             episode,
         )
@@ -2841,6 +2851,8 @@ def qbt_single_video_path_matches(
 
 def matching_dirs(root: Path, aliases: tuple[str, ...], season: int | None) -> list[Path]:
     alias_keys = {norm(alias) for alias in aliases if norm(alias)}
+    if alias_keys & OTHER_WAY_KEYS:
+        alias_keys.update(OTHER_WAY_KEYS)
     matches: list[Path] = []
     if _LIBRARY_INDEX is not None and indexed_path_is_fresh(root):
         children = [
