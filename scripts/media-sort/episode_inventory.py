@@ -21,6 +21,12 @@ def indexed_files(path):
 
 def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges, total, *, explain=False):
     # Describe indexed numbers only. Neither edition equivalence nor playback is implied.
+    # Full Gate is also distributed as S03. Its announced run includes
+    # unaired episodes: https://www.youtube.com/watch?v=qRdCSqwkg5M
+    full_gate = ((season == 1 and "umayurufullgate" in aliases) or
+                 (season == 3 and "umayuru" in aliases))
+    if full_gate and total is None:
+        total = 26
     counts = Counter()
     folders = {}
     unassigned = []
@@ -77,6 +83,15 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
             if legacy and (bare := re.fullmatch(
                     r"S01E(\d{2})-(?!E\d|.*S\d+E\d)[A-Z][^\[\]]+ \[[0-9A-F]{8}\]", file.stem)):
                 numbers.append(int(bare[1]))
+                continue
+            if full_gate:
+                # Never accept seasonless "Umayuru" as a Full Gate episode.
+                n = (member_number(file.stem, 3, {"umayuru"}, []) or
+                     member_number(file.stem, 1, {"umayurufullgate"}, []))
+                if not n or n > total:
+                    unmatched.append(str(file))
+                else:
+                    numbers.append(n)
                 continue
             if season == 1 and "startrekprodigy" in aliases and re.fullmatch(
                 r"(?i)Star[ ._-]+Trek[ ._-]+Prodigy[ ._-]+S01E01-E02\.Lost-Found"

@@ -577,6 +577,26 @@ class InventoryTest(unittest.TestCase):
         self.assertNotIn("others", inspect_season(original, [original / "Umayuru - 01.mkv"],
                                                   [], folders, [], 0))
 
+    def test_umayuru_mixed_release_labels_report_only_observed_episodes(self):
+        full = Path("Umayuru Full Gate! S01 2026 [11of26Ew0]=check")
+        third = Path("Umayuru S03 [12-13of_w0]")
+        files = {
+            full: [full / "[Bird] Umayuru - Full Gate! - 01v2 (1080p) [B51C7612].mkv",
+                   full / "Umayuru.S03E04.Halloween.Preparations.1080p.YT.mkv"],
+            third: [third / "Umayuru.S03E12.A.Blizzard.of.Fun.1080p.YT.mkv"],
+        }
+        def inspect(scope):
+            return inspect_season(scope, files[scope], [], list(files), [], 0,
+                                  video_reader=files.__getitem__, explain=True)
+        for scope in files:
+            row = inspect(scope)
+            self.assertEqual(row["coverage"]["total"], 26)
+            self.assertEqual(row["coverage"]["folders"], {str(full): [1, 4], str(third): [12]})
+            self.assertNotIn("missing", row)
+        for name in ("Umayuru.S01E05.mkv", "Umayuru - 05.mkv", "Umayuru.S03E27.mkv"):
+            files[third] = [third / name]
+            self.assertNotIn("coverage", inspect(full))
+
     def test_mangirl_recovers_finale_without_counting_ova(self):
         scope = Path("Mangirl! S01 [12-12of_w0]")
         ova = Path("Mangirl!: Asobu Henshuu Girl [14-14of_w0]")
