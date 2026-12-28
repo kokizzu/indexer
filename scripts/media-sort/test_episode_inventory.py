@@ -575,6 +575,8 @@ class InventoryTest(unittest.TestCase):
             ("B-Project", "B-Project", 3, 12, 7),
             ("Akane-banashi", "Akane-banashi", 1, 12, 5),
             ("BLACK TORCH", "Black Torch", 1, 12, 10),
+            ("Draw This Then Die", "Kore Kaite Shine", 1, 12, 9),
+            ("Rock is a Ladys Modesty", "Rock is a Ladys Modesty", 1, 13, 13),
             ("Cardfight!! Vanguard will+Dress", "Cardfight!! Vanguard will+Dress", 3, 13, 7),
             ("Daemons of the Shadow Realm", "Yomi no Tsugai", 1, 24, 22),
             ("Chained Soldier", "Mato Seihei no Slave", 2, 12, 9),
@@ -592,6 +594,23 @@ class InventoryTest(unittest.TestCase):
                 self.assertEqual(result["coverage"]["unseen"], [])
                 self.assertEqual(result["coverage"]["repeated"], [ep])
                 self.assertEqual(result["coverage"]["folders"][str(scope)], [ep])
+
+    def test_overlap_keeps_unassigned_files_out_of_regular_numbers(self):
+        for title, season, extra, ep in (
+            ("Love Live! Superstar!!", 2, "11", 11),
+            ("Senyoku no Sigrdrifa", 1, "08.5", 8),
+        ):
+            with self.subTest(title=title):
+                scope = Path(f"{title} S{season:02} [1of_w0]")
+                peer = Path(f"{title} S{season:02} [12Ew0]")
+                files = [peer / f"{title}.S{season:02}E{n:02}.mkv" for n in range(1, 13) if n != ep]
+                unknown = scope / f"[SubsPlease] {title} - {extra} (540p) [97A63324].mkv"
+                first = scope / f"{title}.S{season:02}E01.mkv"
+                result = inspect_season(scope, [unknown, first], [], [peer], [], 0, video_reader=lambda _: files)
+                self.assertEqual(result["state"], "overlap")
+                self.assertEqual(result["coverage"]["unassigned"], [str(unknown)])
+                self.assertEqual(result["coverage"]["unseen"], [ep])
+                self.assertEqual(result["coverage"]["repeated"], [1])
 
     def test_collision_suffix_preserves_explicit_season(self):
         scope = Path("Shiguang Dailiren, Link Click S03 2026 [12of24Ew0]")

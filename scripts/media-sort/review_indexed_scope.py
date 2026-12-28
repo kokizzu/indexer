@@ -483,6 +483,10 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29124
+    (1, 12, {"drawthisthendie", "korekaiteshine", "koreshine"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=24311
+    (1, 12, {"senyokunosigrdrifa", "warlordsofsigrdrifa"}),
     # https://www.crunchyroll.com/watch/G14U4MQ4X/wishing-to-become-human-someday
     (1, 12, {"bem", "bem2019"}),
     # https://www.primevideo.com/detail/0MAD5PLIRWKVKH3WX4IHVTE2HU
@@ -603,6 +607,8 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("lovelivesuperstar", 2): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=25662
+    ("rockisaladysmodesty", 1): 13,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27884
     ("akanebanashi", 1): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28732
     ("blacktorch", 1): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29116
     ("aloveotherthanyours", 1): 14,  # https://www.tvmaze.com/shows/91451/a-love-other-than-yours

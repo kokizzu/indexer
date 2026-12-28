@@ -23,6 +23,7 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
     # Describe indexed numbers only. Neither edition equivalence nor playback is implied.
     counts = Counter()
     folders = {}
+    unassigned = []
     for path in [scope, *map(Path, others)]:
         members = files if path == scope else video_reader(path)
         if not members or any(file.parent != path for file in members):
@@ -33,6 +34,13 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
         legacy = season == 1 and path != scope and aliases.intersection(
             {"hortensiasaga", "heionsedainoidatentachi"})
         for file in members:
+            # A seasonless release in S02 or a fractional special cannot fill a TV gap.
+            if ((season == 2 and "lovelivesuperstar" in aliases and re.fullmatch(
+                    r"\[SubsPlease\] Love Live! Superstar!! - \d{2} \(\d{3,4}p\) \[[A-F0-9]{8}\]", file.stem))
+                    or (season == 1 and "senyokunosigrdrifa" in aliases and re.fullmatch(
+                    r"\[SubsPlease\] Senyoku no Sigrdrifa - 08\.5 \(\d{3,4}p\) \[[A-F0-9]{8}\]", file.stem))):
+                unassigned.append(str(file))
+                continue
             if legacy and (bare := re.fullmatch(
                     r"S01E(\d{2})-(?!E\d|.*S\d+E\d)[A-Z][^\[\]]+ \[[0-9A-F]{8}\]", file.stem)):
                 numbers.append(int(bare[1]))
@@ -45,12 +53,15 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
                 numbers.extend((1, 2))
             else:
                 numbers.extend(member_numbers(file.stem, season, aliases, ranges))
-        if any(not number or number > total for number in numbers):
+        if not numbers or any(not number or number > total for number in numbers):
             return None
         folders[str(path)] = sorted(set(numbers))
         counts.update(numbers)
-    return dict(total=total, folders=folders, unseen=sorted(set(range(1, total + 1)) - counts.keys()),
-                repeated=sorted(n for n, count in counts.items() if count > 1))
+    result = dict(total=total, folders=folders, unseen=sorted(set(range(1, total + 1)) - counts.keys()),
+                  repeated=sorted(n for n, count in counts.items() if count > 1))
+    if unassigned:
+        result["unassigned"] = sorted(unassigned)
+    return result
 
 
 def act_ii_installments(files):
