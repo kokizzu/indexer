@@ -51,8 +51,6 @@ func (w *WebServer) App() *fiber.App {
 	app.Post("/api/media-ops/record-external-move", mediaOpsExternalMoveHandler(w.Domain))
 	app.Post("/api/media-ops/record-external-delete", mediaOpsExternalDeleteHandler(w.Domain))
 	app.Post("/api/media-ops/check-mounts", mediaOpsMountCheckHandler(w.Domain))
-	app.Get("/api/internal/backup/archive/sources", backupArchiveSourcesHandler(w.Domain))
-	app.Get("/api/internal/backup/archive/:sourceID", backupArchiveStreamHandler(w.Domain))
 	return app
 }
 

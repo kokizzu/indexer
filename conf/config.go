@@ -4,10 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
 
@@ -27,11 +25,6 @@ type Config struct {
 	Password                   string
 	SortedRoots                []string
 	UnsortedRoots              []string
-	BackupSources              []string
-	BackupSQLiteSources        map[string]bool `json:"-"`
-	ExcludeSources             []string
-	BackupTarget               string
-	BackupSchedulerEnabled     bool
 	ClickHouseURL              string
 	ClickHouseDB               string
 	ClickHouseUser             string
@@ -64,20 +57,11 @@ func loadConfigFiles(paths ...string) (Config, error) {
 		return fallback
 	}
 
-	backupSchedulerEnabled, err := strconv.ParseBool(get("BACKUP_SCHEDULER_ENABLED", "true"))
-	if err != nil {
-		return Config{}, fmt.Errorf("invalid BACKUP_SCHEDULER_ENABLED: %w", err)
-	}
-
 	cfg := Config{
 		Addr:                       get("WEB_ADDR", DefaultAddr),
 		Password:                   get("PASSWORD", ""),
 		SortedRoots:                ParseMultilineList(get("SORTED_MOVIES", "")),
 		UnsortedRoots:              ParseMultilineList(get("UNSORTED_MOVIES", "")),
-		BackupSources:              ParseMultilineList(get("BACKUP_SOURCES", "")),
-		ExcludeSources:             ParseMultilineList(get("EXCLUDE_SOURCES", "")),
-		BackupTarget:               cleanOptionalPath(get("BACKUP_TARGET", "")),
-		BackupSchedulerEnabled:     backupSchedulerEnabled,
 		ClickHouseURL:              get("CLICKHOUSE_URL", DefaultClickHouseURL),
 		ClickHouseDB:               get("CLICKHOUSE_DB", DefaultClickHouseDB),
 		ClickHouseUser:             get("CLICKHOUSE_USER", DefaultClickHouseUser),

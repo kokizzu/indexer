@@ -1329,11 +1329,11 @@ ${component_stack}
     var effects = collected_effects = [];
     var render_effects = [];
     var updates = legacy_updates = [];
-    for (const root16 of roots) {
+    for (const root15 of roots) {
       try {
-        __privateMethod(this, _Batch_instances, traverse_fn).call(this, root16, effects, render_effects);
+        __privateMethod(this, _Batch_instances, traverse_fn).call(this, root15, effects, render_effects);
       } catch (e) {
-        reset_all(root16);
+        reset_all(root15);
         throw e;
       }
     }
@@ -1390,7 +1390,7 @@ ${component_stack}
         __privateMethod(this, _Batch_instances, link_fn).call(this);
       }
       const batch2 = next_batch;
-      __privateGet(batch2, _roots).push(...__privateGet(this, _roots).filter((r2) => !__privateGet(batch2, _roots).includes(r2)));
+      __privateGet(batch2, _roots).push(...__privateGet(this, _roots).filter((r) => !__privateGet(batch2, _roots).includes(r)));
     }
     if (next_batch !== null) {
       __privateMethod(_c = next_batch, _Batch_instances, process_fn).call(_c);
@@ -1403,9 +1403,9 @@ ${component_stack}
    * @param {Effect[]} effects
    * @param {Effect[]} render_effects
    */
-  traverse_fn = function(root16, effects, render_effects) {
-    root16.f ^= CLEAN;
-    var effect2 = root16.first;
+  traverse_fn = function(root15, effects, render_effects) {
+    root15.f ^= CLEAN;
+    var effect2 = root15.first;
     while (effect2 !== null) {
       var flags2 = effect2.f;
       var is_branch = (flags2 & (BRANCH_EFFECT | ROOT_EFFECT)) !== 0;
@@ -1581,8 +1581,8 @@ ${component_stack}
         }
         if (__privateGet(batch, _roots).length > 0 && !__privateGet(batch, _decrement_queued)) {
           batch.apply();
-          for (var root16 of __privateGet(batch, _roots)) {
-            __privateMethod(_a2 = batch, _Batch_instances, traverse_fn).call(_a2, root16, [], []);
+          for (var root15 of __privateGet(batch, _roots)) {
+            __privateMethod(_a2 = batch, _Batch_instances, traverse_fn).call(_a2, root15, [], []);
           }
           __privateSet(batch, _roots, []);
         }
@@ -3826,7 +3826,7 @@ ${component_stack}
     }
     return false;
   }
-  function schedule_possible_effect_self_invalidation(signal, effect2, root16 = true) {
+  function schedule_possible_effect_self_invalidation(signal, effect2, root15 = true) {
     var reactions = signal.reactions;
     if (reactions === null) return;
     if (!async_mode_flag && current_sources !== null && includes.call(current_sources, signal)) {
@@ -3842,7 +3842,7 @@ ${component_stack}
           false
         );
       } else if (effect2 === reaction) {
-        if (root16) {
+        if (root15) {
           set_signal_status(reaction, DIRTY);
         } else if ((reaction.f & CLEAN) !== 0) {
           set_signal_status(reaction, MAYBE_DIRTY);
@@ -5615,16 +5615,16 @@ ${component_stack}
   // node_modules/svelte/src/internal/client/dom/css.js
   function append_styles(anchor, css) {
     effect(() => {
-      var root16 = anchor.getRootNode();
+      var root15 = anchor.getRootNode();
       var target2 = (
         /** @type {ShadowRoot} */
-        root16.host ? (
+        root15.host ? (
           /** @type {ShadowRoot} */
-          root16
+          root15
         ) : (
           /** @type {Document} */
-          root16.head ?? /** @type {Document} */
-          root16.ownerDocument.head
+          root15.head ?? /** @type {Document} */
+          root15.ownerDocument.head
         )
       );
       if (!target2.querySelector("#" + css.hash)) {
@@ -5639,29 +5639,7 @@ ${component_stack}
     });
   }
 
-  // node_modules/clsx/dist/clsx.mjs
-  function r(e) {
-    var t, f, n = "";
-    if ("string" == typeof e || "number" == typeof e) n += e;
-    else if ("object" == typeof e) if (Array.isArray(e)) {
-      var o = e.length;
-      for (t = 0; t < o; t++) e[t] && (f = r(e[t])) && (n && (n += " "), n += f);
-    } else for (f in e) e[f] && (n && (n += " "), n += f);
-    return n;
-  }
-  function clsx() {
-    for (var e, t, f = 0, n = "", o = arguments.length; f < o; f++) (e = arguments[f]) && (t = r(e)) && (n && (n += " "), n += t);
-    return n;
-  }
-
   // node_modules/svelte/src/internal/shared/attributes.js
-  function clsx2(value) {
-    if (typeof value === "object") {
-      return clsx(value);
-    } else {
-      return value ?? "";
-    }
-  }
   var whitespace = [..." 	\n\r\f\xA0\v\uFEFF"];
   function to_class(value, hash2, directives) {
     var classname = value == null ? "" : "" + value;
@@ -6682,8 +6660,7 @@ ${component_stack}
     { id: "search", label: "Search" },
     { id: "duplicates", label: "Duplicates" },
     { id: "manage", label: "Manage" },
-    { id: "queue", label: "Queue" },
-    { id: "backup", label: "Backup" }
+    { id: "queue", label: "Queue" }
   ];
   var tabs_default = tabs;
 
@@ -6946,10 +6923,7 @@ ${component_stack}
     manageCancel: "/api/manage/cancel",
     manageRetry: "/api/manage/retry",
     manageStatus: "/api/manage/status",
-    manageHistory: "/api/manage/history",
-    backupConfig: "/api/backup/config",
-    backupEstimate: "/api/backup/estimate",
-    backupRun: "/api/backup/run"
+    manageHistory: "/api/manage/history"
   };
   var jsApi_GEN_default = IndexerApi;
   (function(global) {
@@ -7352,7 +7326,7 @@ ${component_stack}
       window.removeEventListener("indexer:browseCommand", handleBrowseCommand);
     });
     legacy_pre_effect(() => get2(roots), () => {
-      set(maxRootBytes, get2(roots).reduce((mx, root16) => Math.max(mx, Number(root16.size || 0)), 0));
+      set(maxRootBytes, get2(roots).reduce((mx, root15) => Math.max(mx, Number(root15.size || 0)), 0));
     });
     legacy_pre_effect(() => (get2(currentRows), get2(filterText)), () => {
       set(filteredRows, get2(currentRows).filter((item) => {
@@ -7393,10 +7367,10 @@ ${component_stack}
       var alternate = ($$anchor2) => {
         var fragment = comment();
         var node_1 = first_child(fragment);
-        each(node_1, 1, () => get2(roots), index, ($$anchor3, root16) => {
+        each(node_1, 1, () => get2(roots), index, ($$anchor3, root15) => {
           BrowseTreeNode($$anchor3, {
             get item() {
-              return get2(root16);
+              return get2(root15);
             },
             depth: 0,
             get expanded() {
@@ -7821,15 +7795,15 @@ ${component_stack}
       if (!message) return;
       showToast(String(message));
     }
-    function rootLabel(root16) {
-      if (!root16) return "";
-      return root16.base && root16.base !== root16.path ? `${root16.base} \xB7 ${root16.path}` : root16.path || "";
+    function rootLabel(root15) {
+      if (!root15) return "";
+      return root15.base && root15.base !== root15.path ? `${root15.base} \xB7 ${root15.path}` : root15.path || "";
     }
     function progressPct(snapshot2) {
       const mounts = snapshot2?.mounts || [];
       const allRoots = mounts.flatMap((mount2) => mount2.roots || []);
       if (allRoots.length) {
-        return allRoots.reduce((acc, root16) => acc + Number(root16.progressPct || 0), 0) / allRoots.length;
+        return allRoots.reduce((acc, root15) => acc + Number(root15.progressPct || 0), 0) / allRoots.length;
       }
       return Number(snapshot2?.progressPct || 0);
     }
@@ -7934,7 +7908,7 @@ ${component_stack}
     var text_1 = child(button, true);
     reset(button);
     var select = sibling(button, 2);
-    each(select, 5, () => get2(availableRoots), index, ($$anchor2, root16) => {
+    each(select, 5, () => get2(availableRoots), index, ($$anchor2, root15) => {
       var option = root_23();
       var text_2 = child(option, true);
       reset(option);
@@ -7942,11 +7916,11 @@ ${component_stack}
       template_effect(
         ($0) => {
           set_text(text_2, $0);
-          if (option_value !== (option_value = (get2(root16), untrack(() => get2(root16).path)))) {
-            option.value = (option.__value = (get2(root16), untrack(() => get2(root16).path))) ?? "";
+          if (option_value !== (option_value = (get2(root15), untrack(() => get2(root15).path)))) {
+            option.value = (option.__value = (get2(root15), untrack(() => get2(root15).path))) ?? "";
           }
         },
-        [() => (get2(root16), untrack(() => rootLabel(get2(root16))))]
+        [() => (get2(root15), untrack(() => rootLabel(get2(root15))))]
       );
       append($$anchor2, option);
     });
@@ -8069,7 +8043,7 @@ ${component_stack}
         each(div_29, 5, () => (get2(status), untrack(() => get2(status).mounts)), index, ($$anchor3, mount2) => {
           var fragment_2 = comment();
           var node_2 = first_child(fragment_2);
-          each(node_2, 1, () => (get2(mount2), untrack(() => get2(mount2).roots || [])), index, ($$anchor4, root16) => {
+          each(node_2, 1, () => (get2(mount2), untrack(() => get2(mount2).roots || [])), index, ($$anchor4, root15) => {
             var div_30 = root_102();
             var div_31 = child(div_30);
             var span_1 = child(div_31);
@@ -8079,9 +8053,9 @@ ${component_stack}
             reset(div_31);
             var div_32 = sibling(div_31, 2);
             var node_3 = child(div_32);
-            html(node_3, () => (deep_read_state(formatBytesHtml), get2(root16), untrack(() => formatBytesHtml(get2(root16).processedBytes || 0))));
+            html(node_3, () => (deep_read_state(formatBytesHtml), get2(root15), untrack(() => formatBytesHtml(get2(root15).processedBytes || 0))));
             var node_4 = sibling(node_3, 2);
-            html(node_4, () => (deep_read_state(formatBytesHtml), get2(root16), untrack(() => formatBytesHtml(get2(root16).totalBytes || 0))));
+            html(node_4, () => (deep_read_state(formatBytesHtml), get2(root15), untrack(() => formatBytesHtml(get2(root15).totalBytes || 0))));
             reset(div_32);
             var div_33 = sibling(div_32, 2);
             var div_34 = child(div_33);
@@ -8089,12 +8063,12 @@ ${component_stack}
             reset(div_30);
             template_effect(
               ($0) => {
-                set_text(text_13, (get2(root16), untrack(() => get2(root16).kind || "")));
-                set_text(text_14, (get2(root16), untrack(() => get2(root16).path || "")));
+                set_text(text_13, (get2(root15), untrack(() => get2(root15).kind || "")));
+                set_text(text_14, (get2(root15), untrack(() => get2(root15).path || "")));
                 set_style(div_34, $0);
               },
               [
-                () => (get2(root16), untrack(() => `width:${Number(get2(root16).progressPct || 0).toFixed(2)}%`))
+                () => (get2(root15), untrack(() => `width:${Number(get2(root15).progressPct || 0).toFixed(2)}%`))
               ]
             );
             append($$anchor4, div_30);
@@ -8139,6 +8113,19 @@ ${component_stack}
   delegate(["click"]);
 
   // _helpers/mediaOpsPolling.js
+  function orderMediaRuns(runs) {
+    function rank(run3) {
+      if (run3.status !== "running" && run3.status !== "queued") return 3;
+      if (run3.queueName === "qbt-sort") return 0;
+      if (run3.queueName === "integrity-check") return 1;
+      return 2;
+    }
+    return [...runs].sort((a, b) => {
+      const delta = rank(a) - rank(b);
+      if (delta || rank(a) === 3) return delta;
+      return String(a.queueName).localeCompare(String(b.queueName)) || Number(b.status === "running") - Number(a.status === "running") || String(a.id).localeCompare(String(b.id));
+    });
+  }
   function isMediaOpsPollingEnabled(activeTab2, visibilityState, hasFocus = true) {
     return activeTab2 === "mediaOps" && visibilityState === "visible" && hasFocus;
   }
@@ -8154,33 +8141,45 @@ ${component_stack}
   }
 
   // _components/MediaOpsTabPane.svelte
-  var root_19 = from_html(`<div class="mediaOpsError svelte-jrzkx9"> </div>`);
+  var root_19 = from_html(`<button class="startButton svelte-jrzkx9" title="Finish the current qB item, then rebuild the unapplied Hnime plan from live state"> </button>`);
   var root_24 = from_html(`<div class="mediaOpsError svelte-jrzkx9"> </div>`);
-  var root_43 = from_html(`<div class="mediaOpsActiveRun svelte-jrzkx9"><strong class="svelte-jrzkx9"> </strong> <span class="currentTitle svelte-jrzkx9"> </span> <span class="muted svelte-jrzkx9"> </span></div>`);
-  var root_52 = from_html(`<strong class="svelte-jrzkx9"> </strong> <div class="muted svelte-jrzkx9"> </div>`, 1);
-  var root_63 = from_html(`<div class="muted svelte-jrzkx9"> </div>`);
-  var root_74 = from_html(`<div><strong>Current phase:</strong> </div>`);
-  var root_83 = from_html(`<div><strong>Longest completed phase:</strong> </div>`);
-  var root_92 = from_html(`<div class="muted svelte-jrzkx9">No phase timing recorded for this run</div>`);
-  var root_103 = from_html(`<tr><td colspan="7" class="mediaOpsEmpty svelte-jrzkx9">No queued work</td></tr>`);
-  var root_122 = from_html(`<tr><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td></tr>`);
-  var root_132 = from_html(`<div class="mediaOpsEmpty svelte-jrzkx9">Loading run details\u2026</div>`);
-  var root_142 = from_html(`<div class="mediaOpsError svelte-jrzkx9"> </div>`);
-  var root_152 = from_html(`<div class="mediaOpsEmpty svelte-jrzkx9">No phase timing recorded for this run</div>`);
-  var root_172 = from_html(`<tr><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"><span> </span></td><td class="nowrap svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="nowrap svelte-jrzkx9"> </td></tr>`);
-  var root_162 = from_html(`<div class="mediaOpsTableWrap mediaOpsTimelineWrap svelte-jrzkx9"><table class="mediaOpsTable mediaOpsTimelineTable svelte-jrzkx9"><colgroup><col style="width:4%"/><col style="width:11%"/><col style="width:9%"/><col style="width:8%"/><col style="width:24%"/><col style="width:32%"/><col style="width:12%"/></colgroup><thead><tr><th class="svelte-jrzkx9">#</th><th class="svelte-jrzkx9">Phase</th><th class="svelte-jrzkx9">Status</th><th class="svelte-jrzkx9">Duration</th><th class="svelte-jrzkx9">Item</th><th class="svelte-jrzkx9">Activity / error</th><th class="svelte-jrzkx9">Last update</th></tr></thead><tbody></tbody></table></div>`);
-  var root_182 = from_html(`<tr><td colspan="6" class="mediaOpsEmpty svelte-jrzkx9">No runs recorded</td></tr>`);
-  var root_20 = from_html(`<tr><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"><span> </span></td><td class="nowrap svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"><button class="detailsButton svelte-jrzkx9" type="button"> </button></td></tr>`);
-  var root_21 = from_html(`<button class="detailsButton svelte-jrzkx9" type="button">Follow active queue</button>`);
-  var root_222 = from_html(`<tr><td colspan="6" class="mediaOpsEmpty svelte-jrzkx9">Loading progress\u2026</td></tr>`);
-  var root_232 = from_html(`<tr><td colspan="6" class="mediaOpsEmpty svelte-jrzkx9">Loading run items\u2026</td></tr>`);
-  var root_242 = from_html(`<tr><td colspan="6" class="mediaOpsEmpty svelte-jrzkx9"> </td></tr>`);
-  var root_25 = from_html(`<tr><td colspan="6" class="mediaOpsEmpty svelte-jrzkx9">No media operations recorded</td></tr>`);
-  var root_27 = from_html(`<tr><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"><span> </span></td><td class="svelte-jrzkx9"> </td><td class="nowrap svelte-jrzkx9"> </td><td class="pathCell svelte-jrzkx9"><div class="svelte-jrzkx9"> </div><div class="svelte-jrzkx9"> </div></td><td class="svelte-jrzkx9"> </td></tr>`);
-  var root4 = from_html(`<section id="tab-mediaOps"><header class="mediaOpsHeader svelte-jrzkx9"><div><h1 class="svelte-jrzkx9">Media Ops</h1> <div class="muted svelte-jrzkx9"> </div></div> <div class="mediaOpsActions svelte-jrzkx9"><button class="startButton svelte-jrzkx9"> </button> <button class="startButton svelte-jrzkx9"> </button> <button class="refreshButton svelte-jrzkx9" aria-label="Refresh progress" title="Refresh progress">\u21BB</button></div></header> <!> <!> <section class="mediaOpsCurrent svelte-jrzkx9" aria-live="polite"><!> <!></section> <section class="mediaOpsDiagnosis svelte-jrzkx9" aria-label="Queue timing diagnosis"><!> <!> <!></section> <section class="mediaOpsMetrics svelte-jrzkx9" aria-label="Media operation totals"><div class="svelte-jrzkx9"><span class="svelte-jrzkx9">Verified</span><strong class="svelte-jrzkx9"> </strong></div> <div class="svelte-jrzkx9"><span class="svelte-jrzkx9">Moved</span><strong class="svelte-jrzkx9"> </strong></div> <div class="svelte-jrzkx9"><span class="svelte-jrzkx9">Deleted</span><strong class="svelte-jrzkx9"> </strong></div> <div class="svelte-jrzkx9"><span class="svelte-jrzkx9">Running</span><strong class="svelte-jrzkx9"> </strong></div> <div class="svelte-jrzkx9"><span class="svelte-jrzkx9">Pending</span><strong class="svelte-jrzkx9"> </strong></div> <div class="svelte-jrzkx9"><span class="svelte-jrzkx9">Held</span><strong class="svelte-jrzkx9"> </strong></div> <div class="svelte-jrzkx9"><span class="svelte-jrzkx9">Failed</span><strong class="svelte-jrzkx9"> </strong></div> <div class="svelte-jrzkx9"><span class="svelte-jrzkx9">Index sync</span><strong class="svelte-jrzkx9"> </strong></div></section> <div class="mediaOpsProgress svelte-jrzkx9"><div class="svelte-jrzkx9"></div></div> <div class="mediaOpsMeta svelte-jrzkx9"><span> </span> <span> </span> <span> </span></div> <section class="mediaOpsSection svelte-jrzkx9"><h2 class="svelte-jrzkx9">Queue lanes</h2> <div class="mediaOpsTableWrap mediaOpsQueueWrap svelte-jrzkx9"><table class="mediaOpsTable mediaOpsQueueTable svelte-jrzkx9"><colgroup><col style="width:25%"/><col style="width:10%"/><col style="width:10%"/><col style="width:14%"/><col style="width:13%"/><col style="width:13%"/><col style="width:15%"/></colgroup><thead><tr><th class="svelte-jrzkx9">Lane</th><th class="svelte-jrzkx9">Queued</th><th class="svelte-jrzkx9">Running</th><th class="svelte-jrzkx9">Completed</th><th class="svelte-jrzkx9">Partial</th><th class="svelte-jrzkx9">Failed</th><th class="svelte-jrzkx9">Interrupted</th></tr></thead><tbody><!></tbody></table></div></section> <section class="mediaOpsSection svelte-jrzkx9"><h2 class="svelte-jrzkx9">Run steps</h2> <!></section> <section class="mediaOpsSection svelte-jrzkx9"><h2 class="svelte-jrzkx9">Recent runs</h2> <div class="mediaOpsTableWrap mediaOpsRunsWrap svelte-jrzkx9"><table class="mediaOpsTable mediaOpsRunsTable svelte-jrzkx9"><colgroup><col style="width:22%"/><col style="width:12%"/><col style="width:10%"/><col style="width:10%"/><col style="width:34%"/><col style="width:12%"/></colgroup><thead><tr><th class="svelte-jrzkx9">Task</th><th class="svelte-jrzkx9">Lane</th><th class="svelte-jrzkx9">Status</th><th class="svelte-jrzkx9">Elapsed</th><th class="svelte-jrzkx9">Activity / error</th><th class="svelte-jrzkx9">Items</th></tr></thead><tbody><!></tbody></table></div></section> <section class="mediaOpsSection svelte-jrzkx9" aria-label="Selected run items"><div class="mediaOpsSectionTitle svelte-jrzkx9"><h2 class="svelte-jrzkx9"> </h2> <!></div> <div class="mediaOpsTableWrap svelte-jrzkx9"><table class="mediaOpsTable mediaOpsItemsTable svelte-jrzkx9"><colgroup><col style="width:25%"/><col style="width:9%"/><col style="width:10%"/><col style="width:10%"/><col style="width:28%"/><col style="width:18%"/></colgroup><thead><tr><th class="svelte-jrzkx9">Title</th><th class="svelte-jrzkx9">State</th><th class="svelte-jrzkx9">Category</th><th class="svelte-jrzkx9">Size</th><th class="svelte-jrzkx9">Source \u2192 Destination</th><th class="svelte-jrzkx9">Details</th></tr></thead><tbody><!></tbody></table></div></section></section>`);
+  var root_34 = from_html(`<div class="mediaOpsError svelte-jrzkx9"> </div>`);
+  var root_52 = from_html(`<div class="mediaOpsActiveRun svelte-jrzkx9"><strong class="svelte-jrzkx9"> <!></strong> <span class="currentTitle svelte-jrzkx9"> </span> <span class="muted svelte-jrzkx9"> </span></div>`);
+  var root_74 = from_html(`<strong class="svelte-jrzkx9"> </strong> <div class="muted svelte-jrzkx9"> </div>`, 1);
+  var root_83 = from_html(`<div class="muted svelte-jrzkx9"> </div>`);
+  var root_92 = from_html(`<div><strong>Current phase:</strong> </div>`);
+  var root_103 = from_html(`<div><strong>Longest completed phase:</strong> </div>`);
+  var root_11 = from_html(`<div class="muted svelte-jrzkx9">No phase timing recorded for this run</div>`);
+  var root_142 = from_html(`<div class="muted svelte-jrzkx9"> </div>`);
+  var root_132 = from_html(`<tr><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"><!> </td></tr>`);
+  var root_122 = from_html(`<section class="mediaOpsSection svelte-jrzkx9"><h2 class="svelte-jrzkx9">After index sync</h2> <div class="mediaOpsTableWrap svelte-jrzkx9"><table class="mediaOpsTable svelte-jrzkx9"><colgroup><col style="width:24%"/><col style="width:14%"/><col style="width:12%"/><col/></colgroup><thead><tr><th class="svelte-jrzkx9">Check</th><th class="svelte-jrzkx9">Status</th><th class="svelte-jrzkx9">Folders</th><th class="svelte-jrzkx9">Reason</th></tr></thead><tbody></tbody></table></div></section>`);
+  var root_162 = from_html(`<td class="svelte-jrzkx9"> </td>`);
+  var root_172 = from_html(`<div> </div>`);
+  var root_182 = from_html(`<div> </div>`);
+  var root_192 = from_html(`<div> </div>`);
+  var root_152 = from_html(`<tr><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><!><td class="svelte-jrzkx9"><!> <!> <!></td></tr>`);
+  var root_21 = from_html(`<tr><td colspan="9" class="mediaOpsEmpty svelte-jrzkx9">No item history</td></tr>`);
+  var root_222 = from_html(`<div class="mediaOpsError svelte-jrzkx9" role="alert"> </div>`);
+  var root_232 = from_html(`<tr><td colspan="7" class="mediaOpsEmpty svelte-jrzkx9">No queued work</td></tr>`);
+  var root_26 = from_html(`<button class="detailsButton svelte-jrzkx9" type="button"> </button>`);
+  var root_25 = from_html(`<tr><td class="svelte-jrzkx9"><div class="laneControl svelte-jrzkx9"> <!></div></td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td></tr>`);
+  var root_27 = from_html(`<div class="mediaOpsEmpty svelte-jrzkx9">Loading run details\u2026</div>`);
+  var root_28 = from_html(`<div class="mediaOpsError svelte-jrzkx9"> </div>`);
+  var root_29 = from_html(`<div class="mediaOpsEmpty svelte-jrzkx9">No phase timing recorded for this run</div>`);
+  var root_31 = from_html(`<tr><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"><span> </span></td><td class="nowrap svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="nowrap svelte-jrzkx9"> </td></tr>`);
+  var root_30 = from_html(`<div class="mediaOpsTableWrap mediaOpsTimelineWrap svelte-jrzkx9"><table class="mediaOpsTable mediaOpsTimelineTable svelte-jrzkx9"><colgroup><col style="width:4%"/><col style="width:11%"/><col style="width:9%"/><col style="width:8%"/><col style="width:24%"/><col style="width:32%"/><col style="width:12%"/></colgroup><thead><tr><th class="svelte-jrzkx9">#</th><th class="svelte-jrzkx9">Phase</th><th class="svelte-jrzkx9">Status</th><th class="svelte-jrzkx9">Duration</th><th class="svelte-jrzkx9">Item</th><th class="svelte-jrzkx9">Activity / error</th><th class="svelte-jrzkx9">Last update</th></tr></thead><tbody></tbody></table></div>`);
+  var root_322 = from_html(`<tr><td colspan="6" class="mediaOpsEmpty svelte-jrzkx9">No runs recorded</td></tr>`);
+  var root_342 = from_html(`<tr><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"><span> </span></td><td class="nowrap svelte-jrzkx9"> </td><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"><button class="detailsButton svelte-jrzkx9" type="button"> </button></td></tr>`);
+  var root_35 = from_html(`<button class="detailsButton svelte-jrzkx9" type="button">Follow active queue</button>`);
+  var root_36 = from_html(`<tr><td colspan="6" class="mediaOpsEmpty svelte-jrzkx9">Loading progress\u2026</td></tr>`);
+  var root_37 = from_html(`<tr><td colspan="6" class="mediaOpsEmpty svelte-jrzkx9">Loading run items\u2026</td></tr>`);
+  var root_38 = from_html(`<tr><td colspan="6" class="mediaOpsEmpty svelte-jrzkx9"> </td></tr>`);
+  var root_39 = from_html(`<tr><td colspan="6" class="mediaOpsEmpty svelte-jrzkx9">No media operations recorded</td></tr>`);
+  var root_41 = from_html(`<tr><td class="svelte-jrzkx9"> </td><td class="svelte-jrzkx9"><span> </span></td><td class="svelte-jrzkx9"> </td><td class="nowrap svelte-jrzkx9"> </td><td class="pathCell svelte-jrzkx9"><div class="svelte-jrzkx9"> </div><div class="svelte-jrzkx9"> </div></td><td class="svelte-jrzkx9"> </td></tr>`);
+  var root4 = from_html(`<section id="tab-mediaOps"><header class="mediaOpsHeader svelte-jrzkx9"><div><h1 class="svelte-jrzkx9">Media Ops</h1> <div class="muted svelte-jrzkx9"> </div></div> <div class="mediaOpsActions svelte-jrzkx9"><button class="startButton svelte-jrzkx9"> </button> <button class="startButton svelte-jrzkx9"> </button> <!> <button class="startButton svelte-jrzkx9"> </button> <button class="refreshButton svelte-jrzkx9" aria-label="Refresh progress" title="Refresh progress">\u21BB</button></div></header> <!> <!> <section class="mediaOpsCurrent svelte-jrzkx9" aria-live="polite"><!> <!></section> <section class="mediaOpsDiagnosis svelte-jrzkx9" aria-label="Queue timing diagnosis"><!> <!> <!></section> <section class="mediaOpsMetrics svelte-jrzkx9" aria-label="Media operation totals"><div class="svelte-jrzkx9"><span class="svelte-jrzkx9">Verified</span><strong class="svelte-jrzkx9"> </strong></div> <div class="svelte-jrzkx9"><span class="svelte-jrzkx9">Moved</span><strong class="svelte-jrzkx9"> </strong></div> <div class="svelte-jrzkx9"><span class="svelte-jrzkx9">Deleted</span><strong class="svelte-jrzkx9"> </strong></div> <div class="svelte-jrzkx9"><span class="svelte-jrzkx9">Running</span><strong class="svelte-jrzkx9"> </strong></div> <div class="svelte-jrzkx9"><span class="svelte-jrzkx9">Pending</span><strong class="svelte-jrzkx9"> </strong></div> <div class="svelte-jrzkx9"><span class="svelte-jrzkx9">Held</span><strong class="svelte-jrzkx9"> </strong></div> <div class="svelte-jrzkx9"><span class="svelte-jrzkx9">Failed</span><strong class="svelte-jrzkx9"> </strong></div> <div class="svelte-jrzkx9"><span class="svelte-jrzkx9">Superseded</span><strong class="svelte-jrzkx9"> </strong></div> <div class="svelte-jrzkx9"><span class="svelte-jrzkx9">Index sync</span><strong class="svelte-jrzkx9"> </strong></div></section> <div class="mediaOpsProgress svelte-jrzkx9"><div class="svelte-jrzkx9"></div></div> <div class="mediaOpsMeta svelte-jrzkx9"><span> </span> <span> </span> <span> </span></div> <!> <section class="mediaOpsSection svelte-jrzkx9"><h2 class="svelte-jrzkx9">Item performance</h2> <div class="mediaOpsTableWrap svelte-jrzkx9"><table class="mediaOpsTable mediaOpsPerformance svelte-jrzkx9"><colgroup><col style="width:19%"/><col/><col/><col/><col/><col/><col/><col/><col style="width:20%"/></colgroup><thead><tr><th class="svelte-jrzkx9">Lane</th><th class="svelte-jrzkx9">Active</th><th class="svelte-jrzkx9">Done 24h</th><th class="svelte-jrzkx9">Lifetime</th><th class="svelte-jrzkx9">Min</th><th class="svelte-jrzkx9">Median</th><th class="svelte-jrzkx9">Mean</th><th class="svelte-jrzkx9">Max</th><th class="svelte-jrzkx9">Throughput</th></tr></thead><tbody></tbody></table></div></section> <section class="mediaOpsSection svelte-jrzkx9"><h2 class="svelte-jrzkx9">Queue lanes</h2> <!> <div class="mediaOpsTableWrap mediaOpsQueueWrap svelte-jrzkx9"><table class="mediaOpsTable mediaOpsQueueTable svelte-jrzkx9"><colgroup><col style="width:25%"/><col style="width:10%"/><col style="width:10%"/><col style="width:14%"/><col style="width:13%"/><col style="width:13%"/><col style="width:15%"/></colgroup><thead><tr><th class="svelte-jrzkx9">Lane</th><th class="svelte-jrzkx9">Queued</th><th class="svelte-jrzkx9">Running</th><th class="svelte-jrzkx9">Completed</th><th class="svelte-jrzkx9">Partial</th><th class="svelte-jrzkx9">Failed</th><th class="svelte-jrzkx9">Interrupted</th></tr></thead><tbody><!></tbody></table></div></section> <section class="mediaOpsSection svelte-jrzkx9"><h2 class="svelte-jrzkx9">Run steps</h2> <!></section> <section class="mediaOpsSection svelte-jrzkx9"><h2 class="svelte-jrzkx9">Recent runs</h2> <div class="mediaOpsTableWrap mediaOpsRunsWrap svelte-jrzkx9"><table class="mediaOpsTable mediaOpsRunsTable svelte-jrzkx9"><colgroup><col style="width:22%"/><col style="width:12%"/><col style="width:10%"/><col style="width:10%"/><col style="width:34%"/><col style="width:12%"/></colgroup><thead><tr><th class="svelte-jrzkx9">Task</th><th class="svelte-jrzkx9">Lane</th><th class="svelte-jrzkx9">Status</th><th class="svelte-jrzkx9">Elapsed</th><th class="svelte-jrzkx9">Activity / error</th><th class="svelte-jrzkx9">Items</th></tr></thead><tbody><!></tbody></table></div></section> <section class="mediaOpsSection svelte-jrzkx9" aria-label="Selected run items"><div class="mediaOpsSectionTitle svelte-jrzkx9"><h2 class="svelte-jrzkx9"> </h2> <!></div> <div class="mediaOpsTableWrap svelte-jrzkx9"><table class="mediaOpsTable mediaOpsItemsTable svelte-jrzkx9"><colgroup><col style="width:25%"/><col style="width:9%"/><col style="width:10%"/><col style="width:10%"/><col style="width:28%"/><col style="width:18%"/></colgroup><thead><tr><th class="svelte-jrzkx9">Title</th><th class="svelte-jrzkx9">State</th><th class="svelte-jrzkx9">Category</th><th class="svelte-jrzkx9">Size</th><th class="svelte-jrzkx9">Source \u2192 Destination</th><th class="svelte-jrzkx9">Details</th></tr></thead><tbody><!></tbody></table></div></section></section>`);
   var $$css = {
     hash: "svelte-jrzkx9",
-    code: ".mediaOpsHeader.svelte-jrzkx9 {display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:10px;}.mediaOpsHeader.svelte-jrzkx9 h1:where(.svelte-jrzkx9) {margin:0 0 5px;font-size:26px;}.mediaOpsActions.svelte-jrzkx9 {display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;}.startButton.svelte-jrzkx9 {min-height:36px;padding:0 12px;}.detailsButton.svelte-jrzkx9 {min-height:30px;padding:0 9px;}.muted.svelte-jrzkx9, .mediaOpsMeta.svelte-jrzkx9, .mediaOpsMetrics.svelte-jrzkx9 span:where(.svelte-jrzkx9) {color:var(--muted);}.refreshButton.svelte-jrzkx9 {width:36px;height:36px;padding:0;font-size:20px;line-height:1;}.mediaOpsCurrent.svelte-jrzkx9 {display:flex;align-items:baseline;flex-wrap:wrap;gap:8px 14px;min-height:38px;padding:8px 0 12px;border-bottom:1px solid var(--line);}.mediaOpsCurrent.svelte-jrzkx9 strong:where(.svelte-jrzkx9) {text-transform:capitalize;}.mediaOpsCurrent.svelte-jrzkx9 .muted:where(.svelte-jrzkx9) {min-width:0;overflow-wrap:anywhere;}.mediaOpsActiveRun.svelte-jrzkx9 {display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 12px;width:100%;}.currentTitle.svelte-jrzkx9 {font-weight:600;overflow-wrap:anywhere;}.mediaOpsMetrics.svelte-jrzkx9 {display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;margin-top:12px;}.mediaOpsMetrics.svelte-jrzkx9 > div:where(.svelte-jrzkx9) {min-width:0;border:1px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:4px;}.mediaOpsMetrics.svelte-jrzkx9 span:where(.svelte-jrzkx9) {font-size:12px;}.mediaOpsMetrics.svelte-jrzkx9 strong:where(.svelte-jrzkx9) {font-size:18px;font-variant-numeric:tabular-nums;}.mediaOpsProgress.svelte-jrzkx9 {margin-top:14px;height:8px;background:var(--line);overflow:hidden;}.mediaOpsProgress.svelte-jrzkx9 > div:where(.svelte-jrzkx9) {height:100%;background:var(--accent);transition:width .2s ease;}.mediaOpsMeta.svelte-jrzkx9 {display:flex;justify-content:space-between;gap:12px;margin:7px 0 14px;font-size:12px;}.mediaOpsSection.svelte-jrzkx9 {margin:14px 0;}.mediaOpsSection.svelte-jrzkx9 h2:where(.svelte-jrzkx9) {margin:0 0 6px;font-size:15px;font-weight:600;}.mediaOpsSectionTitle.svelte-jrzkx9 {display:flex;align-items:center;justify-content:space-between;gap:10px;}.mediaOpsQueueWrap.svelte-jrzkx9, .mediaOpsRunsWrap.svelte-jrzkx9, .mediaOpsTimelineWrap.svelte-jrzkx9 {max-height:260px;}.mediaOpsDiagnosis.svelte-jrzkx9 {display:flex;flex-wrap:wrap;gap:6px 18px;padding:8px 0;font-size:12px;border-bottom:1px solid var(--line);}.mediaOpsTableWrap.svelte-jrzkx9 {overflow:auto;max-height:calc(100vh - 310px);border-top:1px solid var(--line);}.mediaOpsTable.svelte-jrzkx9 {width:100%;min-width:760px;table-layout:fixed;border-collapse:collapse;font-size:13px;}.mediaOpsTimelineTable.svelte-jrzkx9, .mediaOpsRunsTable.svelte-jrzkx9, .mediaOpsItemsTable.svelte-jrzkx9 {min-width:1080px;}.mediaOpsTable.svelte-jrzkx9 th:where(.svelte-jrzkx9), .mediaOpsTable.svelte-jrzkx9 td:where(.svelte-jrzkx9) {padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere;}.mediaOpsTable.svelte-jrzkx9 th:where(.svelte-jrzkx9) {position:sticky;top:0;background:var(--panel);z-index:1;}.pathCell.svelte-jrzkx9 {color:var(--muted);font-size:12px;}.pathCell.svelte-jrzkx9 div:where(.svelte-jrzkx9) + div:where(.svelte-jrzkx9) {margin-top:3px;color:var(--ink);}.nowrap.svelte-jrzkx9 {white-space:nowrap;}.state.svelte-jrzkx9 {display:inline-block;min-width:52px;text-transform:uppercase;font-size:11px;}.state-moved.svelte-jrzkx9, .state-deleted.svelte-jrzkx9, .state-done.svelte-jrzkx9, .state-verified.svelte-jrzkx9 {color:#35a879;}.state-failed.svelte-jrzkx9 {color:#db5363;}.state-held.svelte-jrzkx9 {color:#d79d42;}.mediaOpsEmpty.svelte-jrzkx9 {color:var(--muted);text-align:center !important;padding:30px !important;}.mediaOpsError.svelte-jrzkx9 {border-left:3px solid #db5363;padding:9px 12px;margin:8px 0;overflow-wrap:anywhere;}\n  @media (max-width:900px) {.mediaOpsMetrics.svelte-jrzkx9 {grid-template-columns:repeat(4,minmax(0,1fr));}.mediaOpsTableWrap.svelte-jrzkx9 {max-height:none;} }\n  @media (max-width:560px) {.mediaOpsHeader.svelte-jrzkx9 {align-items:flex-start;}.mediaOpsMetrics.svelte-jrzkx9 {grid-template-columns:repeat(2,minmax(0,1fr));}.mediaOpsMeta.svelte-jrzkx9 {flex-direction:column;} }"
+    code: ".mediaOpsHeader.svelte-jrzkx9 {display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:10px;}.mediaOpsHeader.svelte-jrzkx9 h1:where(.svelte-jrzkx9) {margin:0 0 5px;font-size:26px;}.mediaOpsActions.svelte-jrzkx9 {display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;}.startButton.svelte-jrzkx9 {min-height:36px;padding:0 12px;}.detailsButton.svelte-jrzkx9 {min-height:30px;padding:0 9px;}.laneControl.svelte-jrzkx9 {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;}.muted.svelte-jrzkx9, .mediaOpsMeta.svelte-jrzkx9, .mediaOpsMetrics.svelte-jrzkx9 span:where(.svelte-jrzkx9) {color:var(--muted);}.refreshButton.svelte-jrzkx9 {width:36px;height:36px;padding:0;font-size:20px;line-height:1;}.mediaOpsCurrent.svelte-jrzkx9 {display:flex;align-items:baseline;flex-wrap:wrap;gap:8px 14px;min-height:38px;padding:8px 0 12px;border-bottom:1px solid var(--line);}.mediaOpsCurrent.svelte-jrzkx9 strong:where(.svelte-jrzkx9) {text-transform:capitalize;}.mediaOpsCurrent.svelte-jrzkx9 .muted:where(.svelte-jrzkx9) {min-width:0;overflow-wrap:anywhere;}.mediaOpsActiveRun.svelte-jrzkx9 {display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 12px;width:100%;}.currentTitle.svelte-jrzkx9 {font-weight:600;overflow-wrap:anywhere;}.mediaOpsMetrics.svelte-jrzkx9 {display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:8px;margin-top:12px;}.mediaOpsMetrics.svelte-jrzkx9 > div:where(.svelte-jrzkx9) {min-width:0;border:1px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:4px;}.mediaOpsMetrics.svelte-jrzkx9 span:where(.svelte-jrzkx9) {font-size:12px;}.mediaOpsMetrics.svelte-jrzkx9 strong:where(.svelte-jrzkx9) {font-size:18px;font-variant-numeric:tabular-nums;}.mediaOpsProgress.svelte-jrzkx9 {margin-top:14px;height:8px;background:var(--line);overflow:hidden;}.mediaOpsProgress.svelte-jrzkx9 > div:where(.svelte-jrzkx9) {height:100%;background:var(--accent);transition:width .2s ease;}.mediaOpsMeta.svelte-jrzkx9 {display:flex;justify-content:space-between;gap:12px;margin:7px 0 14px;font-size:12px;}.mediaOpsSection.svelte-jrzkx9 {margin:14px 0;}.mediaOpsSection.svelte-jrzkx9 h2:where(.svelte-jrzkx9) {margin:0 0 6px;font-size:15px;font-weight:600;}.mediaOpsSectionTitle.svelte-jrzkx9 {display:flex;align-items:center;justify-content:space-between;gap:10px;}.mediaOpsQueueWrap.svelte-jrzkx9, .mediaOpsRunsWrap.svelte-jrzkx9, .mediaOpsTimelineWrap.svelte-jrzkx9 {max-height:260px;}.mediaOpsDiagnosis.svelte-jrzkx9 {display:flex;flex-wrap:wrap;gap:6px 18px;padding:8px 0;font-size:12px;border-bottom:1px solid var(--line);}.mediaOpsTableWrap.svelte-jrzkx9 {overflow:auto;max-height:calc(100vh - 310px);border-top:1px solid var(--line);}.mediaOpsTable.svelte-jrzkx9 {width:100%;min-width:760px;table-layout:fixed;border-collapse:collapse;font-size:13px;}.mediaOpsPerformance.svelte-jrzkx9 {min-width:1060px;font-variant-numeric:tabular-nums;}.mediaOpsTimelineTable.svelte-jrzkx9, .mediaOpsRunsTable.svelte-jrzkx9, .mediaOpsItemsTable.svelte-jrzkx9 {min-width:1080px;}.mediaOpsTable.svelte-jrzkx9 th:where(.svelte-jrzkx9), .mediaOpsTable.svelte-jrzkx9 td:where(.svelte-jrzkx9) {padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere;}.mediaOpsTable.svelte-jrzkx9 th:where(.svelte-jrzkx9) {position:sticky;top:0;background:var(--panel);z-index:1;}.pathCell.svelte-jrzkx9 {color:var(--muted);font-size:12px;}.pathCell.svelte-jrzkx9 div:where(.svelte-jrzkx9) + div:where(.svelte-jrzkx9) {margin-top:3px;color:var(--ink);}.nowrap.svelte-jrzkx9 {white-space:nowrap;}.state.svelte-jrzkx9 {display:inline-block;min-width:52px;text-transform:uppercase;font-size:11px;}.state-moved.svelte-jrzkx9, .state-deleted.svelte-jrzkx9, .state-done.svelte-jrzkx9, .state-verified.svelte-jrzkx9 {color:#35a879;}.state-failed.svelte-jrzkx9 {color:#db5363;}.state-held.svelte-jrzkx9 {color:#d79d42;}.mediaOpsEmpty.svelte-jrzkx9 {color:var(--muted);text-align:center !important;padding:30px !important;}.mediaOpsError.svelte-jrzkx9 {border-left:3px solid #db5363;padding:9px 12px;margin:8px 0;overflow-wrap:anywhere;}\n  @media (max-width:900px) {.mediaOpsMetrics.svelte-jrzkx9 {grid-template-columns:repeat(4,minmax(0,1fr));}.mediaOpsTableWrap.svelte-jrzkx9 {max-height:none;} }\n  @media (max-width:560px) {.mediaOpsHeader.svelte-jrzkx9 {align-items:flex-start;}.mediaOpsMetrics.svelte-jrzkx9 {grid-template-columns:repeat(2,minmax(0,1fr));}.mediaOpsMeta.svelte-jrzkx9 {flex-direction:column;} }"
   };
   function MediaOpsTabPane($$anchor, $$props) {
     push($$props, false);
@@ -8192,6 +8191,7 @@ ${component_stack}
     const steps = mutable_source();
     const activeRuns = mutable_source();
     const activeSortRun = mutable_source();
+    const activeHnimeRun = mutable_source();
     const integrityActiveRun = mutable_source();
     const qbtActive = mutable_source();
     const run3 = mutable_source();
@@ -8211,11 +8211,41 @@ ${component_stack}
     let mounted = mutable_source(false);
     let refreshing = mutable_source(false);
     let starting = mutable_source(false);
+    let hnimeStarting = mutable_source(false);
+    let hnimeReplanning = mutable_source(false);
     let integrityStarting = mutable_source(false);
     let selectedRunId = mutable_source("");
     let runDetailsLoading = mutable_source(false);
     let runDetailsError = mutable_source("");
     let progressRequest = null;
+    let changingLane = mutable_source("");
+    let laneError = mutable_source("");
+    async function changePause(queue) {
+      if (get2(changingLane)) return;
+      set(changingLane, queue.name);
+      set(laneError, "");
+      try {
+        const response = await fetch("/api/media-ops/queue/pause", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ queue: queue.name, paused: !queue.paused })
+        });
+        if (!response.ok) throw new Error("Queue update failed: HTTP " + response.status);
+        const result = await response.json();
+        progressRequest?.abort();
+        progressRequest = null;
+        set(refreshing, false);
+        set(snapshot2, {
+          ...get2(snapshot2),
+          queues: get2(snapshot2).queues.map((q) => q.name === result.queue ? { ...q, paused: result.paused } : q)
+        });
+        await refresh();
+      } catch (err) {
+        set(laneError, String(err?.message || err));
+      } finally {
+        set(changingLane, "");
+      }
+    }
     async function refresh(runId = get2(selectedRunId)) {
       if (!isMediaOpsPollingEnabled($activeTab(), document.visibilityState, document.hasFocus()) || get2(refreshing)) return;
       set(refreshing, true);
@@ -8271,6 +8301,48 @@ ${component_stack}
         set(error, String(err?.message || err));
       } finally {
         set(starting, false);
+        if ($activeTab() === "mediaOps") refresh();
+      }
+    }
+    async function startHnimeSort() {
+      if (get2(hnimeStarting) || get2(qbtActive)) return;
+      set(hnimeStarting, true);
+      try {
+        const response = await fetch("/api/media-ops/hnime/start", { method: "POST" });
+        const body = await response.text();
+        const data = body ? JSON.parse(body) : {};
+        if (!response.ok && response.status !== 409) throw new Error(data.error || `HTTP ${response.status}`);
+        if (data.run) {
+          set(snapshot2, data);
+          if (data.run.id) set(selectedRunId, String(data.run.id));
+        }
+        set(error, "");
+      } catch (err) {
+        set(error, String(err?.message || err));
+      } finally {
+        set(hnimeStarting, false);
+        if ($activeTab() === "mediaOps") refresh();
+      }
+    }
+    async function replanHnime() {
+      if (get2(hnimeReplanning) || !get2(activeHnimeRun) || get2(activeHnimeRun).replanRequested) return;
+      set(hnimeReplanning, true);
+      try {
+        const response = await fetch("/api/media-ops/hnime/replan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ runId: get2(activeHnimeRun).id })
+        });
+        const body = await response.text();
+        const data = body ? JSON.parse(body) : {};
+        if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+        set(snapshot2, data);
+        set(selectedRunId, String(data.run?.id || get2(activeHnimeRun).id));
+        set(error, "");
+      } catch (err) {
+        set(error, String(err?.message || err));
+      } finally {
+        set(hnimeReplanning, false);
         if ($activeTab() === "mediaOps") refresh();
       }
     }
@@ -8352,6 +8424,7 @@ ${component_stack}
       return hours ? `${hours}h ${minutes}m` : minutes ? `${minutes}m ${remainder}s` : `${remainder}s`;
     }
     function duration(milliseconds) {
+      if (milliseconds > 0 && milliseconds < 1e3) return Math.round(milliseconds) + "ms";
       const seconds = Math.max(0, Math.floor(Number(milliseconds || 0) / 1e3));
       const hours = Math.floor(seconds / 3600);
       const minutes = Math.floor(seconds % 3600 / 60);
@@ -8375,7 +8448,17 @@ ${component_stack}
       }[name] || name;
     }
     function taskLabel(name) {
-      return { "full-video-decode": "Full video decode" }[name] || name;
+      return {
+        "full-video-decode": "Full video decode",
+        "hnime-collection-sort": "Hnime organization"
+      }[name] || name;
+    }
+    function currentRunLabel(value) {
+      const parts = [];
+      if (value?.task === "hnime-collection-sort") parts.push(taskLabel(value.task));
+      parts.push(queueLabel(value?.queueName || ""));
+      parts.push(value?.phase || value?.status || "");
+      return parts.filter(Boolean).join(" \xB7 ");
     }
     onMount(() => {
       set(mounted, true);
@@ -8393,8 +8476,8 @@ ${component_stack}
     legacy_pre_effect(() => (get2(mounted), $activeTab()), () => {
       if (get2(mounted)) updatePolling($activeTab());
     });
-    legacy_pre_effect(() => get2(snapshot2), () => {
-      set(runs, get2(snapshot2)?.runs || []);
+    legacy_pre_effect(() => (orderMediaRuns, get2(snapshot2)), () => {
+      set(runs, orderMediaRuns(get2(snapshot2)?.runs || []));
     });
     legacy_pre_effect(() => get2(snapshot2), () => {
       set(queues, get2(snapshot2)?.queues || []);
@@ -8407,6 +8490,9 @@ ${component_stack}
     });
     legacy_pre_effect(() => get2(activeRuns), () => {
       set(activeSortRun, get2(activeRuns).find((recent) => recent.queueName === "qbt-sort"));
+    });
+    legacy_pre_effect(() => get2(activeRuns), () => {
+      set(activeHnimeRun, get2(activeRuns).find((recent) => recent.task === "hnime-collection-sort" && recent.status === "running"));
     });
     legacy_pre_effect(() => get2(activeRuns), () => {
       set(integrityActiveRun, get2(activeRuns).find((recent) => recent.queueName === "integrity-check"));
@@ -8430,7 +8516,7 @@ ${component_stack}
       set(verified, Number(get2(viewRun).verified || 0));
     });
     legacy_pre_effect(() => (get2(verified), get2(viewRun)), () => {
-      set(processed, get2(verified) + Number(get2(viewRun).moved || 0) + Number(get2(viewRun).deleted || 0) + Number(get2(viewRun).held || 0) + Number(get2(viewRun).failed || 0));
+      set(processed, get2(verified) + Number(get2(viewRun).moved || 0) + Number(get2(viewRun).deleted || 0) + Number(get2(viewRun).held || 0) + Number(get2(viewRun).failed || 0) + Number(get2(viewRun).superseded || 0));
     });
     legacy_pre_effect(() => (get2(viewRun), get2(processed)), () => {
       set(percent, Number(get2(viewRun).total || 0) ? Math.min(100, get2(processed) * 100 / Number(get2(viewRun).total)) : 0);
@@ -8461,61 +8547,93 @@ ${component_stack}
     var button_1 = sibling(button, 2);
     var text_2 = child(button_1, true);
     reset(button_1);
-    var button_2 = sibling(button_1, 2);
-    reset(div_2);
-    reset(header);
-    var node = sibling(header, 2);
+    var node = sibling(button_1, 2);
     {
       var consequent = ($$anchor2) => {
-        var div_3 = root_19();
-        var text_3 = child(div_3, true);
-        reset(div_3);
-        template_effect(() => set_text(text_3, get2(error)));
-        append($$anchor2, div_3);
+        var button_2 = root_19();
+        var text_3 = child(button_2, true);
+        reset(button_2);
+        template_effect(() => {
+          button_2.disabled = (get2(hnimeReplanning), get2(activeHnimeRun), untrack(() => get2(hnimeReplanning) || get2(activeHnimeRun).replanRequested));
+          set_text(text_3, (get2(hnimeReplanning), get2(activeHnimeRun), untrack(() => get2(hnimeReplanning) ? "Requesting replan\u2026" : get2(activeHnimeRun).replanRequested ? "Replan requested\u2026" : "Replan Hnime")));
+        });
+        delegated("click", button_2, replanHnime);
+        append($$anchor2, button_2);
       };
       if_block(node, ($$render) => {
-        if (get2(error)) $$render(consequent);
+        if (get2(activeHnimeRun)) $$render(consequent);
       });
     }
-    var node_1 = sibling(node, 2);
+    var button_3 = sibling(node, 2);
+    var text_4 = child(button_3, true);
+    reset(button_3);
+    var button_4 = sibling(button_3, 2);
+    reset(div_2);
+    reset(header);
+    var node_1 = sibling(header, 2);
     {
       var consequent_1 = ($$anchor2) => {
-        var div_4 = root_24();
-        var text_4 = child(div_4);
-        reset(div_4);
-        template_effect(() => set_text(text_4, `Path index sync pending: ${(get2(snapshot2), untrack(() => get2(snapshot2).syncError)) ?? ""}`));
-        append($$anchor2, div_4);
+        var div_3 = root_24();
+        var text_5 = child(div_3, true);
+        reset(div_3);
+        template_effect(() => set_text(text_5, get2(error)));
+        append($$anchor2, div_3);
       };
       if_block(node_1, ($$render) => {
-        if (get2(snapshot2), untrack(() => get2(snapshot2)?.syncError)) $$render(consequent_1);
+        if (get2(error)) $$render(consequent_1);
       });
     }
-    var section_1 = sibling(node_1, 2);
-    var node_2 = child(section_1);
+    var node_2 = sibling(node_1, 2);
     {
       var consequent_2 = ($$anchor2) => {
+        var div_4 = root_34();
+        var text_6 = child(div_4);
+        reset(div_4);
+        template_effect(() => set_text(text_6, `Path index sync pending: ${(get2(snapshot2), untrack(() => get2(snapshot2).syncError)) ?? ""}`));
+        append($$anchor2, div_4);
+      };
+      if_block(node_2, ($$render) => {
+        if (get2(snapshot2), untrack(() => get2(snapshot2)?.syncError)) $$render(consequent_2);
+      });
+    }
+    var section_1 = sibling(node_2, 2);
+    var node_3 = child(section_1);
+    {
+      var consequent_4 = ($$anchor2) => {
         var fragment = comment();
-        var node_3 = first_child(fragment);
-        each(node_3, 1, () => get2(activeRuns), (active) => active.id, ($$anchor3, active) => {
-          var div_5 = root_43();
+        var node_4 = first_child(fragment);
+        each(node_4, 1, () => get2(activeRuns), (active) => active.id, ($$anchor3, active) => {
+          var div_5 = root_52();
           var strong = child(div_5);
-          var text_5 = child(strong);
+          var text_7 = child(strong);
+          var node_5 = sibling(text_7);
+          {
+            var consequent_3 = ($$anchor4) => {
+              var text_8 = text();
+              template_effect(() => set_text(text_8, `\xB7 ${(get2(active), untrack(() => get2(active).running ? "Pausing after current work" : "Paused")) ?? ""}`));
+              append($$anchor4, text_8);
+            };
+            var d = user_derived(() => (get2(queues), get2(active), untrack(() => get2(queues).some((q) => q.name === get2(active).queueName && q.paused))));
+            if_block(node_5, ($$render) => {
+              if (get2(d)) $$render(consequent_3);
+            });
+          }
           reset(strong);
           var span = sibling(strong, 2);
-          var text_6 = child(span, true);
+          var text_9 = child(span, true);
           reset(span);
           var span_1 = sibling(span, 2);
-          var text_7 = child(span_1);
+          var text_10 = child(span_1);
           reset(span_1);
           reset(div_5);
           template_effect(
             ($0, $1) => {
-              set_text(text_5, `${$0 ?? ""} \xB7 ${(get2(active), untrack(() => get2(active).phase || get2(active).status)) ?? ""}`);
-              set_text(text_6, (get2(active), untrack(() => get2(active).currentItem || "Queue worker active")));
-              set_text(text_7, `${(get2(active), untrack(() => get2(active).lastError || get2(active).activity || "Waiting for worker activity")) ?? ""} \xB7 ${$1 ?? ""}`);
+              set_text(text_7, `${$0 ?? ""} `);
+              set_text(text_9, (get2(active), untrack(() => get2(active).currentItem || "Queue worker active")));
+              set_text(text_10, `${(get2(active), untrack(() => get2(active).lastError || get2(active).activity || "Waiting for worker activity")) ?? ""} \xB7 ${$1 ?? ""}`);
             },
             [
-              () => (get2(active), untrack(() => queueLabel(get2(active).queueName))),
+              () => (get2(active), untrack(() => currentRunLabel(get2(active)))),
               () => (get2(active), untrack(() => elapsed(get2(active))))
             ]
           );
@@ -8524,341 +8642,558 @@ ${component_stack}
         append($$anchor2, fragment);
       };
       var alternate = ($$anchor2) => {
-        var fragment_1 = root_52();
-        var strong_1 = first_child(fragment_1);
-        var text_8 = child(strong_1, true);
+        var fragment_2 = root_74();
+        var strong_1 = first_child(fragment_2);
+        var text_11 = child(strong_1, true);
         reset(strong_1);
         var div_6 = sibling(strong_1, 2);
-        var text_9 = child(div_6, true);
+        var text_12 = child(div_6, true);
         reset(div_6);
         template_effect(() => {
-          set_text(text_8, get2(phase));
-          set_text(text_9, (get2(viewRun), untrack(() => get2(viewRun).activity || get2(viewRun).lastError || "No active job")));
+          set_text(text_11, get2(phase));
+          set_text(text_12, (get2(viewRun), untrack(() => get2(viewRun).activity || get2(viewRun).lastError || "No active job")));
         });
-        append($$anchor2, fragment_1);
+        append($$anchor2, fragment_2);
       };
-      if_block(node_2, ($$render) => {
-        if (get2(activeRuns), untrack(() => get2(activeRuns).length)) $$render(consequent_2);
+      if_block(node_3, ($$render) => {
+        if (get2(activeRuns), untrack(() => get2(activeRuns).length)) $$render(consequent_4);
         else $$render(alternate, -1);
       });
     }
-    var node_4 = sibling(node_2, 2);
+    var node_6 = sibling(node_3, 2);
     {
-      var consequent_3 = ($$anchor2) => {
-        var div_7 = root_63();
-        var text_10 = child(div_7, true);
+      var consequent_5 = ($$anchor2) => {
+        var div_7 = root_83();
+        var text_13 = child(div_7, true);
         reset(div_7);
-        template_effect(() => set_text(text_10, (get2(snapshot2), untrack(() => get2(snapshot2).message))));
+        template_effect(() => set_text(text_13, (get2(snapshot2), untrack(() => get2(snapshot2).message))));
         append($$anchor2, div_7);
       };
-      if_block(node_4, ($$render) => {
-        if (get2(snapshot2), untrack(() => get2(snapshot2)?.message)) $$render(consequent_3);
+      if_block(node_6, ($$render) => {
+        if (get2(snapshot2), untrack(() => get2(snapshot2)?.message)) $$render(consequent_5);
       });
     }
     reset(section_1);
     var section_2 = sibling(section_1, 2);
-    var node_5 = child(section_2);
+    var node_7 = child(section_2);
     {
-      var consequent_4 = ($$anchor2) => {
-        var div_8 = root_74();
-        var text_11 = sibling(child(div_8));
+      var consequent_6 = ($$anchor2) => {
+        var div_8 = root_92();
+        var text_14 = sibling(child(div_8));
         reset(div_8);
-        template_effect(($0, $1) => set_text(text_11, ` ${(get2(activeStep), untrack(() => get2(activeStep).phase)) ?? ""} \xB7 ${$0 ?? ""} \xB7 last update ${$1 ?? ""} ago`), [
+        template_effect(($0, $1) => set_text(text_14, ` ${(get2(activeStep), untrack(() => get2(activeStep).phase)) ?? ""} \xB7 ${$0 ?? ""} \xB7 last update ${$1 ?? ""} ago`), [
           () => (get2(activeStep), untrack(() => duration(get2(activeStep).elapsedMs))),
           () => (get2(activeStep), untrack(() => age(get2(activeStep).updatedAt)))
         ]);
         append($$anchor2, div_8);
       };
-      if_block(node_5, ($$render) => {
-        if (get2(activeStep)) $$render(consequent_4);
+      if_block(node_7, ($$render) => {
+        if (get2(activeStep)) $$render(consequent_6);
       });
     }
-    var node_6 = sibling(node_5, 2);
+    var node_8 = sibling(node_7, 2);
     {
-      var consequent_5 = ($$anchor2) => {
-        var div_9 = root_83();
-        var text_12 = sibling(child(div_9));
+      var consequent_7 = ($$anchor2) => {
+        var div_9 = root_103();
+        var text_15 = sibling(child(div_9));
         reset(div_9);
         template_effect(
-          ($0) => set_text(text_12, ` ${(get2(slowestStep), untrack(() => get2(slowestStep).phase)) ?? ""} \xB7 ${$0 ?? ""} \xB7 ${(get2(slowestStep), untrack(() => get2(slowestStep).activity || get2(slowestStep).currentItem || "No activity detail")) ?? ""}`),
+          ($0) => set_text(text_15, ` ${(get2(slowestStep), untrack(() => get2(slowestStep).phase)) ?? ""} \xB7 ${$0 ?? ""} \xB7 ${(get2(slowestStep), untrack(() => get2(slowestStep).activity || get2(slowestStep).currentItem || "No activity detail")) ?? ""}`),
           [
             () => (get2(slowestStep), untrack(() => duration(get2(slowestStep).elapsedMs)))
           ]
         );
         append($$anchor2, div_9);
       };
-      if_block(node_6, ($$render) => {
-        if (get2(slowestStep)) $$render(consequent_5);
+      if_block(node_8, ($$render) => {
+        if (get2(slowestStep)) $$render(consequent_7);
       });
     }
-    var node_7 = sibling(node_6, 2);
+    var node_9 = sibling(node_8, 2);
     {
-      var consequent_6 = ($$anchor2) => {
-        var div_10 = root_92();
+      var consequent_8 = ($$anchor2) => {
+        var div_10 = root_11();
         append($$anchor2, div_10);
       };
-      if_block(node_7, ($$render) => {
-        if (!get2(activeStep) && !get2(slowestStep)) $$render(consequent_6);
+      if_block(node_9, ($$render) => {
+        if (!get2(activeStep) && !get2(slowestStep)) $$render(consequent_8);
       });
     }
     reset(section_2);
     var section_3 = sibling(section_2, 2);
     var div_11 = child(section_3);
     var strong_2 = sibling(child(div_11));
-    var text_13 = child(strong_2, true);
+    var text_16 = child(strong_2, true);
     reset(strong_2);
     reset(div_11);
     var div_12 = sibling(div_11, 2);
     var strong_3 = sibling(child(div_12));
-    var text_14 = child(strong_3, true);
+    var text_17 = child(strong_3, true);
     reset(strong_3);
     reset(div_12);
     var div_13 = sibling(div_12, 2);
     var strong_4 = sibling(child(div_13));
-    var text_15 = child(strong_4, true);
+    var text_18 = child(strong_4, true);
     reset(strong_4);
     reset(div_13);
     var div_14 = sibling(div_13, 2);
     var strong_5 = sibling(child(div_14));
-    var text_16 = child(strong_5, true);
+    var text_19 = child(strong_5, true);
     reset(strong_5);
     reset(div_14);
     var div_15 = sibling(div_14, 2);
     var strong_6 = sibling(child(div_15));
-    var text_17 = child(strong_6, true);
+    var text_20 = child(strong_6, true);
     reset(strong_6);
     reset(div_15);
     var div_16 = sibling(div_15, 2);
     var strong_7 = sibling(child(div_16));
-    var text_18 = child(strong_7, true);
+    var text_21 = child(strong_7, true);
     reset(strong_7);
     reset(div_16);
     var div_17 = sibling(div_16, 2);
     var strong_8 = sibling(child(div_17));
-    var text_19 = child(strong_8, true);
+    var text_22 = child(strong_8, true);
     reset(strong_8);
     reset(div_17);
     var div_18 = sibling(div_17, 2);
     var strong_9 = sibling(child(div_18));
-    var text_20 = child(strong_9, true);
+    var text_23 = child(strong_9, true);
     reset(strong_9);
     reset(div_18);
-    reset(section_3);
-    var div_19 = sibling(section_3, 2);
-    var div_20 = child(div_19);
+    var div_19 = sibling(div_18, 2);
+    var strong_10 = sibling(child(div_19));
+    var text_24 = child(strong_10, true);
+    reset(strong_10);
     reset(div_19);
-    var div_21 = sibling(div_19, 2);
-    var span_2 = child(div_21);
-    var text_21 = child(span_2);
+    reset(section_3);
+    var div_20 = sibling(section_3, 2);
+    var div_21 = child(div_20);
+    reset(div_20);
+    var div_22 = sibling(div_20, 2);
+    var span_2 = child(div_22);
+    var text_25 = child(span_2);
     reset(span_2);
     var span_3 = sibling(span_2, 2);
-    var text_22 = child(span_3);
+    var text_26 = child(span_3);
     reset(span_3);
     var span_4 = sibling(span_3, 2);
-    var text_23 = child(span_4);
+    var text_27 = child(span_4);
     reset(span_4);
-    reset(div_21);
-    var section_4 = sibling(div_21, 2);
-    var div_22 = sibling(child(section_4), 2);
-    var table = child(div_22);
-    var tbody = sibling(child(table), 2);
-    var node_8 = child(tbody);
+    reset(div_22);
+    var node_10 = sibling(div_22, 2);
     {
-      var consequent_7 = ($$anchor2) => {
-        var tr = root_103();
-        append($$anchor2, tr);
-      };
-      var alternate_1 = ($$anchor2) => {
-        var fragment_2 = comment();
-        var node_9 = first_child(fragment_2);
-        each(node_9, 1, () => get2(queues), (queue) => queue.name, ($$anchor3, queue) => {
-          var tr_1 = root_122();
-          var td = child(tr_1);
-          var text_24 = child(td, true);
+      var consequent_10 = ($$anchor2) => {
+        var section_4 = root_122();
+        var div_23 = sibling(child(section_4), 2);
+        var table = child(div_23);
+        var tbody = sibling(child(table), 2);
+        each(tbody, 5, () => (get2(snapshot2), untrack(() => get2(snapshot2).followUps)), index, ($$anchor3, job) => {
+          var tr = root_132();
+          var td = child(tr);
+          var text_28 = child(td, true);
           reset(td);
           var td_1 = sibling(td);
-          var text_25 = child(td_1, true);
+          var text_29 = child(td_1, true);
           reset(td_1);
           var td_2 = sibling(td_1);
-          var text_26 = child(td_2, true);
+          var text_30 = child(td_2, true);
           reset(td_2);
           var td_3 = sibling(td_2);
-          var text_27 = child(td_3, true);
+          var node_11 = child(td_3);
+          {
+            var consequent_9 = ($$anchor4) => {
+              var div_24 = root_142();
+              var text_31 = child(div_24, true);
+              reset(div_24);
+              template_effect(() => set_text(text_31, (get2(job), untrack(() => get2(job).scope))));
+              append($$anchor4, div_24);
+            };
+            if_block(node_11, ($$render) => {
+              if (get2(job), untrack(() => get2(job).scope)) $$render(consequent_9);
+            });
+          }
+          var text_32 = sibling(node_11, 1, true);
           reset(td_3);
-          var td_4 = sibling(td_3);
-          var text_28 = child(td_4, true);
-          reset(td_4);
-          var td_5 = sibling(td_4);
-          var text_29 = child(td_5, true);
-          reset(td_5);
-          var td_6 = sibling(td_5);
-          var text_30 = child(td_6, true);
-          reset(td_6);
-          reset(tr_1);
+          reset(tr);
+          template_effect(() => {
+            set_text(text_28, (get2(job), untrack(() => get2(job).lane === "episode-coverage" ? "Episode coverage" : "English subtitles")));
+            set_text(text_29, (get2(job), untrack(() => get2(job).state)));
+            set_text(text_30, (get2(job), untrack(() => get2(job).scopes)));
+            set_text(text_32, (get2(job), untrack(() => get2(job).reason)));
+          });
+          append($$anchor3, tr);
+        });
+        reset(tbody);
+        reset(table);
+        reset(div_23);
+        reset(section_4);
+        append($$anchor2, section_4);
+      };
+      if_block(node_10, ($$render) => {
+        if (get2(snapshot2), untrack(() => get2(snapshot2)?.followUps?.length)) $$render(consequent_10);
+      });
+    }
+    var section_5 = sibling(node_10, 2);
+    var div_25 = sibling(child(section_5), 2);
+    var table_1 = child(div_25);
+    var tbody_1 = sibling(child(table_1), 2);
+    each(
+      tbody_1,
+      5,
+      () => get2(queues),
+      (queue) => queue.name,
+      ($$anchor2, queue) => {
+        var tr_1 = root_152();
+        var td_4 = child(tr_1);
+        var text_33 = child(td_4, true);
+        reset(td_4);
+        var td_5 = sibling(td_4);
+        var text_34 = child(td_5, true);
+        reset(td_5);
+        var td_6 = sibling(td_5);
+        var text_35 = child(td_6, true);
+        reset(td_6);
+        var td_7 = sibling(td_6);
+        var text_36 = child(td_7, true);
+        reset(td_7);
+        var node_12 = sibling(td_7);
+        each(
+          node_12,
+          1,
+          () => (get2(queue), untrack(() => [
+            get2(queue).minElapsedMs,
+            get2(queue).medianElapsedMs,
+            get2(queue).averageElapsedMs,
+            get2(queue).maxElapsedMs
+          ])),
+          index,
+          ($$anchor3, ms) => {
+            var td_8 = root_162();
+            var text_37 = child(td_8, true);
+            reset(td_8);
+            template_effect(($0) => set_text(text_37, $0), [
+              () => (get2(queue), get2(ms), untrack(() => get2(queue).timingSamples ? duration(get2(ms)) : "-"))
+            ]);
+            append($$anchor3, td_8);
+          }
+        );
+        var td_9 = sibling(node_12);
+        var node_13 = child(td_9);
+        {
+          var consequent_11 = ($$anchor3) => {
+            var div_26 = root_172();
+            var text_38 = child(div_26);
+            reset(div_26);
+            template_effect(($0) => set_text(text_38, `FFmpeg ${$0 ?? ""}x`), [
+              () => (get2(queue), untrack(() => get2(queue).currentFFmpegSpeedX.toFixed(2)))
+            ]);
+            append($$anchor3, div_26);
+          };
+          if_block(node_13, ($$render) => {
+            if (get2(queue), untrack(() => get2(queue).currentFFmpegSpeedX > 0)) $$render(consequent_11);
+          });
+        }
+        var node_14 = sibling(node_13, 2);
+        {
+          var consequent_12 = ($$anchor3) => {
+            var div_27 = root_182();
+            var text_39 = child(div_27);
+            reset(div_27);
+            template_effect(($0) => set_text(text_39, `Moving ${$0 ?? ""} MiB/s`), [
+              () => (get2(queue), untrack(() => get2(queue).currentMoveMiBPerSecond.toFixed(2)))
+            ]);
+            append($$anchor3, div_27);
+          };
+          if_block(node_14, ($$render) => {
+            if (get2(queue), untrack(() => get2(queue).currentMoveMiBPerSecond > 0 && get2(queue).lastMoveMiBPerSecond != null)) $$render(consequent_12);
+          });
+        }
+        var node_15 = sibling(node_14, 2);
+        {
+          var consequent_13 = ($$anchor3) => {
+            var div_28 = root_192();
+            var text_40 = child(div_28);
+            reset(div_28);
+            template_effect(($0) => set_text(text_40, `Last move ${$0 ?? ""} MiB/s`), [
+              () => (get2(queue), untrack(() => (get2(queue).lastMoveMiBPerSecond ?? get2(queue).currentMoveMiBPerSecond).toFixed(2)))
+            ]);
+            append($$anchor3, div_28);
+          };
+          var consequent_14 = ($$anchor3) => {
+            var text_41 = text("-");
+            append($$anchor3, text_41);
+          };
+          if_block(node_15, ($$render) => {
+            if (get2(queue), untrack(() => (get2(queue).lastMoveMiBPerSecond ?? get2(queue).currentMoveMiBPerSecond) > 0)) $$render(consequent_13);
+            else if (get2(queue), untrack(() => !get2(queue).currentFFmpegSpeedX && !get2(queue).currentMoveMiBPerSecond)) $$render(consequent_14, 1);
+          });
+        }
+        reset(td_9);
+        reset(tr_1);
+        template_effect(
+          ($0) => {
+            set_text(text_33, $0);
+            set_text(text_34, (get2(queue), untrack(() => get2(queue).currentItems ?? "-")));
+            set_text(text_35, (get2(queue), untrack(() => get2(queue).past24Items ?? "-")));
+            set_text(text_36, (get2(queue), untrack(() => get2(queue).lifetimeItems ?? "-")));
+          },
+          [
+            () => (get2(queue), untrack(() => queueLabel(get2(queue).name)))
+          ]
+        );
+        append($$anchor2, tr_1);
+      },
+      ($$anchor2) => {
+        var tr_2 = root_21();
+        append($$anchor2, tr_2);
+      }
+    );
+    reset(tbody_1);
+    reset(table_1);
+    reset(div_25);
+    reset(section_5);
+    var section_6 = sibling(section_5, 2);
+    var node_16 = sibling(child(section_6), 2);
+    {
+      var consequent_15 = ($$anchor2) => {
+        var div_29 = root_222();
+        var text_42 = child(div_29, true);
+        reset(div_29);
+        template_effect(() => set_text(text_42, get2(laneError)));
+        append($$anchor2, div_29);
+      };
+      if_block(node_16, ($$render) => {
+        if (get2(laneError)) $$render(consequent_15);
+      });
+    }
+    var div_30 = sibling(node_16, 2);
+    var table_2 = child(div_30);
+    var tbody_2 = sibling(child(table_2), 2);
+    var node_17 = child(tbody_2);
+    {
+      var consequent_16 = ($$anchor2) => {
+        var tr_3 = root_232();
+        append($$anchor2, tr_3);
+      };
+      var alternate_1 = ($$anchor2) => {
+        var fragment_3 = comment();
+        var node_18 = first_child(fragment_3);
+        each(node_18, 1, () => get2(queues), (queue) => queue.name, ($$anchor3, queue) => {
+          var tr_4 = root_25();
+          var td_10 = child(tr_4);
+          var div_31 = child(td_10);
+          var text_43 = child(div_31);
+          var node_19 = sibling(text_43);
+          {
+            var consequent_17 = ($$anchor4) => {
+              var button_5 = root_26();
+              var text_44 = child(button_5, true);
+              reset(button_5);
+              template_effect(
+                ($0, $1) => {
+                  button_5.disabled = $0;
+                  set_attribute2(button_5, "aria-label", $1);
+                  set_attribute2(button_5, "title", (get2(queue), untrack(() => get2(queue).paused ? "Resume this queue" : "Finish active items before pausing this queue")));
+                  set_text(text_44, (get2(queue), untrack(() => get2(queue).paused ? "Resume" : "Pause")));
+                },
+                [
+                  () => (get2(changingLane), untrack(() => Boolean(get2(changingLane)))),
+                  () => (get2(queue), untrack(() => (get2(queue).paused ? "Resume " : "Pause ") + queueLabel(get2(queue).name)))
+                ]
+              );
+              delegated("click", button_5, () => changePause(get2(queue)));
+              append($$anchor4, button_5);
+            };
+            if_block(node_19, ($$render) => {
+              if (get2(queue), untrack(() => get2(queue).name === "qbt-sort" || get2(queue).name === "integrity-check")) $$render(consequent_17);
+            });
+          }
+          reset(div_31);
+          reset(td_10);
+          var td_11 = sibling(td_10);
+          var text_45 = child(td_11, true);
+          reset(td_11);
+          var td_12 = sibling(td_11);
+          var text_46 = child(td_12, true);
+          reset(td_12);
+          var td_13 = sibling(td_12);
+          var text_47 = child(td_13, true);
+          reset(td_13);
+          var td_14 = sibling(td_13);
+          var text_48 = child(td_14, true);
+          reset(td_14);
+          var td_15 = sibling(td_14);
+          var text_49 = child(td_15, true);
+          reset(td_15);
+          var td_16 = sibling(td_15);
+          var text_50 = child(td_16, true);
+          reset(td_16);
+          reset(tr_4);
           template_effect(
             ($0) => {
-              set_text(text_24, $0);
-              set_text(text_25, (get2(queue), untrack(() => get2(queue).queued)));
-              set_text(text_26, (get2(queue), untrack(() => get2(queue).running)));
-              set_text(text_27, (get2(queue), untrack(() => get2(queue).completed)));
-              set_text(text_28, (get2(queue), untrack(() => get2(queue).partial)));
-              set_text(text_29, (get2(queue), untrack(() => get2(queue).failed)));
-              set_text(text_30, (get2(queue), untrack(() => get2(queue).interrupted)));
+              set_text(text_43, `${$0 ?? ""} `);
+              set_text(text_45, (get2(queue), untrack(() => get2(queue).queued)));
+              set_text(text_46, (get2(queue), untrack(() => get2(queue).running)));
+              set_text(text_47, (get2(queue), untrack(() => get2(queue).completed)));
+              set_text(text_48, (get2(queue), untrack(() => get2(queue).partial)));
+              set_text(text_49, (get2(queue), untrack(() => get2(queue).failed)));
+              set_text(text_50, (get2(queue), untrack(() => get2(queue).interrupted)));
             },
             [
               () => (get2(queue), untrack(() => queueLabel(get2(queue).name)))
             ]
           );
-          append($$anchor3, tr_1);
+          append($$anchor3, tr_4);
         });
-        append($$anchor2, fragment_2);
+        append($$anchor2, fragment_3);
       };
-      if_block(node_8, ($$render) => {
-        if (get2(queues), untrack(() => !get2(queues).length)) $$render(consequent_7);
+      if_block(node_17, ($$render) => {
+        if (get2(queues), untrack(() => !get2(queues).length)) $$render(consequent_16);
         else $$render(alternate_1, -1);
       });
     }
-    reset(tbody);
-    reset(table);
-    reset(div_22);
-    reset(section_4);
-    var section_5 = sibling(section_4, 2);
-    var node_10 = sibling(child(section_5), 2);
+    reset(tbody_2);
+    reset(table_2);
+    reset(div_30);
+    reset(section_6);
+    var section_7 = sibling(section_6, 2);
+    var node_20 = sibling(child(section_7), 2);
     {
-      var consequent_8 = ($$anchor2) => {
-        var div_23 = root_132();
-        append($$anchor2, div_23);
+      var consequent_18 = ($$anchor2) => {
+        var div_32 = root_27();
+        append($$anchor2, div_32);
       };
-      var consequent_9 = ($$anchor2) => {
-        var div_24 = root_142();
-        var text_31 = child(div_24);
-        reset(div_24);
-        template_effect(() => set_text(text_31, `Could not load run details: ${get2(runDetailsError) ?? ""}`));
-        append($$anchor2, div_24);
+      var consequent_19 = ($$anchor2) => {
+        var div_33 = root_28();
+        var text_51 = child(div_33);
+        reset(div_33);
+        template_effect(() => set_text(text_51, `Could not load run details: ${get2(runDetailsError) ?? ""}`));
+        append($$anchor2, div_33);
       };
-      var consequent_10 = ($$anchor2) => {
-        var div_25 = root_152();
-        append($$anchor2, div_25);
+      var consequent_20 = ($$anchor2) => {
+        var div_34 = root_29();
+        append($$anchor2, div_34);
       };
       var alternate_2 = ($$anchor2) => {
-        var div_26 = root_162();
-        var table_1 = child(div_26);
-        var tbody_1 = sibling(child(table_1), 2);
-        each(tbody_1, 5, () => get2(steps), (step) => step.id, ($$anchor3, step) => {
-          var tr_2 = root_172();
-          var td_7 = child(tr_2);
-          var text_32 = child(td_7, true);
-          reset(td_7);
-          var td_8 = sibling(td_7);
-          var text_33 = child(td_8, true);
-          reset(td_8);
-          var td_9 = sibling(td_8);
-          var span_5 = child(td_9);
-          var text_34 = child(span_5, true);
+        var div_35 = root_30();
+        var table_3 = child(div_35);
+        var tbody_3 = sibling(child(table_3), 2);
+        each(tbody_3, 5, () => get2(steps), (step) => step.id, ($$anchor3, step) => {
+          var tr_5 = root_31();
+          var td_17 = child(tr_5);
+          var text_52 = child(td_17, true);
+          reset(td_17);
+          var td_18 = sibling(td_17);
+          var text_53 = child(td_18, true);
+          reset(td_18);
+          var td_19 = sibling(td_18);
+          var span_5 = child(td_19);
+          var text_54 = child(span_5, true);
           reset(span_5);
-          reset(td_9);
-          var td_10 = sibling(td_9);
-          var text_35 = child(td_10, true);
-          reset(td_10);
-          var td_11 = sibling(td_10);
-          var text_36 = child(td_11, true);
-          reset(td_11);
-          var td_12 = sibling(td_11);
-          var text_37 = child(td_12, true);
-          reset(td_12);
-          var td_13 = sibling(td_12);
-          var text_38 = child(td_13, true);
-          reset(td_13);
-          reset(tr_2);
+          reset(td_19);
+          var td_20 = sibling(td_19);
+          var text_55 = child(td_20, true);
+          reset(td_20);
+          var td_21 = sibling(td_20);
+          var text_56 = child(td_21, true);
+          reset(td_21);
+          var td_22 = sibling(td_21);
+          var text_57 = child(td_22, true);
+          reset(td_22);
+          var td_23 = sibling(td_22);
+          var text_58 = child(td_23, true);
+          reset(td_23);
+          reset(tr_5);
           template_effect(
             ($0, $1) => {
-              set_text(text_32, (get2(step), untrack(() => get2(step).sequence)));
-              set_text(text_33, (get2(step), untrack(() => get2(step).phase)));
+              set_text(text_52, (get2(step), untrack(() => get2(step).sequence)));
+              set_text(text_53, (get2(step), untrack(() => get2(step).phase)));
               set_class(
                 span_5,
                 1,
                 (get2(step), untrack(() => `state state-${get2(step).status}`)),
                 "svelte-jrzkx9"
               );
-              set_text(text_34, (get2(step), untrack(() => get2(step).status)));
-              set_text(text_35, $0);
-              set_text(text_36, (get2(step), untrack(() => get2(step).currentItem || "-")));
-              set_text(text_37, (get2(step), untrack(() => get2(step).lastError || get2(step).activity || "-")));
-              set_text(text_38, $1);
+              set_text(text_54, (get2(step), untrack(() => get2(step).status)));
+              set_text(text_55, $0);
+              set_text(text_56, (get2(step), untrack(() => get2(step).currentItem || "-")));
+              set_text(text_57, (get2(step), untrack(() => get2(step).lastError || get2(step).activity || "-")));
+              set_text(text_58, $1);
             },
             [
               () => (get2(step), untrack(() => duration(get2(step).elapsedMs))),
               () => (get2(step), untrack(() => timestamp(get2(step).updatedAt)))
             ]
           );
-          append($$anchor3, tr_2);
+          append($$anchor3, tr_5);
         });
-        reset(tbody_1);
-        reset(table_1);
-        reset(div_26);
-        append($$anchor2, div_26);
+        reset(tbody_3);
+        reset(table_3);
+        reset(div_35);
+        append($$anchor2, div_35);
       };
-      if_block(node_10, ($$render) => {
-        if (get2(runDetailsLoading)) $$render(consequent_8);
-        else if (get2(runDetailsError)) $$render(consequent_9, 1);
-        else if (get2(steps), untrack(() => !get2(steps).length)) $$render(consequent_10, 2);
+      if_block(node_20, ($$render) => {
+        if (get2(runDetailsLoading)) $$render(consequent_18);
+        else if (get2(runDetailsError)) $$render(consequent_19, 1);
+        else if (get2(steps), untrack(() => !get2(steps).length)) $$render(consequent_20, 2);
         else $$render(alternate_2, -1);
       });
     }
-    reset(section_5);
-    var section_6 = sibling(section_5, 2);
-    var div_27 = sibling(child(section_6), 2);
-    var table_2 = child(div_27);
-    var tbody_2 = sibling(child(table_2), 2);
-    var node_11 = child(tbody_2);
+    reset(section_7);
+    var section_8 = sibling(section_7, 2);
+    var div_36 = sibling(child(section_8), 2);
+    var table_4 = child(div_36);
+    var tbody_4 = sibling(child(table_4), 2);
+    var node_21 = child(tbody_4);
     {
-      var consequent_11 = ($$anchor2) => {
-        var tr_3 = root_182();
-        append($$anchor2, tr_3);
+      var consequent_21 = ($$anchor2) => {
+        var tr_6 = root_322();
+        append($$anchor2, tr_6);
       };
       var alternate_3 = ($$anchor2) => {
-        var fragment_3 = comment();
-        var node_12 = first_child(fragment_3);
-        each(node_12, 1, () => get2(runs), (recent) => recent.id, ($$anchor3, recent) => {
-          var tr_4 = root_20();
-          var td_14 = child(tr_4);
-          var text_39 = child(td_14, true);
-          reset(td_14);
-          var td_15 = sibling(td_14);
-          var text_40 = child(td_15, true);
-          reset(td_15);
-          var td_16 = sibling(td_15);
-          var span_6 = child(td_16);
-          var text_41 = child(span_6, true);
+        var fragment_4 = comment();
+        var node_22 = first_child(fragment_4);
+        each(node_22, 1, () => get2(runs), (recent) => recent.id, ($$anchor3, recent) => {
+          var tr_7 = root_342();
+          var td_24 = child(tr_7);
+          var text_59 = child(td_24, true);
+          reset(td_24);
+          var td_25 = sibling(td_24);
+          var text_60 = child(td_25, true);
+          reset(td_25);
+          var td_26 = sibling(td_25);
+          var span_6 = child(td_26);
+          var text_61 = child(span_6, true);
           reset(span_6);
-          reset(td_16);
-          var td_17 = sibling(td_16);
-          var text_42 = child(td_17, true);
-          reset(td_17);
-          var td_18 = sibling(td_17);
-          var text_43 = child(td_18, true);
-          reset(td_18);
-          var td_19 = sibling(td_18);
-          var button_3 = child(td_19);
-          var text_44 = child(button_3, true);
-          reset(button_3);
-          reset(td_19);
-          reset(tr_4);
+          reset(td_26);
+          var td_27 = sibling(td_26);
+          var text_62 = child(td_27, true);
+          reset(td_27);
+          var td_28 = sibling(td_27);
+          var text_63 = child(td_28, true);
+          reset(td_28);
+          var td_29 = sibling(td_28);
+          var button_6 = child(td_29);
+          var text_64 = child(button_6, true);
+          reset(button_6);
+          reset(td_29);
+          reset(tr_7);
           template_effect(
             ($0, $1, $2, $3, $4) => {
-              set_text(text_39, $0);
-              set_text(text_40, $1);
+              set_text(text_59, $0);
+              set_text(text_60, $1);
               set_class(
                 span_6,
                 1,
                 (get2(recent), untrack(() => `state state-${get2(recent).status}`)),
                 "svelte-jrzkx9"
               );
-              set_text(text_41, (get2(recent), untrack(() => get2(recent).status)));
-              set_text(text_42, $2);
-              set_text(text_43, (get2(recent), untrack(() => get2(recent).lastError || get2(recent).activity || "-")));
-              set_attribute2(button_3, "aria-pressed", $3);
-              set_text(text_44, $4);
+              set_text(text_61, (get2(recent), untrack(() => get2(recent).status)));
+              set_text(text_62, $2);
+              set_text(text_63, (get2(recent), untrack(() => get2(recent).lastError || get2(recent).activity || "-")));
+              set_attribute2(button_6, "aria-pressed", $3);
+              set_text(text_64, $4);
             },
             [
               () => (get2(recent), untrack(() => taskLabel(get2(recent).task) || get2(recent).id)),
@@ -8868,130 +9203,130 @@ ${component_stack}
               () => (get2(selectedRunId), get2(recent), untrack(() => get2(selectedRunId) === String(get2(recent).id) ? "Viewing" : "Details"))
             ]
           );
-          delegated("click", button_3, () => selectRun(get2(recent).id));
-          append($$anchor3, tr_4);
+          delegated("click", button_6, () => selectRun(get2(recent).id));
+          append($$anchor3, tr_7);
         });
-        append($$anchor2, fragment_3);
+        append($$anchor2, fragment_4);
       };
-      if_block(node_11, ($$render) => {
-        if (get2(runs), untrack(() => !get2(runs).length)) $$render(consequent_11);
+      if_block(node_21, ($$render) => {
+        if (get2(runs), untrack(() => !get2(runs).length)) $$render(consequent_21);
         else $$render(alternate_3, -1);
       });
     }
-    reset(tbody_2);
-    reset(table_2);
-    reset(div_27);
-    reset(section_6);
-    var section_7 = sibling(section_6, 2);
-    var div_28 = child(section_7);
-    var h2 = child(div_28);
-    var text_45 = child(h2);
+    reset(tbody_4);
+    reset(table_4);
+    reset(div_36);
+    reset(section_8);
+    var section_9 = sibling(section_8, 2);
+    var div_37 = child(section_9);
+    var h2 = child(div_37);
+    var text_65 = child(h2);
     reset(h2);
-    var node_13 = sibling(h2, 2);
+    var node_23 = sibling(h2, 2);
     {
-      var consequent_12 = ($$anchor2) => {
-        var button_4 = root_21();
-        delegated("click", button_4, followLiveQueue);
-        append($$anchor2, button_4);
+      var consequent_22 = ($$anchor2) => {
+        var button_7 = root_35();
+        delegated("click", button_7, followLiveQueue);
+        append($$anchor2, button_7);
       };
-      if_block(node_13, ($$render) => {
-        if (get2(selectedRunId)) $$render(consequent_12);
+      if_block(node_23, ($$render) => {
+        if (get2(selectedRunId)) $$render(consequent_22);
       });
     }
-    reset(div_28);
-    var div_29 = sibling(div_28, 2);
-    var table_3 = child(div_29);
-    var tbody_3 = sibling(child(table_3), 2);
-    var node_14 = child(tbody_3);
+    reset(div_37);
+    var div_38 = sibling(div_37, 2);
+    var table_5 = child(div_38);
+    var tbody_5 = sibling(child(table_5), 2);
+    var node_24 = child(tbody_5);
     {
-      var consequent_13 = ($$anchor2) => {
-        var tr_5 = root_222();
-        append($$anchor2, tr_5);
-      };
-      var consequent_14 = ($$anchor2) => {
-        var tr_6 = root_232();
-        append($$anchor2, tr_6);
-      };
-      var consequent_15 = ($$anchor2) => {
-        var tr_7 = root_242();
-        var td_20 = child(tr_7);
-        var text_46 = child(td_20);
-        reset(td_20);
-        reset(tr_7);
-        template_effect(() => set_text(text_46, `Could not load run items: ${get2(runDetailsError) ?? ""}`));
-        append($$anchor2, tr_7);
-      };
-      var consequent_16 = ($$anchor2) => {
-        var tr_8 = root_25();
+      var consequent_23 = ($$anchor2) => {
+        var tr_8 = root_36();
         append($$anchor2, tr_8);
       };
+      var consequent_24 = ($$anchor2) => {
+        var tr_9 = root_37();
+        append($$anchor2, tr_9);
+      };
+      var consequent_25 = ($$anchor2) => {
+        var tr_10 = root_38();
+        var td_30 = child(tr_10);
+        var text_66 = child(td_30);
+        reset(td_30);
+        reset(tr_10);
+        template_effect(() => set_text(text_66, `Could not load run items: ${get2(runDetailsError) ?? ""}`));
+        append($$anchor2, tr_10);
+      };
+      var consequent_26 = ($$anchor2) => {
+        var tr_11 = root_39();
+        append($$anchor2, tr_11);
+      };
       var alternate_4 = ($$anchor2) => {
-        var fragment_4 = comment();
-        var node_15 = first_child(fragment_4);
-        each(node_15, 1, () => get2(items), (item) => item.id, ($$anchor3, item) => {
-          var tr_9 = root_27();
-          var td_21 = child(tr_9);
-          var text_47 = child(td_21, true);
-          reset(td_21);
-          var td_22 = sibling(td_21);
-          var span_7 = child(td_22);
-          var text_48 = child(span_7, true);
+        var fragment_5 = comment();
+        var node_25 = first_child(fragment_5);
+        each(node_25, 1, () => get2(items), (item) => item.id, ($$anchor3, item) => {
+          var tr_12 = root_41();
+          var td_31 = child(tr_12);
+          var text_67 = child(td_31, true);
+          reset(td_31);
+          var td_32 = sibling(td_31);
+          var span_7 = child(td_32);
+          var text_68 = child(span_7, true);
           reset(span_7);
-          reset(td_22);
-          var td_23 = sibling(td_22);
-          var text_49 = child(td_23, true);
-          reset(td_23);
-          var td_24 = sibling(td_23);
-          var text_50 = child(td_24, true);
-          reset(td_24);
-          var td_25 = sibling(td_24);
-          var div_30 = child(td_25);
-          var text_51 = child(div_30, true);
-          reset(div_30);
-          var div_31 = sibling(div_30);
-          var text_52 = child(div_31, true);
-          reset(div_31);
-          reset(td_25);
-          var td_26 = sibling(td_25);
-          var text_53 = child(td_26, true);
-          reset(td_26);
-          reset(tr_9);
+          reset(td_32);
+          var td_33 = sibling(td_32);
+          var text_69 = child(td_33, true);
+          reset(td_33);
+          var td_34 = sibling(td_33);
+          var text_70 = child(td_34, true);
+          reset(td_34);
+          var td_35 = sibling(td_34);
+          var div_39 = child(td_35);
+          var text_71 = child(div_39, true);
+          reset(div_39);
+          var div_40 = sibling(div_39);
+          var text_72 = child(div_40, true);
+          reset(div_40);
+          reset(td_35);
+          var td_36 = sibling(td_35);
+          var text_73 = child(td_36, true);
+          reset(td_36);
+          reset(tr_12);
           template_effect(
             ($0) => {
-              set_text(text_47, (get2(item), untrack(() => get2(item).title || get2(item).id)));
+              set_text(text_67, (get2(item), untrack(() => get2(item).title || get2(item).id)));
               set_class(
                 span_7,
                 1,
                 (get2(item), untrack(() => `state state-${get2(item).state}`)),
                 "svelte-jrzkx9"
               );
-              set_text(text_48, (get2(item), untrack(() => get2(item).state)));
-              set_text(text_49, (get2(item), untrack(() => get2(item).category || "-")));
-              set_text(text_50, $0);
-              set_text(text_51, (get2(item), untrack(() => get2(item).sourcePath || "-")));
-              set_text(text_52, (get2(item), untrack(() => get2(item).destinationPath || "-")));
-              set_text(text_53, (get2(item), untrack(() => get2(item).error || get2(item).reason || "-")));
+              set_text(text_68, (get2(item), untrack(() => get2(item).state)));
+              set_text(text_69, (get2(item), untrack(() => get2(item).category || "-")));
+              set_text(text_70, $0);
+              set_text(text_71, (get2(item), untrack(() => get2(item).sourcePath || "-")));
+              set_text(text_72, (get2(item), untrack(() => get2(item).destinationPath || "-")));
+              set_text(text_73, (get2(item), untrack(() => get2(item).error || get2(item).reason || "-")));
             },
             [
               () => (deep_read_state(formatBytes), get2(item), untrack(() => formatBytes(get2(item).sizeBytes || 0)))
             ]
           );
-          append($$anchor3, tr_9);
+          append($$anchor3, tr_12);
         });
-        append($$anchor2, fragment_4);
+        append($$anchor2, fragment_5);
       };
-      if_block(node_14, ($$render) => {
-        if (get2(loading), get2(items), untrack(() => get2(loading) && !get2(items).length)) $$render(consequent_13);
-        else if (get2(selectedRunId) && get2(runDetailsLoading)) $$render(consequent_14, 1);
-        else if (get2(selectedRunId) && get2(runDetailsError)) $$render(consequent_15, 2);
-        else if (get2(items), untrack(() => !get2(items).length)) $$render(consequent_16, 3);
+      if_block(node_24, ($$render) => {
+        if (get2(loading), get2(items), untrack(() => get2(loading) && !get2(items).length)) $$render(consequent_23);
+        else if (get2(selectedRunId) && get2(runDetailsLoading)) $$render(consequent_24, 1);
+        else if (get2(selectedRunId) && get2(runDetailsError)) $$render(consequent_25, 2);
+        else if (get2(items), untrack(() => !get2(items).length)) $$render(consequent_26, 3);
         else $$render(alternate_4, -1);
       });
     }
-    reset(tbody_3);
-    reset(table_3);
-    reset(div_29);
-    reset(section_7);
+    reset(tbody_5);
+    reset(table_5);
+    reset(div_38);
+    reset(section_9);
     reset(section);
     template_effect(
       ($0, $1, $2, $3, $4, $5, $6, $7) => {
@@ -8999,23 +9334,27 @@ ${component_stack}
         set_text(text2, `${$0 ?? ""} \xB7 ${$1 ?? ""} \xB7 ${(get2(viewRun), untrack(() => get2(viewRun).status || "idle")) ?? ""}`);
         button.disabled = get2(starting) || get2(qbtActive);
         set_text(text_1, (get2(starting), get2(qbtActive), get2(activeSortRun), untrack(() => get2(starting) ? "Starting\u2026" : get2(qbtActive) ? get2(activeSortRun).status === "queued" ? "Sort queued" : "Sort running" : "Start sort")));
-        button_1.disabled = $2;
-        set_text(text_2, (get2(integrityStarting), get2(integrityActiveRun), untrack(() => get2(integrityStarting) ? "Queueing check\u2026" : get2(integrityActiveRun) ? get2(integrityActiveRun).status === "queued" ? "Video check queued" : "Video check running" : "Check videos")));
-        button_2.disabled = get2(refreshing);
-        set_text(text_13, get2(verified));
-        set_text(text_14, (get2(viewRun), untrack(() => get2(viewRun).moved || 0)));
-        set_text(text_15, (get2(viewRun), untrack(() => get2(viewRun).deleted || 0)));
-        set_text(text_16, (get2(viewRun), untrack(() => get2(viewRun).running || 0)));
-        set_text(text_17, (get2(viewRun), untrack(() => get2(viewRun).pending || 0)));
-        set_text(text_18, (get2(viewRun), untrack(() => get2(viewRun).held || 0)));
-        set_text(text_19, (get2(viewRun), untrack(() => get2(viewRun).failed || 0)));
-        set_text(text_20, (get2(snapshot2), untrack(() => get2(snapshot2)?.pendingIndexSync || 0)));
-        set_attribute2(div_19, "aria-label", $3);
-        set_style(div_20, $4);
-        set_text(text_21, `${get2(processed) ?? ""} / ${(get2(viewRun), untrack(() => get2(viewRun).total || 0)) ?? ""} processed`);
-        set_text(text_22, `Elapsed ${$5 ?? ""}`);
-        set_text(text_23, `Updated ${$6 ?? ""}`);
-        set_text(text_45, `${$7 ?? ""} items`);
+        button_1.disabled = get2(hnimeStarting) || get2(qbtActive);
+        set_attribute2(button_1, "title", get2(qbtActive) ? "A qB sorting run is already queued or running" : "Organize Hnime downloads");
+        set_text(text_2, (get2(hnimeStarting), get2(qbtActive), get2(activeSortRun), untrack(() => get2(hnimeStarting) ? "Starting Hnime organization\u2026" : get2(qbtActive) ? get2(activeSortRun).status === "queued" ? "qB sort queued" : "qB sort running" : "Organize Hnime")));
+        button_3.disabled = $2;
+        set_text(text_4, (get2(integrityStarting), get2(integrityActiveRun), untrack(() => get2(integrityStarting) ? "Queueing check\u2026" : get2(integrityActiveRun) ? get2(integrityActiveRun).status === "queued" ? "Video check queued" : "Video check running" : "Check videos")));
+        button_4.disabled = get2(refreshing);
+        set_text(text_16, get2(verified));
+        set_text(text_17, (get2(viewRun), untrack(() => get2(viewRun).moved || 0)));
+        set_text(text_18, (get2(viewRun), untrack(() => get2(viewRun).deleted || 0)));
+        set_text(text_19, (get2(viewRun), untrack(() => get2(viewRun).running || 0)));
+        set_text(text_20, (get2(viewRun), untrack(() => get2(viewRun).pending || 0)));
+        set_text(text_21, (get2(viewRun), untrack(() => get2(viewRun).held || 0)));
+        set_text(text_22, (get2(viewRun), untrack(() => get2(viewRun).failed || 0)));
+        set_text(text_23, (get2(viewRun), untrack(() => get2(viewRun).superseded || 0)));
+        set_text(text_24, (get2(snapshot2), untrack(() => get2(snapshot2)?.pendingIndexSync || 0)));
+        set_attribute2(div_20, "aria-label", $3);
+        set_style(div_21, $4);
+        set_text(text_25, `${get2(processed) ?? ""} / ${(get2(viewRun), untrack(() => get2(viewRun).total || 0)) ?? ""} processed`);
+        set_text(text_26, `Elapsed ${$5 ?? ""}`);
+        set_text(text_27, `Updated ${$6 ?? ""}`);
+        set_text(text_65, `${$7 ?? ""} items`);
       },
       [
         () => (get2(viewRun), untrack(() => taskLabel(get2(viewRun).task) || "No sorter run recorded")),
@@ -9029,8 +9368,9 @@ ${component_stack}
       ]
     );
     delegated("click", button, startSort);
-    delegated("click", button_1, startIntegrityCheck);
-    delegated("click", button_2, () => refresh());
+    delegated("click", button_1, startHnimeSort);
+    delegated("click", button_3, startIntegrityCheck);
+    delegated("click", button_4, () => refresh());
     append($$anchor, section);
     pop();
     $$cleanup();
@@ -9136,9 +9476,9 @@ ${component_stack}
   }
 
   // _components/ManageCommonPane.svelte
-  var root_26 = from_html(`<option> </option>`);
-  var root_34 = from_html(`<tr><td colspan="6" class="empty"> </td></tr>`);
-  var root_64 = from_html(`<button class="ghost"> </button>`);
+  var root_210 = from_html(`<option> </option>`);
+  var root_310 = from_html(`<tr><td colspan="6" class="empty"> </td></tr>`);
+  var root_63 = from_html(`<button class="ghost"> </button>`);
   var root_53 = from_html(`<tr><td><input type="checkbox"/></td><td class="mono"><span class="cellEllipsis"> </span></td><td><span> </span></td><td class="mono"><span class="cellEllipsis"> </span></td><td><span class="fdFile tooltipish" title="descendant files"> </span> <span class="fdDir tooltipish" title="descendant directories"> </span></td><td><div class="row" style="margin:0"><button>Preview</button> <!> <button class="ghost iconBtn" title="Show in Browse">\u2197</button></div></td></tr>`);
   var root_110 = from_html(`<div class="resultPane" style="margin-bottom:16px"><div class="resultHeader"><h2 id="manageScanTitle"> </h2> <div id="manageScanCount" class="mono" style="color:var(--muted)"> </div></div> <div class="field"><label for="manageScanRoot">Scan Root</label> <select id="manageScanRoot"></select></div> <div class="field"><label for="manageScanPath">Optional Subdirectory</label> <input id="manageScanPath" placeholder="Leave empty to scan the whole selected root"/></div> <div class="row" style="margin-top:14px"><button id="manageScanBtn" class="secondary"> </button> <button class="ghost">Use Current Browse Path</button></div> <div id="manageBatchActions" class="row" style="margin-top:12px"><div class="mono" style="color:var(--muted); align-self:center"> </div> <button> </button></div> <div class="resultScroll" style="max-height:320px; margin-top:14px"><table style="table-layout:fixed"><thead><tr><th style="width:5%"><input id="manageSelectAll" type="checkbox"/></th><th id="manageScanHeadCurrent" style="width:25%">Current</th><th id="manageScanHeadStatus" style="width:15%"> </th><th id="manageScanHeadSuggested" style="width:23%"> </th><th id="manageScanHeadContents" style="width:12%">Contents</th><th id="manageScanHeadAction" style="width:20%">Action</th></tr></thead><tbody id="manageScanTable"><!></tbody></table></div></div>`);
   function ManageCommonPane($$anchor, $$props) {
@@ -9192,9 +9532,9 @@ ${component_stack}
     function statusLabel(tab, item) {
       return item?.statusLabel || (tab === "delete" ? "TARGET" : "");
     }
-    function rootLabel(root16) {
-      if (!root16) return "";
-      return root16.base && root16.base !== root16.path ? `${root16.base} \xB7 ${root16.path}` : root16.path || "";
+    function rootLabel(root15) {
+      if (!root15) return "";
+      return root15.base && root15.base !== root15.path ? `${root15.base} \xB7 ${root15.path}` : root15.path || "";
     }
     function showInBrowse(path, isDir, event2) {
       if (event2) {
@@ -9215,19 +9555,19 @@ ${component_stack}
     reset(div_1);
     var div_3 = sibling(div_1, 2);
     var select = sibling(child(div_3), 2);
-    each(select, 5, () => $browseBridgeState().roots, index, ($$anchor2, root16) => {
-      var option = root_26();
+    each(select, 5, () => $browseBridgeState().roots, index, ($$anchor2, root15) => {
+      var option = root_210();
       var text_2 = child(option, true);
       reset(option);
       var option_value = {};
       template_effect(
         ($0) => {
           set_text(text_2, $0);
-          if (option_value !== (option_value = get2(root16).path)) {
-            option.value = (option.__value = get2(root16).path) ?? "";
+          if (option_value !== (option_value = get2(root15).path)) {
+            option.value = (option.__value = get2(root15).path) ?? "";
           }
         },
-        [() => rootLabel(get2(root16))]
+        [() => rootLabel(get2(root15))]
       );
       append($$anchor2, option);
     });
@@ -9275,7 +9615,7 @@ ${component_stack}
     var node = child(tbody);
     {
       var consequent = ($$anchor2) => {
-        var tr_1 = root_34();
+        var tr_1 = root_310();
         var td = child(tr_1);
         var text_8 = child(td, true);
         reset(td);
@@ -9323,7 +9663,7 @@ ${component_stack}
           var node_2 = sibling(button_3, 2);
           {
             var consequent_1 = ($$anchor4) => {
-              var button_4 = root_64();
+              var button_4 = root_63();
               var event_handler_1 = user_derived(() => secondaryAction($manageTab(), idx));
               var text_14 = child(button_4, true);
               reset(button_4);
@@ -9419,7 +9759,7 @@ ${component_stack}
   }
 
   // _components/ManageMovePane.svelte
-  var root_28 = from_html(`<option> </option>`);
+  var root_211 = from_html(`<option> </option>`);
   var root_111 = from_html(`<div class="previewBox" style="margin-bottom:12px; min-height:auto; padding:10px 12px; color:var(--muted)"><div class="previewLabel">Steps</div> <div>1. Scan only move-ready folders that already match the final <span class="mono">[...,of_wN]</span> form.</div> <div>2. Choose destination root and optional bucket.</div> <div>3. Preview one candidate, then queue it.</div> <div>Example: move <span class="mono">Show Name S01 [12of_w0]</span> into sorted root bucket <span class="mono">_w</span>.</div></div> <div class="field"><label for="manageDstRoot">Destination Root</label> <select id="manageDstRoot"></select></div> <div class="field"><label for="manageDstSubdir">Destination Subdirectory</label> <input id="manageDstSubdir" placeholder="_ws or optional relative folder inside selected root"/></div>`, 1);
   function ManageMovePane($$anchor, $$props) {
     push($$props, false);
@@ -9438,27 +9778,27 @@ ${component_stack}
         cleanupBrowse();
       };
     });
-    function rootLabel(root16) {
-      if (!root16) return "";
-      return root16.base && root16.base !== root16.path ? `${root16.base} \xB7 ${root16.path}` : root16.path || "";
+    function rootLabel(root15) {
+      if (!root15) return "";
+      return root15.base && root15.base !== root15.path ? `${root15.base} \xB7 ${root15.path}` : root15.path || "";
     }
     init();
     var fragment = root_111();
     var div = sibling(first_child(fragment), 2);
     var select = sibling(child(div), 2);
-    each(select, 5, () => $browseBridgeState().roots, index, ($$anchor2, root16) => {
-      var option = root_28();
+    each(select, 5, () => $browseBridgeState().roots, index, ($$anchor2, root15) => {
+      var option = root_211();
       var text2 = child(option, true);
       reset(option);
       var option_value = {};
       template_effect(
         ($0) => {
           set_text(text2, $0);
-          if (option_value !== (option_value = get2(root16).path)) {
-            option.value = (option.__value = get2(root16).path) ?? "";
+          if (option_value !== (option_value = get2(root15).path)) {
+            option.value = (option.__value = get2(root15).path) ?? "";
           }
         },
-        [() => rootLabel(get2(root16))]
+        [() => rootLabel(get2(root15))]
       );
       append($$anchor2, option);
     });
@@ -9580,8 +9920,8 @@ ${component_stack}
   delegate(["input", "change"]);
 
   // _components/ManageSubtitlePane.svelte
-  var root_29 = from_html(`<option> </option>`);
-  var root_35 = from_html(`<tr><td colspan="3" class="empty">No subtitle rename candidates</td></tr>`);
+  var root_212 = from_html(`<option> </option>`);
+  var root_311 = from_html(`<tr><td colspan="3" class="empty">No subtitle rename candidates</td></tr>`);
   var root_54 = from_html(`<tr><td class="mono"><span class="cellEllipsis"> </span></td><td class="mono"><span class="cellEllipsis"> </span></td><td><div class="row" style="margin:0"><button class="ghost iconBtn">\u29C9</button><button>Rename</button></div></td></tr>`);
   var root_112 = from_html(`<div class="previewBox" style="margin-bottom:12px; min-height:auto; padding:10px 12px; color:var(--muted)"><div class="previewLabel">Steps</div> <div>1. Choose the root to scan for subtitle fixes.</div> <div>2. Optionally narrow the subtitle scan path.</div> <div>3. Scan subtitle renames, then queue rows one by one.</div> <div>Example: <span class="mono">2_English.srt</span> can become <span class="mono">Episode.Name.en.srt</span>.</div></div> <div class="field"><label for="manageSubtitleRoot">Scan Root</label> <select id="manageSubtitleRoot"></select></div> <div class="field"><label for="manageSubtitlePath">Optional Subdirectory</label> <input id="manageSubtitlePath" placeholder="Series/Season/Subs"/></div> <div class="row" style="margin-top:14px"><button class="secondary">Scan Subtitle Renames</button> <button class="ghost">Use Current Browse Path</button></div> <div class="resultPane" style="margin-top:16px"><div class="resultHeader"><h2>Subtitle Rename Candidates</h2> <div id="subtitleScanCount" class="mono" style="color:var(--muted)"> </div></div> <div class="resultScroll" style="max-height:360px"><table style="table-layout:fixed"><thead><tr><th style="width:38%">Current</th><th style="width:38%">Suggested</th><th style="width:24%">Action</th></tr></thead><tbody id="subtitleScanTable"><!></tbody></table></div></div>`, 1);
   function ManageSubtitlePane($$anchor, $$props) {
@@ -9618,27 +9958,27 @@ ${component_stack}
         showToast("Copy failed: " + err);
       }
     }
-    function rootLabel(root16) {
-      if (!root16) return "";
-      return root16.base && root16.base !== root16.path ? `${root16.base} \xB7 ${root16.path}` : root16.path || "";
+    function rootLabel(root15) {
+      if (!root15) return "";
+      return root15.base && root15.base !== root15.path ? `${root15.base} \xB7 ${root15.path}` : root15.path || "";
     }
     init();
     var fragment = root_112();
     var div = sibling(first_child(fragment), 2);
     var select = sibling(child(div), 2);
-    each(select, 5, () => $browseBridgeState().roots, index, ($$anchor2, root16) => {
-      var option = root_29();
+    each(select, 5, () => $browseBridgeState().roots, index, ($$anchor2, root15) => {
+      var option = root_212();
       var text2 = child(option, true);
       reset(option);
       var option_value = {};
       template_effect(
         ($0) => {
           set_text(text2, $0);
-          if (option_value !== (option_value = get2(root16).path)) {
-            option.value = (option.__value = get2(root16).path) ?? "";
+          if (option_value !== (option_value = get2(root15).path)) {
+            option.value = (option.__value = get2(root15).path) ?? "";
           }
         },
-        [() => rootLabel(get2(root16))]
+        [() => rootLabel(get2(root15))]
       );
       append($$anchor2, option);
     });
@@ -9666,7 +10006,7 @@ ${component_stack}
     var node = child(tbody);
     {
       var consequent = ($$anchor2) => {
-        var tr = root_35();
+        var tr = root_311();
         append($$anchor2, tr);
       };
       var alternate = ($$anchor2) => {
@@ -10096,13 +10436,13 @@ ${component_stack}
 
   // _components/QueueTabPane.svelte
   var root_114 = from_html(`<div class="mono"> </div>`);
-  var root_44 = from_html(`<div class="previewItem"><div class="previewLabel">Running</div> <div class="mono"> <br/> </div> <!> <!></div>`);
+  var root_43 = from_html(`<div class="previewItem"><div class="previewLabel">Running</div> <div class="mono"> <br/> </div> <!> <!></div>`);
   var root_55 = from_html(`<div class="previewItem"><div class="previewLabel">Queued</div> <div class="mono"> <br/> </div> <!> <div class="row" style="margin:6px 0 0 0"><input type="checkbox"/> <button class="ghost warn">Cancel</button></div> <!></div>`);
-  var root_36 = from_html(`<!> <!>`, 1);
-  var root_65 = from_html(`<div class="previewBox mono" style="min-height:auto; margin-top:12px"> </div>`);
+  var root_312 = from_html(`<!> <!>`, 1);
+  var root_64 = from_html(`<div class="previewBox mono" style="min-height:auto; margin-top:12px"> </div>`);
   var root_75 = from_html(`<tr><td colspan="5" class="empty"> </td></tr>`);
   var root_84 = from_html(`<tr><td colspan="5" class="empty">No history yet</td></tr>`);
-  var root_11 = from_html(`<div style="margin-top:4px"></div>`);
+  var root_115 = from_html(`<div style="margin-top:4px"></div>`);
   var root_104 = from_html(`<tr><td><div class="row" style="margin:0"><input type="checkbox"/> <span> </span></div></td><td> </td><td><span class="cellEllipsis mono"> </span></td><td><span class="cellEllipsis mono"> </span></td><td><div class="mono"> </div> <!> <div class="row" style="margin:6px 0 0 0"><button class="ghost">Retry</button></div> <!></td></tr>`);
   var root11 = from_html(`<section id="tab-queue"><div class="split"><div class="card"><div class="cardInner"><div class="resultHeader"><h2>Queue</h2> <div class="row" style="margin:0"><button class="ghost warn">Cancel Selected</button> <button class="ghost">Refresh</button></div></div> <div class="previewBox"><!></div> <!></div></div> <div class="card"><div class="cardInner"><div class="resultHeader"><h2>History</h2> <div class="row" style="margin:0"><button class="ghost">Retry Selected</button> <button class="ghost">Refresh</button></div></div> <div class="resultScroll" style="max-height:520px"><table><thead><tr><th>Action</th><th>Status</th><th>Source</th><th>Target</th><th>Finished</th></tr></thead><tbody><!></tbody></table></div></div></div></div></section>`);
   function QueueTabPane($$anchor, $$props) {
@@ -10344,10 +10684,10 @@ ${component_stack}
         append($$anchor2, text_2);
       };
       var alternate = ($$anchor2) => {
-        var fragment = root_36();
+        var fragment = root_312();
         var node_1 = first_child(fragment);
         each(node_1, 1, () => get2(runningTasks), index, ($$anchor3, task) => {
-          var div_7 = root_44();
+          var div_7 = root_43();
           var div_8 = sibling(child(div_7), 2);
           var text_3 = child(div_8);
           var text_4 = sibling(text_3, 2, true);
@@ -10406,7 +10746,7 @@ ${component_stack}
     var node_7 = sibling(div_5, 2);
     {
       var consequent_2 = ($$anchor2) => {
-        var div_12 = root_65();
+        var div_12 = root_64();
         var text_7 = child(div_12, true);
         reset(div_12);
         template_effect(() => set_text(text_7, get2(resultText)));
@@ -10483,7 +10823,7 @@ ${component_stack}
           var node_11 = sibling(div_20, 2);
           {
             var consequent_5 = ($$anchor4) => {
-              var div_21 = root_11();
+              var div_21 = root_115();
               html(
                 div_21,
                 () => (get2(item), untrack(() => renderMessageHtml(get2(item).message))),
@@ -10544,10 +10884,10 @@ ${component_stack}
   delegate(["click", "change"]);
 
   // _components/SearchTabPane.svelte
-  var root_115 = from_html(`<th class="clickable"> </th>`);
-  var root_210 = from_html(`<tr><td colspan="6" class="empty"> </td></tr>`);
-  var root_37 = from_html(`<tr><td colspan="6" class="empty">No results</td></tr>`);
-  var root_66 = from_html(`<button class="ghost iconBtn" title="Open containing directory externally">\u{1F5C1}</button>`);
+  var root_116 = from_html(`<th class="clickable"> </th>`);
+  var root_213 = from_html(`<tr><td colspan="6" class="empty"> </td></tr>`);
+  var root_313 = from_html(`<tr><td colspan="6" class="empty">No results</td></tr>`);
+  var root_65 = from_html(`<button class="ghost iconBtn" title="Open containing directory externally">\u{1F5C1}</button>`);
   var root_76 = from_html(`<span class="fdFile tooltipish" title="descendant files"> </span> <span class="fdDir tooltipish" title="descendant directories"> </span>`, 1);
   var root_85 = from_html(`<span class="fdFile">1 F</span>`);
   var root_56 = from_html(`<tr><td><span> </span></td><td><div class="nameCell"><span class="nameLabel cellEllipsis"> </span> <span class="rowActions"><button class="ghost iconBtn">\u29C9</button> <button class="ghost iconBtn" title="Rename">\u270E</button></span></div></td><td><span class="typeCell"><span class="cellEllipsis"> </span> <button class="ghost iconBtn"> </button> <!> <button class="ghost iconBtn" title="Open directory">\u21AA</button></span></td><td><!></td><td></td><td class="mono"></td></tr>`);
@@ -10881,7 +11221,7 @@ ${component_stack}
     var thead = child(table);
     var tr = child(thead);
     each(tr, 5, () => headers, index, ($$anchor2, header) => {
-      var th = root_115();
+      var th = root_116();
       var text_4 = child(th, true);
       reset(th);
       template_effect(
@@ -10902,7 +11242,7 @@ ${component_stack}
     var node = child(tbody);
     {
       var consequent = ($$anchor2) => {
-        var tr_1 = root_210();
+        var tr_1 = root_213();
         var td = child(tr_1);
         var text_5 = child(td, true);
         reset(td);
@@ -10911,7 +11251,7 @@ ${component_stack}
         append($$anchor2, tr_1);
       };
       var consequent_1 = ($$anchor2) => {
-        var tr_2 = root_37();
+        var tr_2 = root_313();
         append($$anchor2, tr_2);
       };
       var alternate_1 = ($$anchor2) => {
@@ -10946,7 +11286,7 @@ ${component_stack}
           var node_2 = sibling(button_6, 2);
           {
             var consequent_2 = ($$anchor4) => {
-              var button_7 = root_66();
+              var button_7 = root_65();
               delegated("click", button_7, (event2) => openExternalDirectory(get2(item).path || "", get2(item).isDir, event2));
               append($$anchor4, button_7);
             };
@@ -11081,537 +11421,6 @@ ${component_stack}
   }
   delegate(["keydown", "change", "click"]);
 
-  // _components/BackupTabPane.svelte
-  var root_116 = from_html(`<div class="previewBox mono" style="min-height:auto; margin-top:12px"> </div>`);
-  var root_211 = from_html(`<div class="previewBox mono" style="min-height:auto; margin-top:12px"> </div>`);
-  var root_45 = from_html(`<div> </div>`);
-  var root_38 = from_html(`<div class="previewBox mono" style="min-height:auto; margin-top:12px"></div>`);
-  var root_57 = from_html(`<div class="previewBox mono" style="min-height:auto; margin-top:12px"><div class="metricLabel"> </div> <div> </div></div>`);
-  var root_67 = from_html(`<div class="previewBox mono" style="min-height:auto; margin-top:12px"> </div>`);
-  var root_105 = from_html(`<div> </div>`);
-  var root_123 = from_html(`<div> </div>`);
-  var root_117 = from_html(`<div class="resultHeader" style="margin-top:16px"><h2>Exclude Sources</h2> <div class="mono" style="color:var(--muted)"> </div></div> <div class="previewBox mono"></div>`, 1);
-  var root_133 = from_html(`<tr><td colspan="4" class="empty">Estimating...</td></tr>`);
-  var root_143 = from_html(`<tr><td colspan="4" class="empty">No backup estimate rows</td></tr>`);
-  var root_163 = from_html(`<tr><td><span> </span></td><td></td><td></td><td><span class="cellEllipsis mono"> </span></td></tr>`);
-  var root13 = from_html(`<section id="tab-backup"><div class="card"><div class="cardInner"><div class="resultHeader"><h2>Backup</h2> <div class="row" style="margin:0"><button> </button> <button class="secondary"> </button></div></div> <div class="heroMeta"><div class="metric"><div class="metricLabel">Target</div><div class="metricValue mono"> </div></div> <div class="metric"><div class="metricLabel">Process User</div> <div class="metricValue mono"> </div></div> <div class="metric"><div class="metricLabel">Current Backup Size</div><div class="metricValue"></div></div> <div class="metric"><div class="metricLabel">Source Size</div><div class="metricValue"></div></div> <div class="metric"><div class="metricLabel">Estimated Increment</div><div class="metricValue"></div></div> <div class="metric"><div class="metricLabel">Estimate Time</div><div class="metricValue mono"> </div></div> <div class="metric"><div class="metricLabel">Last Estimate At</div><div class="metricValue mono"> </div></div> <div class="metric"><div class="metricLabel">Last Estimate Duration</div><div class="metricValue mono"> </div></div> <div class="metric"><div class="metricLabel">Last Successful Backup At</div><div class="metricValue mono"> </div></div> <div class="metric"><div class="metricLabel">Last Successful Duration</div><div class="metricValue mono"> </div></div> <div class="metric"><div class="metricLabel">Last Scheduled Attempt At</div><div class="metricValue mono"> </div></div></div> <!> <!> <!> <!> <!></div></div> <div class="split backupSplit" style="margin-top:16px"><div class="card"><div class="cardInner"><div class="resultHeader"><h2>Backup Sources</h2> <div class="mono" style="color:var(--muted)"> </div></div> <div class="previewBox mono"><!></div> <!></div></div> <div class="card"><div class="cardInner"><div class="resultHeader"><h2>Largest Items</h2> <div class="mono" style="color:var(--muted)"> </div></div> <div class="resultScroll" style="max-height:620px"><table><thead><tr><th style="width:12%">Kind</th><th style="width:16%">Size</th><th style="width:16%">Increment</th><th style="width:56%">Source</th></tr></thead><tbody><!></tbody></table></div></div></div></div></section>`);
-  function BackupTabPane($$anchor, $$props) {
-    push($$props, false);
-    const $activeTab = () => store_get(activeTab, "$activeTab", $$stores);
-    const [$$stores, $$cleanup] = setup_stores();
-    const estimateStatus = mutable_source();
-    const configStatus = mutable_source();
-    const backupStatus = mutable_source();
-    const currentBackupSize = mutable_source();
-    const backupError = mutable_source();
-    const backupErrorTitle = mutable_source();
-    const backupErrorPreview = mutable_source();
-    let estimate = mutable_source({});
-    let config = mutable_source({});
-    let loadingConfig = mutable_source(true);
-    let loading = mutable_source(false);
-    let running = mutable_source(false);
-    let error = mutable_source("");
-    let resultText = mutable_source("");
-    let estimateElapsedSeconds = mutable_source(0);
-    let estimateTimer = null;
-    let relativeNow = Date.now();
-    let relativeTimer = null;
-    function apiUrl(key2, fallback2) {
-      return jsApi_GEN_default[key2] || fallback2;
-    }
-    function toast(message) {
-      if (!message) return;
-      showToast(String(message));
-    }
-    async function getJSON(url, options = {}) {
-      const res = await fetch(url, options);
-      const text2 = await res.text();
-      if (!res.ok) {
-        throw new Error(text2 || "HTTP " + res.status);
-      }
-      return text2 ? JSON.parse(text2) : {};
-    }
-    async function refreshEstimate() {
-      set(loading, true);
-      set(estimateElapsedSeconds, 0);
-      const started = Date.now();
-      if (estimateTimer) window.clearInterval(estimateTimer);
-      estimateTimer = window.setInterval(
-        () => {
-          set(estimateElapsedSeconds, (Date.now() - started) / 1e3);
-        },
-        250
-      );
-      try {
-        const url = new URL(apiUrl("backupEstimate", "/api/backup/estimate"), window.location.origin);
-        url.searchParams.set("limit", "500");
-        set(estimate, await getJSON(url.toString()));
-        set(estimateElapsedSeconds, Number(get2(estimate)?.elapsedSeconds || (Date.now() - started) / 1e3));
-        if (get2(estimate)?.sources?.length || get2(estimate)?.target) {
-          set(config, {
-            sources: get2(estimate).sources || get2(config).sources || [],
-            target: get2(estimate).target || get2(config).target || "",
-            backupStatus: get2(estimate).backupStatus || get2(estimate).status || get2(config).backupStatus || get2(config).status || {}
-          });
-        }
-        set(error, "");
-      } catch (err) {
-        set(error, String(err?.message || err));
-      } finally {
-        if (estimateTimer) {
-          window.clearInterval(estimateTimer);
-          estimateTimer = null;
-        }
-        set(loading, false);
-      }
-    }
-    async function loadConfig() {
-      set(loadingConfig, true);
-      try {
-        set(config, await getJSON(apiUrl("backupConfig", "/api/backup/config")));
-        set(error, "");
-      } catch (err) {
-        set(error, String(err?.message || err));
-        set(config, {});
-      } finally {
-        set(loadingConfig, false);
-      }
-    }
-    async function runBackup() {
-      set(running, true);
-      set(resultText, "");
-      try {
-        const res = await getJSON(apiUrl("backupRun", "/api/backup/run"), { method: "POST" });
-        set(resultText, res?.message || "backup completed");
-        toast(get2(resultText));
-        await loadConfig();
-        await refreshEstimate();
-      } catch (err) {
-        set(resultText, String(err?.message || err));
-        toast(get2(resultText));
-      } finally {
-        set(running, false);
-      }
-    }
-    function rowClass(entry) {
-      if (!entry?.existsInTarget) return "pill pillFile";
-      if (entry?.incrementBytes > 0) return "pill";
-      return "pill pillDir";
-    }
-    function agoSuffix(value) {
-      if (!value) return "";
-      const date = new Date(value);
-      const time = date.getTime();
-      if (!Number.isFinite(time)) return "";
-      const totalMinutes = Math.max(0, Math.floor((relativeNow - time) / 6e4));
-      const days = Math.floor(totalMinutes / 1440);
-      const hours = Math.floor(totalMinutes % 1440 / 60);
-      const minutes = totalMinutes % 60;
-      const parts = [];
-      if (days) parts.push(`${days} day${days === 1 ? "" : "s"}`);
-      if (hours) parts.push(`${hours} hour${hours === 1 ? "" : "s"}`);
-      if (minutes) parts.push(`${minutes} minute${minutes === 1 ? "" : "s"}`);
-      if (!parts.length) return "";
-      return ` (${parts.join(" ")} ago)`;
-    }
-    function formatTimestamp(value) {
-      if (!value) return "-";
-      const date = new Date(value);
-      const time = date.getTime();
-      if (!Number.isFinite(time)) return value;
-      const pad = (item) => String(item).padStart(2, "0");
-      return [
-        date.getFullYear(),
-        pad(date.getMonth() + 1),
-        pad(date.getDate())
-      ].join("-") + " " + [
-        pad(date.getHours()),
-        pad(date.getMinutes()),
-        pad(date.getSeconds())
-      ].join(":");
-    }
-    onMount(() => {
-      loadConfig();
-      relativeTimer = window.setInterval(
-        () => {
-          relativeNow = Date.now();
-        },
-        6e4
-      );
-    });
-    onDestroy(() => {
-      if (estimateTimer) window.clearInterval(estimateTimer);
-      if (relativeTimer) window.clearInterval(relativeTimer);
-    });
-    legacy_pre_effect(() => get2(estimate), () => {
-      set(estimateStatus, get2(estimate)?.backupStatus || get2(estimate)?.status || {});
-    });
-    legacy_pre_effect(() => get2(config), () => {
-      set(configStatus, get2(config)?.backupStatus || get2(config)?.status || {});
-    });
-    legacy_pre_effect(() => (get2(estimateStatus), get2(configStatus)), () => {
-      set(backupStatus, Object.keys(get2(estimateStatus)).length ? get2(estimateStatus) : get2(configStatus));
-    });
-    legacy_pre_effect(() => (get2(estimate), get2(backupStatus)), () => {
-      set(currentBackupSize, get2(estimate)?.currentBackupSize ?? get2(backupStatus)?.currentBackupSize ?? 0);
-    });
-    legacy_pre_effect(() => get2(backupStatus), () => {
-      set(backupError, get2(backupStatus)?.lastScheduledBackupError || get2(backupStatus)?.lastBackupError || "");
-    });
-    legacy_pre_effect(() => get2(backupStatus), () => {
-      set(backupErrorTitle, get2(backupStatus)?.lastScheduledBackupError ? "Last Scheduled Failure" : "Last Backup Failure");
-    });
-    legacy_pre_effect(() => get2(backupError), () => {
-      set(backupErrorPreview, get2(backupError).length > 1200 ? get2(backupError).slice(0, 1200) + "\n..." : get2(backupError));
-    });
-    legacy_pre_effect_reset();
-    init();
-    var section = root13();
-    let classes;
-    var div = child(section);
-    var div_1 = child(div);
-    var div_2 = child(div_1);
-    var div_3 = sibling(child(div_2), 2);
-    var button = child(div_3);
-    var text_1 = child(button, true);
-    reset(button);
-    var button_1 = sibling(button, 2);
-    var text_2 = child(button_1, true);
-    reset(button_1);
-    reset(div_3);
-    reset(div_2);
-    var div_4 = sibling(div_2, 2);
-    var div_5 = child(div_4);
-    var div_6 = sibling(child(div_5));
-    var text_3 = child(div_6, true);
-    reset(div_6);
-    reset(div_5);
-    var div_7 = sibling(div_5, 2);
-    var div_8 = sibling(child(div_7), 2);
-    var text_4 = child(div_8);
-    reset(div_8);
-    reset(div_7);
-    var div_9 = sibling(div_7, 2);
-    var div_10 = sibling(child(div_9));
-    html(
-      div_10,
-      () => (deep_read_state(formatBytesHtml), get2(currentBackupSize), untrack(() => formatBytesHtml(get2(currentBackupSize) || 0))),
-      true
-    );
-    reset(div_10);
-    reset(div_9);
-    var div_11 = sibling(div_9, 2);
-    var div_12 = sibling(child(div_11));
-    html(
-      div_12,
-      () => (deep_read_state(formatBytesHtml), get2(estimate), untrack(() => formatBytesHtml(get2(estimate)?.sourceSize || 0))),
-      true
-    );
-    reset(div_12);
-    reset(div_11);
-    var div_13 = sibling(div_11, 2);
-    var div_14 = sibling(child(div_13));
-    html(
-      div_14,
-      () => (deep_read_state(formatBytesHtml), get2(estimate), untrack(() => formatBytesHtml(get2(estimate)?.estimatedIncrement || 0))),
-      true
-    );
-    reset(div_14);
-    reset(div_13);
-    var div_15 = sibling(div_13, 2);
-    var div_16 = sibling(child(div_15));
-    var text_5 = child(div_16, true);
-    reset(div_16);
-    reset(div_15);
-    var div_17 = sibling(div_15, 2);
-    var div_18 = sibling(child(div_17));
-    var text_6 = child(div_18, true);
-    reset(div_18);
-    reset(div_17);
-    var div_19 = sibling(div_17, 2);
-    var div_20 = sibling(child(div_19));
-    var text_7 = child(div_20, true);
-    reset(div_20);
-    reset(div_19);
-    var div_21 = sibling(div_19, 2);
-    var div_22 = sibling(child(div_21));
-    var text_8 = child(div_22, true);
-    reset(div_22);
-    reset(div_21);
-    var div_23 = sibling(div_21, 2);
-    var div_24 = sibling(child(div_23));
-    var text_9 = child(div_24, true);
-    reset(div_24);
-    reset(div_23);
-    var div_25 = sibling(div_23, 2);
-    var div_26 = sibling(child(div_25));
-    var text_10 = child(div_26, true);
-    reset(div_26);
-    reset(div_25);
-    reset(div_4);
-    var node = sibling(div_4, 2);
-    {
-      var consequent = ($$anchor2) => {
-        var div_27 = root_116();
-        var text_11 = child(div_27, true);
-        reset(div_27);
-        template_effect(() => set_text(text_11, (get2(config), untrack(() => get2(config).runtime.rootHint))));
-        append($$anchor2, div_27);
-      };
-      if_block(node, ($$render) => {
-        if (get2(config), untrack(() => get2(config)?.runtime?.rootHint)) $$render(consequent);
-      });
-    }
-    var node_1 = sibling(node, 2);
-    {
-      var consequent_1 = ($$anchor2) => {
-        var div_28 = root_211();
-        var text_12 = child(div_28, true);
-        reset(div_28);
-        template_effect(() => set_text(text_12, get2(error)));
-        append($$anchor2, div_28);
-      };
-      if_block(node_1, ($$render) => {
-        if (get2(error)) $$render(consequent_1);
-      });
-    }
-    var node_2 = sibling(node_1, 2);
-    {
-      var consequent_2 = ($$anchor2) => {
-        var div_29 = root_38();
-        each(
-          div_29,
-          5,
-          () => (get2(estimate), get2(config), untrack(() => get2(estimate)?.warnings?.length ? get2(estimate).warnings : get2(config).warnings)),
-          index,
-          ($$anchor3, warning) => {
-            var div_30 = root_45();
-            var text_13 = child(div_30, true);
-            reset(div_30);
-            template_effect(() => set_text(text_13, get2(warning)));
-            append($$anchor3, div_30);
-          }
-        );
-        reset(div_29);
-        append($$anchor2, div_29);
-      };
-      if_block(node_2, ($$render) => {
-        if (get2(estimate), get2(config), untrack(() => get2(estimate)?.warnings?.length || get2(config)?.warnings?.length)) $$render(consequent_2);
-      });
-    }
-    var node_3 = sibling(node_2, 2);
-    {
-      var consequent_3 = ($$anchor2) => {
-        var div_31 = root_57();
-        var div_32 = child(div_31);
-        var text_14 = child(div_32, true);
-        reset(div_32);
-        var div_33 = sibling(div_32, 2);
-        var text_15 = child(div_33, true);
-        reset(div_33);
-        reset(div_31);
-        template_effect(() => {
-          set_text(text_14, get2(backupErrorTitle));
-          set_text(text_15, get2(backupErrorPreview));
-        });
-        append($$anchor2, div_31);
-      };
-      if_block(node_3, ($$render) => {
-        if (get2(backupErrorPreview)) $$render(consequent_3);
-      });
-    }
-    var node_4 = sibling(node_3, 2);
-    {
-      var consequent_4 = ($$anchor2) => {
-        var div_34 = root_67();
-        var text_16 = child(div_34, true);
-        reset(div_34);
-        template_effect(() => set_text(text_16, get2(resultText)));
-        append($$anchor2, div_34);
-      };
-      if_block(node_4, ($$render) => {
-        if (get2(resultText)) $$render(consequent_4);
-      });
-    }
-    reset(div_1);
-    reset(div);
-    var div_35 = sibling(div, 2);
-    var div_36 = child(div_35);
-    var div_37 = child(div_36);
-    var div_38 = child(div_37);
-    var div_39 = sibling(child(div_38), 2);
-    var text_17 = child(div_39);
-    reset(div_39);
-    reset(div_38);
-    var div_40 = sibling(div_38, 2);
-    var node_5 = child(div_40);
-    {
-      var consequent_5 = ($$anchor2) => {
-        var text_18 = text("Loading backup config...");
-        append($$anchor2, text_18);
-      };
-      var consequent_6 = ($$anchor2) => {
-        var text_19 = text("BACKUP_SOURCES is empty.");
-        append($$anchor2, text_19);
-      };
-      var alternate = ($$anchor2) => {
-        var fragment = comment();
-        var node_6 = first_child(fragment);
-        each(node_6, 1, () => (get2(config), untrack(() => get2(config).sources)), index, ($$anchor3, source2) => {
-          var div_41 = root_105();
-          var text_20 = child(div_41, true);
-          reset(div_41);
-          template_effect(() => set_text(text_20, get2(source2)));
-          append($$anchor3, div_41);
-        });
-        append($$anchor2, fragment);
-      };
-      if_block(node_5, ($$render) => {
-        if (get2(loadingConfig)) $$render(consequent_5);
-        else if (get2(config), untrack(() => !get2(config)?.sources?.length)) $$render(consequent_6, 1);
-        else $$render(alternate, -1);
-      });
-    }
-    reset(div_40);
-    var node_7 = sibling(div_40, 2);
-    {
-      var consequent_7 = ($$anchor2) => {
-        var fragment_1 = root_117();
-        var div_42 = first_child(fragment_1);
-        var div_43 = sibling(child(div_42), 2);
-        var text_21 = child(div_43);
-        reset(div_43);
-        reset(div_42);
-        var div_44 = sibling(div_42, 2);
-        each(div_44, 5, () => (get2(config), untrack(() => get2(config).excludes)), index, ($$anchor3, exclude) => {
-          var div_45 = root_123();
-          var text_22 = child(div_45, true);
-          reset(div_45);
-          template_effect(() => set_text(text_22, get2(exclude)));
-          append($$anchor3, div_45);
-        });
-        reset(div_44);
-        template_effect(() => set_text(text_21, `${(get2(config), untrack(() => get2(config).excludes.length)) ?? ""} lines`));
-        append($$anchor2, fragment_1);
-      };
-      if_block(node_7, ($$render) => {
-        if (get2(config), untrack(() => get2(config)?.excludes?.length)) $$render(consequent_7);
-      });
-    }
-    reset(div_37);
-    reset(div_36);
-    var div_46 = sibling(div_36, 2);
-    var div_47 = child(div_46);
-    var div_48 = child(div_47);
-    var div_49 = sibling(child(div_48), 2);
-    var text_23 = child(div_49);
-    reset(div_49);
-    reset(div_48);
-    var div_50 = sibling(div_48, 2);
-    var table = child(div_50);
-    var tbody = sibling(child(table));
-    var node_8 = child(tbody);
-    {
-      var consequent_8 = ($$anchor2) => {
-        var tr = root_133();
-        append($$anchor2, tr);
-      };
-      var consequent_9 = ($$anchor2) => {
-        var tr_1 = root_143();
-        append($$anchor2, tr_1);
-      };
-      var alternate_1 = ($$anchor2) => {
-        var fragment_2 = comment();
-        var node_9 = first_child(fragment_2);
-        each(node_9, 1, () => (get2(estimate), untrack(() => get2(estimate).entries)), index, ($$anchor3, entry) => {
-          var tr_2 = root_163();
-          var td = child(tr_2);
-          var span = child(td);
-          var text_24 = child(span, true);
-          reset(span);
-          reset(td);
-          var td_1 = sibling(td);
-          html(
-            td_1,
-            () => (deep_read_state(formatBytesHtml), get2(entry), untrack(() => formatBytesHtml(get2(entry).size || 0))),
-            true
-          );
-          reset(td_1);
-          var td_2 = sibling(td_1);
-          html(
-            td_2,
-            () => (deep_read_state(formatBytesHtml), get2(entry), untrack(() => formatBytesHtml(get2(entry).incrementBytes || 0))),
-            true
-          );
-          reset(td_2);
-          var td_3 = sibling(td_2);
-          var span_1 = child(td_3);
-          var text_25 = child(span_1, true);
-          reset(span_1);
-          reset(td_3);
-          reset(tr_2);
-          template_effect(
-            ($0) => {
-              set_class(span, 1, $0);
-              set_text(text_24, (get2(entry), untrack(() => get2(entry).kind || "")));
-              set_attribute2(span_1, "title", (get2(entry), untrack(() => get2(entry).path || "")));
-              set_text(text_25, (get2(entry), untrack(() => get2(entry).path || "")));
-            },
-            [
-              () => clsx2((get2(entry), untrack(() => rowClass(get2(entry)))))
-            ]
-          );
-          append($$anchor3, tr_2);
-        });
-        append($$anchor2, fragment_2);
-      };
-      if_block(node_8, ($$render) => {
-        if (get2(loading)) $$render(consequent_8);
-        else if (get2(estimate), untrack(() => !get2(estimate)?.entries?.length)) $$render(consequent_9, 1);
-        else $$render(alternate_1, -1);
-      });
-    }
-    reset(tbody);
-    reset(table);
-    reset(div_50);
-    reset(div_47);
-    reset(div_46);
-    reset(div_35);
-    reset(section);
-    template_effect(
-      ($0, $1, $2, $3) => {
-        classes = set_class(section, 1, "tabPane", null, classes, { active: $activeTab() === "backup" });
-        button.disabled = (get2(loading), get2(running), get2(loadingConfig), get2(config), untrack(() => get2(loading) || get2(running) || get2(loadingConfig) || !get2(config)?.sources?.length));
-        set_text(text_1, get2(loading) ? "Estimating..." : "Estimate");
-        button_1.disabled = (get2(running), get2(loading), get2(loadingConfig), get2(config), untrack(() => get2(running) || get2(loading) || get2(loadingConfig) || !get2(config)?.sources?.length));
-        set_text(text_2, get2(running) ? "Backing up..." : "Run Backup");
-        set_text(text_3, (get2(estimate), get2(config), untrack(() => get2(estimate)?.target || get2(config)?.target || "-")));
-        set_text(text_4, `${(get2(config), untrack(() => get2(config)?.runtime?.user || "-")) ?? ""}${(get2(config), untrack(() => get2(config)?.runtime?.isRoot ? " root" : get2(config)?.runtime?.sudoHelper ? " sudo-helper" : " non-root")) ?? ""}`);
-        set_text(text_5, $0);
-        set_text(text_6, $1);
-        set_text(text_7, (get2(backupStatus), untrack(() => get2(backupStatus)?.lastEstimateDuration || "-")));
-        set_text(text_8, $2);
-        set_text(text_9, (get2(backupStatus), untrack(() => get2(backupStatus)?.lastBackupDuration || "-")));
-        set_text(text_10, $3);
-        set_text(text_17, `${(get2(config), untrack(() => get2(config)?.sources?.length || 0)) ?? ""} lines`);
-        set_text(text_23, `${(get2(estimate), untrack(() => get2(estimate)?.entries?.length || 0)) ?? ""}${(get2(estimate), untrack(() => get2(estimate)?.truncated ? ` / ${get2(estimate).entryCount || 0}` : "")) ?? ""} rows`);
-      },
-      [
-        () => (get2(loading), get2(estimateElapsedSeconds), get2(estimate), untrack(() => get2(loading) ? get2(estimateElapsedSeconds).toFixed(1) + "s" : get2(estimate)?.elapsed || "-")),
-        () => (get2(backupStatus), untrack(() => get2(backupStatus)?.lastEstimateAt ? formatTimestamp(get2(backupStatus).lastEstimateAt) + agoSuffix(get2(backupStatus).lastEstimateAt) : "-")),
-        () => (get2(backupStatus), untrack(() => get2(backupStatus)?.lastBackupAt ? formatTimestamp(get2(backupStatus).lastBackupAt) + agoSuffix(get2(backupStatus).lastBackupAt) : "-")),
-        () => (get2(backupStatus), untrack(() => get2(backupStatus)?.lastScheduledBackupAt ? formatTimestamp(get2(backupStatus).lastScheduledBackupAt) + agoSuffix(get2(backupStatus).lastScheduledBackupAt) : "-"))
-      ]
-    );
-    delegated("click", button, refreshEstimate);
-    delegated("click", button_1, runBackup);
-    append($$anchor, section);
-    pop();
-    $$cleanup();
-  }
-  delegate(["click"]);
-
   // _components/TabPanes.svelte
   function TabPanes($$anchor) {
     var fragment = comment();
@@ -11641,9 +11450,6 @@ ${component_stack}
         var consequent_6 = ($$anchor3) => {
           QueueTabPane($$anchor3, {});
         };
-        var consequent_7 = ($$anchor3) => {
-          BackupTabPane($$anchor3, {});
-        };
         if_block(node_1, ($$render) => {
           if (get2(tab).id === "browse") $$render(consequent);
           else if (get2(tab).id === "indexer") $$render(consequent_1, 1);
@@ -11652,7 +11458,6 @@ ${component_stack}
           else if (get2(tab).id === "manage") $$render(consequent_4, 4);
           else if (get2(tab).id === "search") $$render(consequent_5, 5);
           else if (get2(tab).id === "queue") $$render(consequent_6, 6);
-          else if (get2(tab).id === "backup") $$render(consequent_7, 7);
         });
       }
       append($$anchor2, fragment_1);
@@ -11690,7 +11495,7 @@ ${component_stack}
   }
 
   // _components/ManageModal.svelte
-  var root14 = from_html(`<div id="manageModal"><div class="modalCard"><div class="modalHeader"><div><h2 id="manageModalTitle"> </h2> <div id="manageModalSubtitle" class="mono" style="color:var(--muted); margin-top:4px"> </div></div> <button class="ghost">Cancel</button></div> <div class="modalBody"><div id="manageModalBody" class="previewList"></div></div> <div class="modalFooter"><div class="mono" style="color:var(--muted)">This will run immediately after confirmation.</div> <div class="row" style="margin:0"><button class="ghost">Cancel</button> <button id="manageConfirmBtn">OK</button></div></div></div></div>`);
+  var root13 = from_html(`<div id="manageModal"><div class="modalCard"><div class="modalHeader"><div><h2 id="manageModalTitle"> </h2> <div id="manageModalSubtitle" class="mono" style="color:var(--muted); margin-top:4px"> </div></div> <button class="ghost">Cancel</button></div> <div class="modalBody"><div id="manageModalBody" class="previewList"></div></div> <div class="modalFooter"><div class="mono" style="color:var(--muted)">This will run immediately after confirmation.</div> <div class="row" style="margin:0"><button class="ghost">Cancel</button> <button id="manageConfirmBtn">OK</button></div></div></div></div>`);
   function ManageModal($$anchor, $$props) {
     push($$props, false);
     const $manageModal = () => store_get(manageModal, "$manageModal", $$stores);
@@ -11702,7 +11507,7 @@ ${component_stack}
       return () => cleanup();
     });
     init();
-    var div = root14();
+    var div = root13();
     let classes;
     var div_1 = child(div);
     var div_2 = child(div_1);
@@ -11746,9 +11551,9 @@ ${component_stack}
   delegate(["click"]);
 
   // _components/AppShell.svelte
-  var root15 = from_html(`<div id="toastWrap" class="toastWrap"></div> <div class="wrap"><!> <!></div> <!>`, 1);
+  var root14 = from_html(`<div id="toastWrap" class="toastWrap"></div> <div class="wrap"><!> <!></div> <!>`, 1);
   function AppShell($$anchor) {
-    var fragment = root15();
+    var fragment = root14();
     var div = sibling(first_child(fragment), 2);
     var node = child(div);
     TabBar(node, {});
@@ -11847,7 +11652,7 @@ ${component_stack}
     const expanded = state2.expanded.has(path);
     const children = state2.loaded.get(path) || [];
     const active = state2.selectedPath === path;
-    const maxRootBytes = (state2.roots || []).reduce((mx, root16) => Math.max(mx, Number(root16.size || 0)), 0);
+    const maxRootBytes = (state2.roots || []).reduce((mx, root15) => Math.max(mx, Number(root15.size || 0)), 0);
     const rootPct = depth === 0 && maxRootBytes > 0 ? Number(item.size || 0) / maxRootBytes * 100 : 0;
     return '<div class="treeNode"><div class="treeRow' + (active ? " active" : "") + `" onclick="selectNode('` + encodeURIComponent(path) + `')"><span class="treeIndent" style="width:` + depth * 14 + `px"></span><span class="twisty" onclick="event.stopPropagation(); toggleNode('` + encodeURIComponent(path) + `')">` + (expanded ? "\u25BE" : "\u25B8") + '</span><span class="treeName">' + escapeHtml2(item.base) + '</span><span class="treeMeta">' + (item.isDir ? fdCountsHtml(item) + " \u2022 " : "") + formatBytesHtml(item.size || 0) + "</span></div>" + (depth === 0 ? '<div class="progressBar" style="margin:4px 0 6px 28px; height:8px"><div class="progressFill" style="width:' + rootPct.toFixed(2) + '%"></div></div>' : "") + (expanded ? '<div class="children">' + children.map((child2) => renderTreeNode(child2, depth + 1, state2)).join("") + "</div>" : "") + "</div>";
   }
@@ -12068,11 +11873,11 @@ ${component_stack}
   function buildStatusView(status) {
     const s = status || {};
     const allRoots = (s.mounts || []).flatMap((m) => m.roots || []);
-    const pct = allRoots.length ? allRoots.reduce((acc, root16) => acc + Number(root16.progressPct || 0), 0) / allRoots.length : Number(s.progressPct || 0);
+    const pct = allRoots.length ? allRoots.reduce((acc, root15) => acc + Number(root15.progressPct || 0), 0) / allRoots.length : Number(s.progressPct || 0);
     const progressMeta = "resumed=" + Boolean(s.resumed) + "  workers=" + (s.activeWorkers || 0) + "/" + (s.workerCount || 0) + "  roots=" + (s.estimatedRoots || 0) + "/" + (s.totalRoots || 0) + "\nestimated=" + formatBytes(s.totalBytes || 0) + "  processed=" + formatBytes(s.processedBytes || 0) + "  indexed=" + (s.indexed || 0) + "  files=" + (s.files || 0) + "  dirs=" + (s.directories || 0) + "\ncurrent=" + (s.currentPath || "");
     const treeHtml = (s.mounts || []).map(
       (mount2) => '<div class="mountCard"><div><strong>' + escapeHtml2(mount2.mountPoint || "(unknown)") + '</strong> <span class="mono">' + Number(mount2.progressPct || 0).toFixed(2) + '%</span></div><div class="progressBar" style="margin:6px 0 8px"><div class="progressFill" style="width:' + Number(mount2.progressPct || 0).toFixed(2) + '%"></div></div>' + (mount2.roots || []).map(
-        (root16) => '<div class="rootCard"><div><span class="pill">' + escapeHtml2(root16.kind) + "</span>" + escapeHtml2(root16.path) + '</div><div class="mono" style="color:var(--muted); margin-top:3px">' + formatBytesHtml(root16.processedBytes || 0) + " / " + formatBytesHtml(root16.totalBytes || 0) + '</div><div class="progressBar" style="margin-top:4px"><div class="progressFill" style="width:' + Number(root16.progressPct || 0).toFixed(2) + '%"></div></div></div>'
+        (root15) => '<div class="rootCard"><div><span class="pill">' + escapeHtml2(root15.kind) + "</span>" + escapeHtml2(root15.path) + '</div><div class="mono" style="color:var(--muted); margin-top:3px">' + formatBytesHtml(root15.processedBytes || 0) + " / " + formatBytesHtml(root15.totalBytes || 0) + '</div><div class="progressBar" style="margin-top:4px"><div class="progressFill" style="width:' + Number(root15.progressPct || 0).toFixed(2) + '%"></div></div></div>'
       ).join("") + "</div>"
     ).join("");
     return {
@@ -12201,15 +12006,15 @@ ${component_stack}
   // _helpers/managePaths.js
   function pathRootAndRelative(path, roots) {
     const cleanPath = String(path || "").trim();
-    const values = (roots || []).map((root16) => root16.path).filter(Boolean);
-    for (const root16 of values) {
-      if (cleanPath === root16) return { root: root16, rel: "" };
-      if (cleanPath.startsWith(root16 + "/")) return { root: root16, rel: cleanPath.slice(root16.length + 1) };
+    const values = (roots || []).map((root15) => root15.path).filter(Boolean);
+    for (const root15 of values) {
+      if (cleanPath === root15) return { root: root15, rel: "" };
+      if (cleanPath.startsWith(root15 + "/")) return { root: root15, rel: cleanPath.slice(root15.length + 1) };
     }
     return { root: values[0] || "", rel: cleanPath };
   }
-  function buildManagePath(root16, rel) {
-    const cleanRoot = String(root16 || "").trim().replace(/\/+$/, "");
+  function buildManagePath(root15, rel) {
+    const cleanRoot = String(root15 || "").trim().replace(/\/+$/, "");
     const cleanRel = String(rel || "").trim().replace(/^\/+/, "");
     if (!cleanRoot) return cleanRel;
     if (!cleanRel) return cleanRoot;
@@ -12366,9 +12171,9 @@ ${component_stack}
   }
   function buildPriorityRootOptions(roots, selectedValues, escapeHtml3) {
     const current = new Set(selectedValues || []);
-    const values = (roots || []).map((root16) => root16.path).filter(Boolean);
+    const values = (roots || []).map((root15) => root15.path).filter(Boolean);
     return {
-      html: values.map((root16) => '<option value="' + escapeHtml3(root16) + '">' + escapeHtml3(root16) + "</option>").join(""),
+      html: values.map((root15) => '<option value="' + escapeHtml3(root15) + '">' + escapeHtml3(root15) + "</option>").join(""),
       selected: current
     };
   }
@@ -12383,7 +12188,7 @@ ${component_stack}
     if (!(roots || []).length) {
       return '<div class="empty">No configured roots</div>';
     }
-    return roots.map((root16) => renderTreeNode2(root16, 0, state2)).join("");
+    return roots.map((root15) => renderTreeNode2(root15, 0, state2)).join("");
   }
   function relativeTimeButtonText(enabled) {
     return "Relative Time: " + (enabled ? "On" : "Off");
@@ -13006,9 +12811,9 @@ ${component_stack}
       manageSubtitleRoot: "subtitleRoot",
       manageSubtitlePath: "subtitlePath"
     };
-    const root16 = (formState?.[keyMap[rootID]] ?? doc2.getElementById(rootID)?.value) || "";
+    const root15 = (formState?.[keyMap[rootID]] ?? doc2.getElementById(rootID)?.value) || "";
     const rel = (formState?.[keyMap[pathID]] ?? doc2.getElementById(pathID)?.value) || "";
-    return buildManagePathValue(root16, rel);
+    return buildManagePathValue(root15, rel);
   }
   function prefillFromPath(ctx) {
     const { kind, fullPath, state: state2, roots, managePathSelection: managePathSelection2, applyPathSelection: applyPathSelection2, renderManageSelectedSource, syncManageRenamePath, populateManageCategorySubdir, syncManageFormState, doc: doc2 } = ctx;
