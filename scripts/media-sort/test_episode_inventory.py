@@ -7,6 +7,30 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_jujutsu_third_season_local_and_absolute_overlap(self):
+        scope = Path("Jujutsu Kaisen S03 2026 [3-4,7,11of12Ew0]=dup1.55GB=check")
+        peer = Path("Jujutsu Kaisen S03 2026 [12Ew0]")
+        files = [peer / f"[ASW] Jujutsu Kaisen - {n} (480p) [BEFB8139].mkv" for n in range(48, 60)]
+        staged = [scope / "[EMBER] Jujutsu Kaisen S3 - 03.mkv"]
+        row = inspect_season(scope, staged, [], [peer], [], 0, video_reader=lambda _: files)
+        self.assertEqual(row["coverage"]["repeated"], [3])
+        self.assertEqual(row["coverage"]["unseen"], [])
+        for n in (47, 60):
+            bad = [peer / f"Jujutsu Kaisen - {n}.mkv"]
+            self.assertNotIn("coverage", inspect_season(scope, staged, [], [peer], [], 0, video_reader=lambda _: bad))
+
+    def test_magia_original_and_fractional_special_are_not_s02_episodes(self):
+        scope = Path("Magia Record S02 [8of_w0]")
+        peer = Path("Magia Record S02 Puella Magi Madoka Magica Side Story 2021 [8Ew0]")
+        original = Path("Magia Record, Puella Magi Madoka Magica, Magia Record: Mahou Shoujo Madoka Magica Gaiden [13Ew0]")
+        special = scope / "[SubsPlease] Magia Record S2 - 07.5 (540p) [7D0923F9].mkv"
+        staged = [scope / "Magia Record S2 - 07.mkv", special]
+        row = inspect_season(scope, staged, [], [original, peer], [], 0,
+                             video_reader=lambda p: [p / "[ASW] Magia Record S2 - 08.mkv"])
+        self.assertEqual(row["others"], [str(peer)])
+        self.assertEqual(row["coverage"]["unassigned"], [str(special)])
+        self.assertEqual(row["coverage"]["unseen"], list(range(1, 7)))
+
     def test_iruma_second_season_creditless_extras_do_not_hide_coverage(self):
         scope = Path("Mairimashita! Iruma-kun S02 [21of_w0]")
         other = Path("Mairimashita! Iruma-kun S02, Welcome to Demon School! Iruma-kun [21Ew0]")

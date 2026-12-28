@@ -63,6 +63,10 @@ def season_identity(title, season):
     if season == 2 and "jujutsukaisen" in aliases:
         ranges.append((25, 47, 2, 24))
         totals.add(23)
+    # https://jujutsukaisen.jp/news/20260109_07.php
+    if season == 3 and "jujutsukaisen" in aliases:
+        ranges.append((48, 59, 3, 47))
+        totals.add(12)
     if season is None and norm(title) in NAMED_TOTALS:
         totals.add(NAMED_TOTALS[norm(title)])
         if norm(title) in HIGURASHI_GOU:
@@ -478,6 +482,7 @@ def indexed_folders(keys):
 
 
 VERIFIED_FIRST_SEASONS = {
+    "magiarecordpuellamagimadokamagicamagiarecordmahoushoujomadokamagicagaiden",
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=24809
     "tanteiwamoushindeiruthedetectiveisalreadydead",
     "seihantainakimitobokuyouandiarepolaropposites",
@@ -496,6 +501,8 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://anime.magireco.com/story/ lists a separate special between 7 and 8.
+    (2, 8, {"magiarecord"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=24505
     (2, 21, {"mairimashitairumakun", "welcometodemonschoolirumakun"}),
     # https://bisquedoll-anime.com/story/

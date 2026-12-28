@@ -55,6 +55,8 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
             # A seasonless release in S02 or a fractional special cannot fill a TV gap.
             if ((season == 2 and "lovelivesuperstar" in aliases and re.fullmatch(
                     r"\[SubsPlease\] Love Live! Superstar!! - \d{2} \(\d{3,4}p\) \[[A-F0-9]{8}\]", file.stem))
+                    or (season == 2 and "magiarecord" in aliases and re.fullmatch(
+                    r"\[SubsPlease\] Magia Record S2 - 07\.5 \(\d{3,4}p\) \[[A-F0-9]{8}\]", file.stem))
                     or (season == 1 and "senyokunosigrdrifa" in aliases and re.fullmatch(
                     r"\[SubsPlease\] Senyoku no Sigrdrifa - 08\.5 \(\d{3,4}p\) \[[A-F0-9]{8}\]", file.stem))):
                 unassigned.append(str(file))
