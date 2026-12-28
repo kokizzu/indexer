@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -36,6 +37,16 @@ def main() -> None:
         assert args[args.index("-map") + 1] == "0:2", args
         assert args[-3:] == ["-f", "srt", "pipe:1"], args
         assert "story and you know" not in json_text(result), result
+        # Matching duration, byte count and cue count do not prove identical subtitles.
+        with patch.object(
+            MODULE.subprocess,
+            "run",
+            return_value=SimpleNamespace(returncode=0, stdout=english.replace(b"story", b"truth"), stderr=b""),
+        ):
+            revision = MODULE.inspect_embedded_subtitle(media, 2)
+        assert revision["cue_count"] == result["cue_count"]
+        assert revision["subtitle_bytes"] == result["subtitle_bytes"]
+        assert revision["srt_sha256"] != result["srt_sha256"]
 
         french = (
             "1\n00:00:01,000 --> 00:00:02,000\n"
@@ -103,6 +114,7 @@ def main() -> None:
         assert result == 0
         response = json.loads(output.getvalue())
         assert response["path"] == str(media)
+        assert response["srt_sha256"] == hashlib.sha256(english).hexdigest()
         assert calls["preflight"] == ([media], False)
         assert calls["pin_paths"] == [media] and calls["rechecked"] is True
         assert str(run.call_args.args[0][run.call_args.args[0].index("-i") + 1]).startswith(

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -49,6 +50,8 @@ def inspect_embedded_subtitle(
         "size": path.stat().st_size,
         "stream_index": stream_index,
         "subtitle_bytes": len(result.stdout),
+        # Compare the rendered SRT, not the original styling or video edition.
+        "srt_sha256": hashlib.sha256(result.stdout).hexdigest(),
         "cue_count": len(TIMESTAMP.findall(text)),
         "english_signal": verify_english_srt_text(text),
     }
