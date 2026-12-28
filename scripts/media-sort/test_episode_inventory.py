@@ -7,6 +7,27 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_nested_first_season_alias_is_evidence_only(self):
+        scope = Path("Recommendations from Iwamoto-Senpai S01 [3-10of_w0]")
+        alias = "Iwamoto-senpai no Suisen"
+        peer = Path(f"{alias}, Recommendations from Iwamoto-Senpai S01 2025 [12Ew0]")
+        staged = [scope / "Recommendations.from.Iwamoto-Senpai.S01E10.mkv"]
+        direct = peer / f"[SubsPlease] {alias} - 09 (480p) [5B65BC42].mkv"
+
+        def inspect(folder):
+            child = peer / folder / f"[SubsPlease] {alias} - 10 (480p) [8E8E9D2E].mkv"
+            return inspect_season(scope, staged, [], [peer], [], 0, explain=True,
+                                  video_reader=lambda _: [direct, child])
+
+        row = inspect(f"{alias} [12of_w0]")
+        self.assertEqual(row["state"], "overlap")
+        self.assertEqual(row["coverage"]["folders"][str(peer)], [9, 10])
+        self.assertEqual(row["coverage"]["repeated"], [10])
+        self.assertNotIn("missing", row)
+        for folder in ("Other [12of_w0]", f"{alias} S02 [12of_w0]", f"{alias} [12of_w0]/Extras"):
+            with self.subTest(folder=folder):
+                self.assertEqual(inspect(folder)["review"]["unreadable"], [str(peer)])
+
     def test_batwheels_four_includes_released_tail_beyond_local_maximum(self):
         scope = Path("Batwheels S04 2026 [-2,5of_w0]=raw")
         files = [scope / f"Batwheels.S04E{n:02}.720p.HEVC.x265-MeGusta[EZTVx.to].mkv" for n in (1, 2, 5)]
@@ -40,6 +61,8 @@ class InventoryTest(unittest.TestCase):
 
     def test_overlap_coverage_does_not_depend_on_starting_alias(self):
         for name, alias, season, total in (
+            ("Hanaori-san", "Hanaori-san Still Wants To Fight In The Next Life", 1, 12),
+            ("Otome Kaijuu", "Kaiju Girl Caramelise", 1, 12),
             ("How Dare You", "Cheng He Titong", 2, 24),
             ("Flaming Dodgeball Girl Danko", "Honoo no Toukyuujo Dodge Danko", 1, 12),
             ("Nigetsuri", "Always a Catch", 1, 12),

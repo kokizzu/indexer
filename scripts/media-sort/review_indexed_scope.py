@@ -501,6 +501,13 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29083
+    (1, 12, {"iwamotosenpainosuisen", "recommendationsfromiwamotosenpai"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29117
+    (1, 12, {"hanaorisan", "hanaorisanwatenseishitemokenkagashitai",
+             "hanaorisanstillwantstofightinthenextlife"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29113
+    (1, 12, {"otomekaijuu", "otomekaijuucarameliser", "kaijugirlcaramelise"}),
     # https://wetv.vip/zh-cn/play/mjyhfmr32iyqzjz
     (6, 26, {"hitorinoshita", "hitorinoshitatheoutcast"}),
     # https://www.iqiyi.com/a_1lds0jasuwt.html

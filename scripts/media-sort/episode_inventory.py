@@ -28,7 +28,15 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
     unmatched = []
     for path in [scope, *map(Path, others)]:
         members = files if path == scope else video_reader(path)
-        if not members or any(file.parent != path for file in members):
+        # Only describe a direct peer's legacy first-season wrapper. Never
+        # infer episodes from its marker or authorize moves from this report.
+        nested = {file.parent for file in members if file.parent != path}
+        if nested and len(nested) == 1 and path != scope and season == 1 and total:
+            wrapper = next(iter(nested))
+            label = re.fullmatch(r"(.+) \[\d+of_w0\]", wrapper.name)
+            if wrapper.parent == path and label and norm(label[1]) in aliases:
+                nested.clear()
+        if not members or nested:
             if not explain:
                 return None
             unreadable.append(str(path))
