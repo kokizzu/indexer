@@ -8,10 +8,19 @@ from contextlib import closing
 from pathlib import Path
 
 from media_mount_guard import PinnedPaths
-from sort_finished_qbt_current import ANIME_FINAL, WESTERN_FINAL, QbtClient, REPO, format_episode_marker
+from sort_finished_qbt_current import (ANIME_FINAL, WESTERN_DOWNLOAD_ALIAS, WESTERN_FINAL,
+                                       QbtClient, REPO, format_episode_marker)
 
 
 LANES = ('_ws', '_ws2sort')
+STAGING = WESTERN_FINAL.parent / '_ws2sort'
+
+
+def claim_paths(root):
+    # Lexical aliases can add a hold, never redirect a filesystem operation.
+    yield root
+    if root.is_relative_to(STAGING):
+        yield WESTERN_DOWNLOAD_ALIAS / root.relative_to(STAGING)
 
 
 def identity(name):
@@ -167,6 +176,8 @@ def managed_paths(client, roots):
     for info in client.info():
         for field in ('content_path', 'save_path', 'download_path'):
             path = Path(info.get(field) or '')
+            if path.is_relative_to(WESTERN_DOWNLOAD_ALIAS) and STAGING in roots:
+                path = STAGING / path.relative_to(WESTERN_DOWNLOAD_ALIAS)
             if not path.is_absolute() or not any(path.is_relative_to(root) for root in roots):
                 continue
             if path in roots and field != 'content_path':
@@ -188,9 +199,10 @@ def annotate_indexer(rows, db):
         roots = [('source', row['source']), ('destination', row['destination'])]
         roots.extend(('alias', path) for path in row['aliases'])
         for role, root in roots:
-            trees[root].add((index, role))
-            for parent in Path(root).parents:
-                ancestors[str(parent)].add((index, role))
+            for candidate in claim_paths(Path(root)):
+                trees[str(candidate)].add((index, role))
+                for parent in candidate.parents:
+                    ancestors[str(parent)].add((index, role))
         for path in row.get('managed', ()):
             for role in {role for role, root in roots if
                          Path(path).is_relative_to(root) or Path(root).is_relative_to(path)}:

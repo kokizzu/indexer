@@ -9,7 +9,7 @@ from contextlib import ExitStack
 
 from media_mount_guard import PinnedPaths
 from season_pair import apply, consumers, digest, inventory, tree
-from western_merge_plan import ANIME_FINAL, WESTERN_FINAL, LANES, identity, related
+from western_merge_plan import ANIME_FINAL, WESTERN_FINAL, LANES, claim_paths, identity, related
 
 
 def release_extras(folder):
@@ -114,7 +114,7 @@ def main(action):
                             raise ValueError(f'alias needs review: {root/child.name}')
                         preserved[str(root/child.name)] = extras
             watched = [source, dest, *map(Path, preserved)]
-            busy = consumers(watched)
+            busy = consumers([path for folder in watched for path in claim_paths(folder)])
             if busy:
                 raise ValueError(str(busy))
             for entry in Path('/proc').glob('[0-9]*/fd/*'):

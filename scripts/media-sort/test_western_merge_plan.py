@@ -7,6 +7,34 @@ from western_merge_plan import managed_paths, plan
 
 
 class WesternPlanTest(unittest.TestCase):
+    def test_downloads_alias_reserves_only_matching_western_paths(self):
+        from western_merge_plan import annotate_indexer
+        root = Path('/media/kyz/sshhlashtor/_ws2sort')
+        alias = Path('/media/kyz/Sea8TBG/Downloads/_ws2sort')
+        leaf = 'Silo.S03E10.Troy.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv'
+
+        class Client:
+            def info(self):
+                return [dict(hash='a', save_path=str(alias), content_path=str(alias/leaf)),
+                        dict(hash='b', save_path=str(alias/'Other'), content_path='/temp/Other')]
+
+            def files(self, digest):
+                return [dict(name=leaf)]
+
+        self.assertEqual(managed_paths(Client(), [root]), {root/leaf, root/'Other'})
+        rows = [dict(source='/old/Silo', destination=str(root/'Silo'), aliases=[str(root/leaf)]),
+                dict(source='/old/Silo2', destination=str(root/'Silo2'), aliases=[])]
+        with sqlite3.connect(':memory:') as db:
+            db.execute('CREATE TABLE media_ops_runs(id, status)')
+            db.execute('CREATE TABLE media_ops_items(run_id, state, source_path, destination_path)')
+            db.execute("INSERT INTO media_ops_runs VALUES (1,'running')")
+            db.execute("INSERT INTO media_ops_items VALUES (1,'pending',?,?)",
+                       (str(alias/leaf), str(root/leaf)))
+            annotate_indexer(rows, db)
+        self.assertEqual(rows[0]['claims_by_role'], {'alias': {'pending': 1}})
+        self.assertIn(str(alias/leaf), rows[0]['managed'])
+        self.assertFalse(rows[1]['managed'])
+
     def test_alias_collisions_preserve_claims_and_never_follow_links(self):
         with tempfile.TemporaryDirectory() as base:
             old, new = Path(base)/'old', Path(base)/'new'
