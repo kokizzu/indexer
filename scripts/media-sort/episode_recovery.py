@@ -81,10 +81,10 @@ def select(rows, queue, season, target, aliases, ranges):
     return min((c for c in choices if c["seeds"] > threshold), key=rank, default=None)
 
 
-def cached_options(queue, season, aliases, ranges, gaps):
-    """Read-only hints for the durable follow-up. Never search or add on worker retry."""
+def cached_candidates(queue, season, aliases, ranges, gaps):
+    """Return exact candidates from fresh saved searches; never search the network."""
     if not gaps:
-        return ""
+        return {}
     now = time.time()
     # Bound I/O and the size of the UI reason even for very long series.
     remaining = 8 * 1024 * 1024
@@ -117,11 +117,118 @@ def cached_options(queue, season, aliases, ranges, gaps):
         candidate = select([row for _, row in choices], queue, season, ep, aliases, ranges)
         if candidate:
             best[ep] = (choices[candidate["index"]][0], candidate)
+    return best
+
+
+def cached_options(queue, season, aliases, ranges, gaps):
+    """Read-only hints for the durable follow-up. Never search the network."""
+    if not gaps:
+        return ""
+    best = cached_candidates(queue, season, aliases, ranges, gaps)
     if not best:
         return "No eligible cached match; verify numbering and refresh search"
     return "Review " + "; ".join(
         f"E{ep:02}: search {job}, {item['seeds']} seeds, {item['size'] / 1048576:.1f} MiB"
         for ep, (job, item) in sorted(best.items()))
+
+
+def queue_cached_gaps(scope, queue, season, aliases, ranges, gaps):
+    """Queue only exact, fresh, seeded candidates for gaps without a qB owner."""
+    coverage = review.queue_coverage(queue, season, aliases, ranges, gaps, time.time())
+    result = dict(queued=[], stalled=sorted(coverage.get("stalled", set())),
+                  unresolved=sorted(set(gaps)), errors=[])
+    if coverage["state"] != "checked":
+        result["errors"].append("qB ownership or batch numbering is ambiguous")
+        return result
+
+    unowned = set(gaps) - coverage["queued"]
+    candidates = cached_candidates(queue, season, aliases, ranges, unowned)
+    if candidates:
+        fd = os.open(search.STATE_DIR, os.O_DIRECTORY)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                result["errors"].append("another recovery submission holds the qB lock")
+            else:
+                for ep, (job, candidate) in sorted(candidates.items()):
+                    try:
+                        plan = recover(scope, int(job), ep)
+                        selection = plan.get("selection")
+                        if not selection:
+                            continue
+                        applied = recover(scope, int(job), ep, selection)
+                        if applied.get("state") == "queued":
+                            result["queued"].append(dict(
+                                episode=ep, hash=applied.get("candidate", {}).get("hash", candidate["hash"]),
+                                state=applied.get("reason", "queued")))
+                    except (OSError, RuntimeError, ValueError, sorter.QbtError) as exc:
+                        # A sent-but-unacknowledged add is never retried here. The live
+                        # owner snapshot below determines whether this gap is resolved.
+                        result["errors"].append(f"E{ep:02} {type(exc).__name__}")
+        finally:
+            os.close(fd)
+
+    final_queue = queue
+    if candidates:
+        try:
+            final_queue = review.live_queue()
+        except (OSError, RuntimeError, ValueError, sorter.QbtError) as exc:
+            result["errors"].append(f"qB confirmation {type(exc).__name__}")
+    final = review.queue_coverage(final_queue, season, aliases, ranges, gaps, time.time())
+    if final["state"] == "checked":
+        result["stalled"] = sorted(final["stalled"])
+        result["unresolved"] = sorted(set(gaps) - final["queued"])
+    else:
+        result["errors"].append("final qB ownership is ambiguous")
+    return result
+
+
+def run_followup():
+    if os.getenv("MEDIA_REVIEW_STDIN") == "1":
+        job = json.load(sys.stdin)
+        scope, lane = Path(job["Scope"]), job["Lane"]
+    else:
+        scope, lane = Path(os.environ["MEDIA_REVIEW_SCOPE"]), os.environ["MEDIA_REVIEW_LANE"]
+
+    applied = {}
+
+    def on_gaps(queue, season, aliases, ranges, gaps):
+        outcome = queue_cached_gaps(scope, queue, season, aliases, ranges, gaps)
+        applied.update(outcome)
+        details = []
+        if outcome["queued"]:
+            details.append("Queued " + ", ".join(
+                f"E{item['episode']:02} {item['hash']} ({item['state']})"
+                for item in outcome["queued"]))
+        if outcome["unresolved"]:
+            details.append("No safe fresh cached source for " +
+                           ",".join(f"E{ep:02}" for ep in outcome["unresolved"]))
+        if outcome["stalled"]:
+            details.append("Stalled source replacement needs an exact swap plan for " +
+                           ",".join(f"E{ep:02}" for ep in outcome["stalled"]))
+        details.extend(outcome["errors"])
+        return "; ".join(details)
+
+    try:
+        state, reason = review.review(scope, lane,
+                                      on_gaps=on_gaps if lane == "episode-coverage" else None)
+        if applied:
+            if not applied["unresolved"] and not applied["stalled"] and not applied["errors"]:
+                state = "completed"
+                queued = "; ".join(
+                    f"E{item['episode']:02} {item['hash']} ({item['state']})"
+                    for item in applied["queued"])
+                reason = "All known episode gaps have qB owners"
+                if queued:
+                    reason += "; qB confirmed " + queued
+            else:
+                state = "review"
+                reason = "Episode recovery: " + reason
+    except (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.SubprocessError,
+            sorter.QbtError) as exc:
+        state, reason = "deferred", f"Check mount, scope or probe before retry: {type(exc).__name__}"
+    print(json.dumps({"state": state, "reason": reason}))
 
 
 def batch_priorities(files, season, aliases, ranges, targets):
@@ -452,7 +559,7 @@ def main(mode):
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["followup"]:
-        review.run_followup(cached_options)
+        run_followup()
         sys.exit(0)
     try:
         print(json.dumps(main(sys.argv[1])))

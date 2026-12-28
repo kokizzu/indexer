@@ -1,5 +1,7 @@
 """Regression cases for exact episode selection from saved qB searches."""
+import io
 import json
+from contextlib import redirect_stdout
 from pathlib import Path
 import tempfile
 import unittest
@@ -283,6 +285,54 @@ class RecoveryTest(unittest.TestCase):
             recovery.os.utime(path, (1, 1))
             self.assertNotIn("search 123", recovery.cached_options([], 2, {"exampleshow"}, [], {3}))
             self.assertEqual(recovery.cached_options([], 2, {"exampleshow"}, [], set()), "")
+
+    def test_cached_followup_queues_unowned_gap_but_not_stalled_owner(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(recovery.search, "STATE_DIR", Path(folder)), \
+                patch.object(recovery, "recover") as apply, \
+                patch.object(recovery.review, "live_queue") as live_queue:
+            scope = recovery.sorter.ANIME_STAGING / "Example Show S02 [1-2of4Ew0]"
+            rows = [release("Example.Show.S02E03.English.720p", "c", seeds=6),
+                    release("Example.Show.S02E04.English.720p", "d", seeds=9)]
+            (Path(folder) / "123.json").write_text(json.dumps({"results": rows}))
+            queue = [dict(name="Example.Show.S02E03.720p", hash="a" * 40,
+                          state="stalledDL", progress=0, num_seeds=0,
+                          added_on=1, last_activity=1)]
+            apply.side_effect = [dict(selection="exact-plan"),
+                                 dict(state="queued", reason="queuedDL")]
+            live_queue.return_value = queue + [dict(name="Example.Show.S02E04.English.720p",
+                                                    hash="d" * 40, state="queuedDL", progress=0)]
+
+            result = recovery.queue_cached_gaps(scope, queue, 2, {"exampleshow"}, [], {3, 4})
+
+            self.assertEqual([item["episode"] for item in result["queued"]], [4])
+            self.assertEqual(result["stalled"], [3])
+            self.assertEqual([call.args[2] for call in apply.call_args_list], [4, 4])
+            self.assertEqual(apply.call_args_list[1].args[3], "exact-plan")
+            self.assertEqual(result["unresolved"], [])
+            live_queue.assert_called_once_with()
+
+    def test_followup_worker_records_qb_confirmed_queue_result(self):
+        def check(scope, lane, *, on_gaps):
+            self.assertEqual(lane, "episode-coverage")
+            on_gaps([], 2, {"exampleshow"}, [], {3})
+            return "review", "Unqueued: 3; qB: none"
+
+        output = io.StringIO()
+        with patch.dict(recovery.os.environ, {
+                "MEDIA_REVIEW_SCOPE": "/library/Example Show S02 [1-2of3Ew0]",
+                "MEDIA_REVIEW_LANE": "episode-coverage"}, clear=True), \
+                patch.object(recovery.review, "review", side_effect=check), \
+                patch.object(recovery, "queue_cached_gaps", return_value={
+                    "queued": [dict(episode=3, hash="c" * 40, state="downloading")],
+                    "stalled": [], "unresolved": [], "errors": []}), \
+                redirect_stdout(output):
+            recovery.run_followup()
+
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["state"], "completed")
+        self.assertIn("E03", result["reason"])
+        self.assertIn("downloading", result["reason"])
 
     def test_apply_rechecks_evidence_ownership_and_mount_before_post(self):
         scope = recovery.sorter.ANIME_STAGING / "Terror Man S01 [1of_w0]"
