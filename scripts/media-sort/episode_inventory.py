@@ -74,7 +74,7 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
         # ITVX numbers Supernova Part 2 as S01E20. Only use this order for overlap evidence.
         if norm(title) == "startrekprodigy" and season == 1 and not totals:
             totals = {20}
-        if season and totals:
+        if totals:
             coverage = overlap_coverage(scope, files, result["others"], video_reader, season,
                                         aliases, ranges, next(iter(totals)))
             if coverage:

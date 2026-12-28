@@ -456,6 +456,9 @@ def indexed_folders(keys):
 
 
 VERIFIED_FIRST_SEASONS = {
+    "nanatsunomakengashihaisuru",
+    "worldwitcheshasshinshimasu",
+    "mahoukakoukounoyuutousei",
     "hyoukennomajutsushigasekaiwosuberutheicebladesorcerershallruletheworld",
     "mahoutsukainoyometheancientmagusbride",
     "alicegearaegisexpansion2023",
@@ -467,6 +470,12 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://www.primevideo.com/detail/0MAD5PLIRWKVKH3WX4IHVTE2HU
+    (1, 15, {"nanatsunomakengashihaisuru", "reignofthesevenspellblades", "nanatsuma"}),
+    # https://store.crunchyroll.com/products/world-witches-take-off-blu-ray-704400107290.html
+    (1, 12, {"worldwitcheshasshinshimasu", "worldwitchestakeoff"}),
+    # https://www.justwatch.com/us/tv-show/the-honor-at-magic-high-school/season-1
+    (1, 13, {"mahoukakoukounoyuutousei", "thehonoratmagichighschool", "thehonorstudentatmagichighschool"}),
     # https://animecorner.me/db/anime/aoki-denshou-welsh-Shedar
     (1, 12, {"welshandshedar", "welshshedar", "aokidenshouwelshandshedar", "aokidenshouwelshshedar"}),
     # https://www.tvmaze.com/shows/90249/100-days-of-deception
@@ -659,6 +668,7 @@ SEASON_TOTALS = {
 
 # Exact installment names, not season numbers inferred from trailing digits.
 NAMED_TOTALS = {
+    "jashinchandropkickx": 12,  # https://www.justwatch.com/us/tv-show/drop-kick-on-my-devil/season-3
     "galtokyouryuu": 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=23718
     "psychopass3": 8,  # https://psycho-pass.com/3rd/story/story.php
     "higurashinonakukoronisotsu": 15,  # https://higurashianime.com/news/article_0101.html

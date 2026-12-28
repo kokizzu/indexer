@@ -418,8 +418,22 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(result["missing"], [1])
         self.assertNotIn("owned", inspect_season(main, regular[:1], [], [main], [], 0))
 
+    def test_unnumbered_honor_spinoff_does_not_match_irregular(self):
+        scope = Path("Mahouka Koukou no Yuutousei [13of_w0]")
+        files = [scope / f"[SubsPlease] Mahouka Koukou no Yuutousei - {n:02} (540p).mkv"
+                 for n in range(1, 14)]
+        row = inspect_season(scope, files, [], [Path("Mahouka Koukou no Rettousei S01 [26Ew0]")], [], 0)
+        self.assertEqual((row["state"], row["known"]), ("covered", 13))
+
     def test_overlap_coverage_for_legacy_season_folders(self):
         for name, episode, folder, member, number, total in (
+            ("Jashin-chan Dropkick X", "[SubsPlease] Jashin-chan Dropkick X - 07 (480p)",
+             "Jashin-chan Dropkick X, Dropkick on My Devil!!! X", "[ASW] Jashin-chan Dropkick X - 07v2", 7, 12),
+            ("Nanatsu no Maken ga Shihai suru", "[ASW] Nanatsu no Maken ga Shihai suru - 11",
+             "Reign of the Seven Spellblades S01", "[Judas] Nanatsuma - S01E11v2", 11, 15),
+            ("World Witches Hasshin Shimasu!", "[SubsPlease] World Witches Hasshin Shimasu! - 03",
+             "World Witches Hasshin Shimasu!, World Witches Take Off!",
+             "[92 Impatient Eilas & Miyafuji] World Witches Hasshin Shimasu! - 03 [1080p]", 3, 12),
             ("Hortensia Saga", "Hortensia Saga - 03", "Hortensia Saga 2021 S01",
              "S01E03-Repose of Souls ~To the Quarantined Village~ [4F51225B]", 3, 12),
             ("Heion Sedai no Idaten-tachi", "Heion Sedai no Idaten-tachi - 01",
