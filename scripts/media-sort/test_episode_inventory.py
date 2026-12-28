@@ -575,6 +575,8 @@ class InventoryTest(unittest.TestCase):
             ("B-Project", "B-Project", 3, 12, 7),
             ("Akane-banashi", "Akane-banashi", 1, 12, 5),
             ("BLACK TORCH", "Black Torch", 1, 12, 10),
+            ("Rent-a-Girlfriend", "Rent-a-Girlfriend", 5, 12, 2),
+            ("Saga of Tanya the Evil", "Youjo Senki", 2, 12, 9),
             ("Draw This Then Die", "Kore Kaite Shine", 1, 12, 9),
             ("Rock is a Ladys Modesty", "Rock is a Ladys Modesty", 1, 13, 13),
             ("Cardfight!! Vanguard will+Dress", "Cardfight!! Vanguard will+Dress", 3, 13, 7),
@@ -737,6 +739,39 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(result["coverage"]["repeated"], [])
         self.assertIsNone(member_number(last.stem, 2, {"kakegurui"}, []))
         self.assertIsNone(member_number(last.stem, 1, {"other"}, []))
+
+    def test_second_seasons_with_absolute_and_local_releases(self):
+        for name, alias, total, original in (
+            ("Sono Bisque Doll wa Koi wo Suru", "My Dress-Up Darling", 12, None),
+            ("Seihantai na Kimi to Boku", "Seihantai", 13,
+             "Seihantai na Kimi to Boku, You and I Are Polar Opposites"),
+            ("Tsue to Tsurugi no Wistoria", "Wistoria", 12,
+             "Tsue to Tsurugi no Wistoria, Wind and Sword"),
+        ):
+            with self.subTest(name=name):
+                scope = Path(f"{name} S02 [2-2of_w0]")
+                other = Path(f"{alias} S02 [{total}Ew0]")
+                peers = [other]
+                if original:
+                    peers.append(Path(f"{original} [12Ew0]"))
+                files = [other / f"[ASW] {name} - {n:02}.mkv" for n in range(13, 13 + total)]
+                staged = [scope / f"[Judas] {alias} - S02E02v2.mkv"]
+                if alias == "Wistoria":
+                    staged.append(scope / "[Judas] Wistoria - S02E00.mkv")
+                    staged.append(scope / "[SubsPlease] Tsue to Tsurugi no Wistoria - 12v2 (480p) [71DAC1FE].mkv")
+                row = inspect_season(scope, staged, [], peers, [], 0, video_reader=lambda _: files)
+                self.assertEqual(row["others"], [str(other)])
+                self.assertEqual(row["coverage"]["repeated"], [2])
+                self.assertEqual(row["coverage"]["unseen"], [])
+                self.assertEqual(row["coverage"].get("unassigned", []), list(map(str, staged[1:])))
+
+    def test_tanya_movie_does_not_supply_s02_episodes(self):
+        scope = Path("Saga of Tanya the Evil S02 [9-9of_w0]")
+        movie = Path("Youjo Senki, Saga of Tanya the Evil Movie 2019 [w0]=dup0.67GB")
+        peer = Path("Youjo Senki, Saga Of Tanya The Evil S02 2026 [12of_w0]")
+        row = inspect_season(scope, [scope / "Saga.of.Tanya.the.Evil.S02E09.mkv"],
+                             [], [movie, peer], [], 0, video_reader=lambda p: [p / "Youjo Senki S2 - 09.mkv"])
+        self.assertEqual(row["others"], [str(peer)])
 
     def test_split_and_overlapping_release_numbers(self):
         for title, season, total, staged, existing, repeated in (

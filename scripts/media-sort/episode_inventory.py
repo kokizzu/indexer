@@ -34,6 +34,12 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
         legacy = season == 1 and path != scope and aliases.intersection(
             {"hortensiasaga", "heionsedainoidatentachi"})
         for file in members:
+            if season == 2 and "tsuetotsuruginowistoria" in aliases and re.fullmatch(
+                    r"\[Judas\] Wistoria - S02E00|"
+                    r"\[SubsPlease\] Tsue to Tsurugi no Wistoria (?:S2 - 00|- (?:0[1-9]|1[0-2])v2) "
+                    r"\(\d{3,4}p\) \[[A-F0-9]{8}\]", file.stem):
+                unassigned.append(str(file))
+                continue
             # A seasonless release in S02 or a fractional special cannot fill a TV gap.
             if ((season == 2 and "lovelivesuperstar" in aliases and re.fullmatch(
                     r"\[SubsPlease\] Love Live! Superstar!! - \d{2} \(\d{3,4}p\) \[[A-F0-9]{8}\]", file.stem))

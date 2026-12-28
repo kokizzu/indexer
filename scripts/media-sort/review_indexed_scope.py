@@ -73,6 +73,11 @@ def season_identity(title, season):
         if number == season and aliases.intersection(names):
             aliases.update(names)
             totals.add(total)
+    # These series have twelve episodes before S02. Only untagged releases
+    # use the absolute range; explicit season tags retain their local number.
+    if season == 2 and aliases & {"sonobisquedollwakoiwosuru", "seihantainakimitoboku",
+                                  "tsuetotsuruginowistoria"} and len(totals) == 1:
+        ranges.append((13, 12 + next(iter(totals)), 2, 12))
     # Official boxes: https://hotel-inhumans.com/blu-ray.html (requests 1-13 and 14-26).
     if norm(title) == "hotelinhumans" and season in (1, 2):
         ranges.extend(((1, 13, 1, 0), (14, 26, 2, 13)))
@@ -383,6 +388,9 @@ def folder_index(folders):
                 title = f"{legacy[1]}, {legacy[2]}"
                 season = int(legacy[3])
         keys = season_identity(title, season)[0] | trailing_aliases(path) | undated_lookup(path)
+        if season is None and norm(title) == "youjosenkisagaoftanyatheevilmovie2019":
+            # The first alias alone is the series title; the full folder is a film.
+            keys.discard("youjosenki")
         if season is None:
             # A dated batch without Sxx can veto first-season recovery only.
             # Keep the original keys for explicitly mapped legacy collections.
@@ -469,6 +477,8 @@ def indexed_folders(keys):
 
 
 VERIFIED_FIRST_SEASONS = {
+    "seihantainakimitobokuyouandiarepolaropposites",
+    "tsuetotsuruginowistoriawindandsword",
     "nanatsunomakengashihaisuru",
     "worldwitcheshasshinshimasu",
     "mahoukakoukounoyuutousei",
@@ -483,6 +493,14 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://bisquedoll-anime.com/story/
+    (2, 12, {"sonobisquedollwakoiwosuru", "mydressupdarling"}),
+    # https://sh-anime.shochiku.co.jp/seihantai_anime/news/755
+    (2, 13, {"seihantainakimitoboku", "youandiarepolaropposites", "seihantai"}),
+    # https://www.wistoria-anime.com/episodes/
+    (2, 12, {"tsuetotsuruginowistoria", "wistoriawandandsword", "wistoria"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29084
+    (2, 12, {"sagaoftanyatheevil", "youjosenki"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29124
     (1, 12, {"drawthisthendie", "korekaiteshine", "koreshine"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=24311
@@ -607,6 +625,7 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("rentagirlfriend", 5): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28794
     ("lovelivesuperstar", 2): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=25662
     ("rockisaladysmodesty", 1): 13,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27884
     ("akanebanashi", 1): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28732
