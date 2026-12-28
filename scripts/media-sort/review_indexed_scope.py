@@ -107,6 +107,12 @@ def season_identity(title, season):
 
 SUMMONER_MAIN = {"darksummonertodekiteiru", "imdatingadarksummoner"}
 NIKKO_ARC = {"tougenankinikkokegonnotakihen", "tougenankinikkokegonfallsarc"}
+KIMIAI = {
+    "kimiai",
+    "kimiwoaisurukiwanaitoittajikikoushakusamaganazekadekiaishitekimasu",
+    "thedukessonclaimshewontlovemebutshowersmewithadoration",
+    "thedukessonclaimshewontlovemeyetshowersmewithadoration",
+}
 ALICE_GEAR_TV = {"alicegearaegisexpansion", "alicegearaegisexpansion2023"}
 
 
@@ -352,6 +358,7 @@ def overlap_lookup_keys(season, aliases):
         keys.update(NIKKO_ARC)
     for number, names in (
         (1, {"003sevenmortalsins", "sevenmortalsins"}),
+        (1, KIMIAI),
         (2, {"hitorinoshita", "hitorinoshitatheoutcast"}),
         (5, {"goldenkamuy", "goldenkamuy2018"}),
     ):

@@ -560,6 +560,30 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(result["coverage"]["unseen"], [])
         self.assertEqual(result["coverage"]["folders"][str(scope)], [9])
 
+    def test_kimiai_but_and_yet_aliases_veto_false_episode_one_gap(self):
+        prefix = "The Dukes Son Claims He Wont Love Me "
+        but = Path(prefix + "But Showers Me with Adoration S01 [2-2of_w0]")
+        yet = Path("KimiAi, " + prefix + "Yet Showers Me With Adoration S01 [12of_w0]")
+        final = Path("KimiAi S01 2026 [12Ew0]")
+        files = {
+            but: [but / (prefix.replace(" ", ".") + "But.Showers.Me.with.Adoration.S01E02.1080p.mkv")],
+            yet: [yet / (prefix.replace(" ", ".") + "Yet.Showers.Me.with.Adoration.S01E03.1080p.mkv")],
+            final: [final / "[ASW] Kimiai - 01 [1080p HEVC][9ED81651].mkv",
+                    final / "[Judas] KimiAi - S01E02.mkv"],
+        }
+        def lookup(keys):
+            self.assertIn("kimiai", keys)
+            return [*files, Path("KimiAi S02 [1of_w0]")]
+        for scope in files:
+            report = inspect_season(scope, files[scope], [], list(files), [], 0,
+                                    video_reader=files.__getitem__, explain=True)
+            self.assertEqual(report["state"], "overlap")
+            self.assertEqual(report["coverage"]["total"], 12)
+            self.assertEqual(report["coverage"]["repeated"], [2])
+            self.assertNotIn("missing", report)
+            with patch("review_indexed_scope.sorter.manual_alias_rows", return_value=[]):
+                self.assertIn("season overlap (2)", episodes(scope.name, files[scope], self.fail, scope, lookup)[1])
+
     def test_bleach_arc_cross_label_veto_and_report_exclude_original_series(self):
         first = Path("Bleach- Sennen Kessen-hen, Bleach Thousand-Year Blood War S01 [43-43of_w0]")
         last = Path("Bleach - Thousand Year Blood War S17 [48of_w0]")

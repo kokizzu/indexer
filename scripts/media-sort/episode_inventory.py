@@ -9,7 +9,8 @@ import sys
 import time
 
 from media_mount_guard import PinnedPaths, preflight
-from review_indexed_scope import (BLEACH_WAR, NAMED_TOTALS, alias_index, batch_identity, check_segment_order, expand_aliases, folder_index,
+from review_indexed_scope import (BLEACH_WAR, KIMIAI, NAMED_TOTALS, alias_index, batch_identity,
+                                  check_segment_order, expand_aliases, folder_index,
                                   member_number, member_numbers, norm, regular_files, season_identity,
                                   queue_coverage, season_overlaps, split_title, stalled, trailing_aliases)
 import sort_finished_qbt_current as sorter
@@ -31,6 +32,11 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
     war = season in (1, 17) and BLEACH_WAR.intersection(aliases)
     if war and total is None:
         total = 50
+    # https://animenewswire.com/anime-series/the-dukes-son-claims-he-wont-love-me-yet-showers-me-with-adoration/
+    if season == 1 and aliases.intersection(KIMIAI):
+        aliases = aliases | KIMIAI
+        if total is None:
+            total = 12
     # Blu-ray episode list: https://www.youtube.com/watch?v=rOk5bMOLQY8
     hitori = season == 2 and aliases.intersection({"hitorinoshita", "hitorinoshitatheoutcast"})
     if hitori and total is None:
