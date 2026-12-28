@@ -563,6 +563,9 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("andrewtatetoxicempire", 1): 4,  # https://www.hbomax.com/show/205d71fa-f5c5-46f7-80bd-b6350c107fa7/s1/e4-toxic-takedown/476d5de0-9146-482c-9e62-dd3554ecdcc3
+    ("europessecretchristmasmarkets", 1): 2,  # https://www.tvnz.co.nz/tvseries/europes-secret-christmas-markets
+    ("salishs12gamesofchristmas", 1): 4,  # https://www.justwatch.com/us/tv-show/salishs-12-games-of-christmas/season-1
     ("robandromeshvs", 9): 4,  # https://www.sky.com/watch/rob-and-romesh-vs/series-9
     ("lucyworsleyskeystothecastle", 1): 4,  # https://www.pbs.org/about/about-pbs/blogs/news/new-fourpart-series-lucy-worsleys-keys-to-the-castle-premieres-sundays-december-627/
     ("thekardashians", 8): 10,  # https://telly-tracker.com/episodes/Kf1BV/the-kardashians-2022-s08-e10-who-we-are
