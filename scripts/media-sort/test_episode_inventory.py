@@ -7,6 +7,13 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_batwheels_four_includes_released_tail_beyond_local_maximum(self):
+        scope = Path("Batwheels S04 2026 [-2,5of_w0]=raw")
+        files = [scope / f"Batwheels.S04E{n:02}.720p.HEVC.x265-MeGusta[EZTVx.to].mkv" for n in (1, 2, 5)]
+        row = inspect_season(scope, files, [], [], [], 0)
+        self.assertEqual(row["missing"], [3, 4, 6, 7, 8, 9])
+        self.assertEqual(row["known"], 9)
+
     def test_staged_ranges_against_existing_seasons(self):
         for name, alias, season, first, last, archived, total in (
             ("Osomatsu-san", "Mr. Osomatsu", 4, 13, 13, 12, 13),

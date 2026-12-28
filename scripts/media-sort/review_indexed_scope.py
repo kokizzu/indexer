@@ -656,6 +656,7 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("batwheels", 4): 9,  # https://www.hbomax.com/show/452d85bb-bb46-4f16-bc58-26e5391d200d/s4
     ("getjiro", 1): 10,  # https://www.tvmaze.com/shows/77795/get-jiro/episodeguide
     ("thedailylifeoftheimmortalking", 3): 12,  # https://www.primevideo.com/detail/0KFNGYTFUO4W871STAMZJZ56CY/
     # Local S01 is the first numbered season under the explicit Asatir 2 title.
