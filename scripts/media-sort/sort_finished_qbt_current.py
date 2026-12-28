@@ -3005,7 +3005,7 @@ def version_candidate(
     return next(item for item in eligible if item[1] * 100 <= baseline * 110)
 
 
-def english_subtitle_status(path: Path) -> bool | None:
+def english_subtitle_status(path: Path, *, check_untagged: bool = False) -> bool | None:
     for suffix in (".eng.srt", ".en.srt"):
         sidecar = path.with_name(path.stem + suffix)
         if sidecar.is_file() and sidecar.stat().st_size > 0:
@@ -3015,6 +3015,23 @@ def english_subtitle_status(path: Path) -> bool | None:
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
         return None
     streams = receipt.get("english_subtitle_streams")
+    if check_untagged and streams == []:
+        # An unlabelled dialogue track can spare a full decode of a larger sibling.
+        tracks = [s for s in receipt.get("subtitle_streams", [])
+                  if s.get("codec") == "subrip" and not s.get("forced")
+                  and s.get("language") in ("", "und")]
+        if len(tracks) == 1:
+            from inspect_embedded_subtitle import inspect_embedded_subtitle
+            try:
+                with PinnedPaths([path]) as pins:
+                    evidence = inspect_embedded_subtitle(
+                        pins.resolve(path), tracks[0]["index"],
+                        pass_fds=tuple(pins.fds.values()), display_path=path,
+                    )
+                    pins.recheck()
+                return evidence["cue_count"] >= 100 and evidence["english_signal"]
+            except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+                return None
     return bool(streams) if isinstance(streams, list) else None
 
 
@@ -3555,7 +3572,7 @@ def qbt_episode_duplicate_losers(
             else:
                 playable_members.append((fast_member[0], fast_keeper, fast_member[2], fast_member[3]))
                 # Only skip alternatives if the selected copy also covers English.
-                if english_subtitle_status(fast_keeper) is True:
+                if english_subtitle_status(fast_keeper, check_untagged=group_names == {"MeGusta"}) is True:
                     members_to_check = []
                 else:
                     members_to_check = [member for member in members if member[1] != fast_keeper]

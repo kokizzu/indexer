@@ -447,6 +447,33 @@ def test_qbt_duplicate_delete_waits_for_async_removal() -> None:
             MODULE.time.sleep = original_sleep
 
 
+def test_ludwig_untagged_keeper() -> None:
+    with tempfile.TemporaryDirectory() as folder:
+        paths = [Path(folder) / f"Ludwig.S02E00.Christmas.Special.2026.{p}p.HEVC.x265-MeGusta[EZTVx.to].mkv"
+                 for p in (720, 1080)]
+        for i, path in enumerate(paths, 1):
+            path.write_bytes(b"x" * i)
+        pairs = [({"name": path.name, "hash": str(i)}, path) for i, path in enumerate(paths)]
+        stream = dict(index=2, codec="subrip", language="", forced=False)
+        receipt = dict(english_subtitle_streams=[], subtitle_streams=[stream])
+        with patch.object(MODULE, "destination_for", return_value=(folder,)), \
+                patch.object(MODULE, "verify_media_integrity") as verify, \
+                patch.object(MODULE, "inspect_cached_receipt", return_value=receipt), \
+                patch.object(MODULE, "PinnedPaths") as pins, \
+                patch("inspect_embedded_subtitle.inspect_embedded_subtitle") as inspect:
+            pins.return_value.__enter__.return_value.resolve.return_value = paths[0]
+            inspect.return_value = dict(english_signal=True, cue_count=1217)
+            assert MODULE.qbt_episode_duplicate_losers(pairs) == {"1": paths[0]}
+            verify.assert_called_once_with(paths[0])
+            inspect.assert_called_once()
+            for forced, signal, cues in ((True, True, 1217), (False, False, 1217), (False, True, 3)):
+                verify.reset_mock()
+                stream["forced"] = forced
+                inspect.return_value = dict(english_signal=signal, cue_count=cues)
+                MODULE.qbt_episode_duplicate_losers(pairs)
+                assert verify.call_count == 2
+
+
 def test_ace_finale_cross_group() -> None:
     from tempfile import TemporaryDirectory
     from unittest.mock import patch
@@ -516,7 +543,7 @@ def test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate() -> None:
                 [],
             )
             MODULE.verify_media_integrity = MODULE.sha256_file
-            MODULE.english_subtitle_status = lambda _path: True
+            MODULE.english_subtitle_status = lambda _path, **kwargs: True
             assert MODULE.episode_files(
                 root, 1, 6,
                 ("Dark Summoner to Dekiteiru", "I'm Dating a Dark Summoner"),
@@ -1088,6 +1115,7 @@ def main() -> None:
     test_mixed_editions_are_not_merge_losers()
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
+    test_ludwig_untagged_keeper()
     test_ace_finale_cross_group()
     test_dandivine_batch_uses_existing_title()
     test_single_qbt_candidate_skips_duplicate_probes()
@@ -2738,7 +2766,7 @@ def main() -> None:
         original_integrity_check = MODULE.verify_media_integrity
         original_english_status = MODULE.english_subtitle_status
         try:
-            MODULE.english_subtitle_status = lambda _path: True
+            MODULE.english_subtitle_status = lambda _path, **kwargs: True
             verification_calls: list[Path] = []
 
             def record_playable(path: Path) -> str:
