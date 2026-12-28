@@ -71,6 +71,15 @@ class InventoryTest(unittest.TestCase):
                 row = inspect_season(scope, files, [], [], [], 0)
                 self.assertEqual((row["known"], row["missing"]), (total, [gap]))
 
+    def test_south_africa_reunion_is_episode_ten(self):
+        def inventory(marker):
+            folder = Path(f"Love Is Blind: South Africa S01 2026 [{marker}]")
+            files = [folder / f"Love.is.Blind.South.Africa.S01E{n:02}.720p.mkv" for n in range(1, 9)]
+            return inspect_season(folder, files, [], [], [], 0)
+
+        self.assertEqual(inventory("8of9Ew0")["state"], "total-review")
+        self.assertEqual(inventory("8of10Ew0")["missing"], [9, 10])
+
     def test_big_brother_us_s27_interior_gap(self):
         scope = Path("Big Brother US S27 [-35,37-39of39Ew0]=check")
         files = [scope / f"Big.Brother.US.S27E{n:02}.720p.HEVC.x265-MeGusta.mkv"

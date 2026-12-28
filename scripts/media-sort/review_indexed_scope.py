@@ -536,6 +536,7 @@ INSTALLMENT_ALIASES = (
 SEASON_TOTALS = {
     ("121212", 1): 8,  # https://images.apple.com/uk/tv-pr/originals/12-12-12/
     ("honey", 1): 6,  # https://www.comedy.co.uk/tv/honey-2026/episodes/1/6/
+    ("loveisblindsouthafrica", 1): 10,  # https://thetvdb.com/series/love-is-blind-south-africa/allseasons/official
     ("thegoldenlife", 1): 10,  # https://www.tvmaze.com/episodes/3838320/the-golden-life-1x10-tequila-for-world-peace
     ("beastgames", 1): 10,  # https://www.primevideo.com/detail/0TC47K49HUJK01R9FA42BAO22A
     ("beastgames", 2): 10,  # https://www.primevideo.com/detail/0F8CR7S83CZ72C99M2PCENII4H
