@@ -23,6 +23,10 @@ def indexed_files(path):
 
 # Report-only boundaries, not season totals for routing or recovery.
 OVERLAP_RELEASES = {
+    # https://tokyo-revengers-anime.com/news/archives/5069 (51-63)
+    (4, "tokyorevengers"): (13, "broadcast"),
+    # https://www.crunchyroll.com/watch/G50UMZQDP/wilks-daughter (absolute 62)
+    (5, "goldenkamuy"): (13, "published-set"),
     # https://kusuriyanohitorigoto.jp/season2/episodes/25.php
     (1, "kusuriyanohitorigoto"): (24, "broadcast"),
     # https://kusuriyanohitorigoto.jp/season3/bd/vol2.php
@@ -40,6 +44,30 @@ OVERLAP_RELEASES = {
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28772
     (1, "marikowa"): (8, "broadcast"),
 }
+
+
+# Only accept these complete runs of unseasoned releases as prior-season evidence.
+PRIOR_BATCHES = {
+    # https://tokyo-revengers-anime.com/news/archives/2424 (S01 ends at 24)
+    (4, "Tokyo Revengers"): ("tokyorevengers", "[SubsPlease] Tokyo Revengers - ", range(20, 25)),
+    (2, "Ao Ashi"): ("aoashi", "[ASW] Ao Ashi - ", range(1, 25)),
+}
+
+
+def golden_kamuy_archive(members):
+    # Require the full absolute sequence, never infer it from a legacy count.
+    absolute = []
+    for file in members:
+        early = re.fullmatch(r"\[Judas\] Golden Kamuy S([12]) - (\d{2})", file.stem)
+        if early and 1 <= int(early[2]) - 12 * (int(early[1]) - 1) <= 12:
+            absolute.append(int(early[2]))
+            continue
+        later = re.fullmatch(r"\[(?:SubsPlease|ASW)\] Golden Kamuy - (\d{2})(?:v\d+)? "
+                            r"(?:\(480p\) |\[1080p HEVC\])\[[0-9A-F]{8}\]", file.stem)
+        if not later or int(later[1]) < 25:
+            return False
+        absolute.append(int(later[1]))
+    return sorted(absolute) == list(range(1, 63))
 
 
 def apothecary_third_cour(path, members):
@@ -128,9 +156,20 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
                 for f in members):
             unreadable.append(str(path))
             continue
-        if season == 2 and "aoashi" in aliases and path != scope and split_title(path) == ("Ao Ashi", None):
-            owned = sorted(member_number(f.stem, 1, {"aoashi"}, []) or 0 for f in members)
-            if owned == list(range(1, 25)) and all(f.stem.startswith("[ASW] Ao Ashi - ") for f in members):
+        if path != scope and season == 5 and "goldenkamuy" in aliases and split_title(path)[0] == "Golden Kamuy 2018":
+            if golden_kamuy_archive(members):
+                # https://www.crunchyroll.com/watch/GWDU78138/town-of-reunions (absolute 50)
+                folders[str(path)] = list(range(1, 14))
+                counts.update(folders[str(path)])
+            else:
+                unreadable.append(str(path))
+            continue
+        peer_title, peer_season = split_title(path)
+        prior = PRIOR_BATCHES.get((season, peer_title))
+        if path != scope and peer_season is None and prior and prior[0] in aliases:
+            key, prefix, expected = prior
+            owned = sorted(member_number(f.stem, 1, {key}, []) or 0 for f in members)
+            if owned == list(expected) and all(f.stem.startswith(prefix) for f in members):
                 prior_seasons[str(path)] = dict(season=1, owned=owned)
             else:
                 unreadable.append(str(path))

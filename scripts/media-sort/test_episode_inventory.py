@@ -7,6 +7,42 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_tokyo_revengers_prior_batch_does_not_fill_fourth_season(self):
+        scope = Path("Tokyo Revengers S04 [13of_w0]=check")
+        peer = Path("Tokyo Revengers [20-24of_w0]")
+        files = [scope / f"[Judas] Tokyo Revengers - S04E{n:02}.mkv" for n in range(1, 13)]
+        files.append(scope / "Tokyo.Revengers.S04E13.The.Picaresque.1080p.UNCENSORED.mkv")
+        batch = [peer / f"[SubsPlease] Tokyo Revengers - {n} (480p) [71EE98FC].mkv" for n in range(20, 25)]
+
+        def inspect():
+            return inspect_season(scope, files, [], [peer], [], 0, explain=True, video_reader=lambda _: batch)
+
+        coverage = inspect()["coverage"]
+        self.assertEqual(coverage["prior_seasons"][str(peer)], dict(season=1, owned=list(range(20, 25))))
+        self.assertEqual(coverage["folders"][str(scope)], list(range(1, 14)))
+        self.assertFalse(coverage["unseen"])
+        self.assertFalse(coverage["repeated"])
+        batch.append(peer / "Unknown - 01.mkv")
+        self.assertNotIn("coverage", inspect())
+
+    def test_golden_kamuy_absolute_archive_repeats_wilks_daughter(self):
+        scope = Path("Golden Kamuy S05 [13-13of_w0]")
+        peer = Path("Golden Kamuy 2018 [62Ew0]")
+        files = [scope / "Golden.Kamuy.S05E13.Wilks.Daughter.1080p.AMZN.mkv"]
+        batch = [peer / f"[Judas] Golden Kamuy S{1 if n <= 12 else 2} - {n:02}.mkv" for n in range(1, 25)]
+        batch.extend(peer / f"[SubsPlease] Golden Kamuy - {n}v2 (480p) [F3CF408C].mkv" for n in range(25, 43))
+        batch.extend(peer / f"[ASW] Golden Kamuy - {n} [1080p HEVC][35F7986B].mkv" for n in range(43, 63))
+
+        def inspect():
+            return inspect_season(scope, files, [], [peer], [], 0, explain=True, video_reader=lambda _: batch)
+
+        coverage = inspect()["coverage"]
+        self.assertEqual(coverage["folders"][str(peer)], list(range(1, 14)))
+        self.assertEqual(coverage["repeated"], [13])
+        self.assertFalse(coverage["unseen"])
+        batch[-1] = batch[-2]
+        self.assertNotIn("coverage", inspect())
+
     def test_apothecary_absolute_batch_in_first_season_folder(self):
         peer = Path("Kusuriya no Hitorigoto S01 [60Ew0]")
         batch = [peer / f"[SubsPlease] Kusuriya no Hitorigoto - {n}v3 (480p) [B66BC7CD].mkv"
