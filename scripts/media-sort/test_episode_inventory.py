@@ -1334,6 +1334,20 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(set(report_rows(rows)), {"known", "stalled", "complete", "conflict"})
         self.assertEqual(set(report_rows(rows, "MARKER")), {"marker"})
 
+    def test_kiff_individual_segments_require_split_order_not_paired_broadcast(self):
+        scope = Path("/new/Kiff S02 [1,27,54of_w0]")
+        files = [scope / f"Kiff.S02E{suffix}.720p.HEVC.x265-MeGusta.mkv" for suffix in
+                 ("01.Kiff.Has.to.Sneeze", "27.Kiff.and.Barry.Save.Halfway.There.Day", "54.Kiff.Loses.Barry")]
+        result = inspect_season(scope, files, [], [], [], 0)
+        self.assertEqual(result["known"], 54)
+        self.assertEqual(result["owned"], [1, 27, 54])
+        self.assertIsNone(inspect_season(scope, files[:-1], [], [], [], 0)["known"])
+        paired = scope / "Kiff.S02E01.Kiff.Has.to.Sneeze.Never.Meet.Your.Mailboxes.720p.mkv"
+        self.assertEqual(inspect_season(scope, [paired, *files[1:]], [], [], [], 0)["state"],
+                         "numbering-review")
+        self.assertEqual(inspect_season(scope, files, [], [Path("/final/Kiff S02 [54Ew0]")], [], 0)["state"],
+                         "overlap")
+
     def test_revival_tail_requires_matching_segment_order(self):
         scope = Path("/new/Mike Judge's Beavis and Butt-Head S04 2026 [-20,22of_w0]=check=raw")
         prefix = "Mike.Judges.Beavis.and.Butt-Head.S04E"

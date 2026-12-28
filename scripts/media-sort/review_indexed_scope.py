@@ -140,6 +140,23 @@ def regular_files(title, season, files):
 
 
 def check_segment_order(title, season, files, totals):
+    # https://www.tvmaze.com/shows/66667/kiff/episodes uses individual
+    # segments. Never apply that total to packages pairing two stories.
+    if season == 2 and norm(title) == "kiff":
+        anchors = {"01": "kiffhastosneeze", "27": "kiffandbarrysavehalfwaythereday",
+                   "54": "kifflosesbarry"}
+        matched = set()
+        for file in files:
+            part = re.fullmatch(r"kiffs02e(\d{2})(.+?)(?:480|720|1080|2160)p.*", norm(file.stem))
+            if not part or re.search(r"e\d{2}", part[2]):
+                return False
+            if part[1] in anchors:
+                if part[2] != anchors[part[1]]:
+                    return False
+                matched.add(part[1])
+        if matched == anchors.keys():
+            totals.add(54)
+        return True
     # Only the OVA retains the leading underscore: https://www.b-ch.com/titles/3247/
     if season == 1 and norm(title) == "summer" and files and all(
             re.match(r"(?i)^_summer\.S01E\d+(?:\.|$)", file.stem) for file in files):
