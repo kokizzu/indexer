@@ -7,6 +7,21 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_welsh_shedar_mixed_payload_names(self):
+        folder = Path("Aoki Denshou Welsh and Shedar, Welsh and Shedar S01 2026 [7of_w0]")
+        files = [folder / f"Welsh.and.Shedar.S01E{n:02}.1080p.AMZN.mkv" for n in (*range(1, 8), 10)]
+        files.extend(folder / name for name in (
+            "WELSH _ SHEDAR _ Ep. 8 _ Kitty Broth.mkv",
+            "WELSH _ SHEDAR _ Ep. 9 _ Applesauce.mkv",
+            "[Gecko] Welsh & Shedar - S01E11 [TVER.WEB-DL 1080P AVC, AAC][93303C1C].mkv",
+        ))
+        row = inspect_season(folder, files, [], [], [], 0)
+        self.assertEqual(row.get("missing"), [12], row)
+        for extra in ("WELSH _ SHEDAR _ Ep. 12 _ Trailer", "WELSH _ SHEDAR _ Ep. 8-9 _ Both"):
+            self.assertIsNone(member_number(extra, 1, {"welshshedar"}, []))
+        for season, aliases in ((2, {"welshshedar"}), (1, {"other"})):
+            self.assertIsNone(member_number(files[8].stem, season, aliases, []))
+
     def test_unnumbered_dated_series_vetoes_short_title_gap_recovery(self):
         stage = Path("SANDA S01 [2-2,4-5,8-12of_w0]")
         files = [stage / f"SANDA.S01E{n:02}.720p.HEVC.x265-MeGusta.mkv"
