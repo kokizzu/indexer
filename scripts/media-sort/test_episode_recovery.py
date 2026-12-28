@@ -15,6 +15,15 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_christmas_markets_dated_episode(self):
+        aliases, ranges, totals = recovery.review.season_identity("Europe's Secret Christmas Markets", 1)
+        self.assertEqual(totals, {2})
+        name = "Europes Secret Christmas Markets 2026 S01E02 720p WEB H264-JFF"
+        self.assertIsNotNone(select([release(name)], [], 1, 2, aliases, ranges))
+        self.assertIsNone(select([release(name.replace("2026", "2025"))], [], 1, 2, aliases, ranges))
+        owner = dict(name=name.replace("2026 ", ""), hash="b" * 40)
+        self.assertIsNone(select([release(name)], [owner], 1, 2, aliases, ranges))
+
     def test_explicit_duplicate_peer_does_not_hide_unrelated_gap(self):
         with tempfile.TemporaryDirectory() as root, \
                 patch.object(recovery, "PinnedPaths") as guard, \
