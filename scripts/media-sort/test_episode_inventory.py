@@ -560,6 +560,35 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(result["coverage"]["unseen"], [])
         self.assertEqual(result["coverage"]["folders"][str(scope)], [9])
 
+    def test_bleach_arc_cross_label_veto_and_report_exclude_original_series(self):
+        first = Path("Bleach- Sennen Kessen-hen, Bleach Thousand-Year Blood War S01 [43-43of_w0]")
+        last = Path("Bleach - Thousand Year Blood War S17 [48of_w0]")
+        original = Path("Bleach S01 [20Ew0]")
+        files = {
+            first: [first / "[Judas] Bleach - Thousand Year Blood War - S01E43.mkv"],
+            last: [last / "[ASW] Bleach Thousand-Year Blood War - 01 Sennen Kessen Hen [1080p HEVC x265 10Bit][AAC][39CC8137].mkv",
+                   last / "[EMBER] Bleach- Sennen Kessen-hen - 14.mkv",
+                   last / "[SubsPlease] Bleach - Sennen Kessen Hen - 43 (480p) [8F55790C].mkv",
+                   last / "Bleach.S17E50.DEATH.STRAWBERRY.720p.HEVC.x265-MeGusta[EZTVx.to].mkv"],
+        }
+        folders = [first, last, original]
+        def inspect(scope):
+            return inspect_season(scope, files[scope], [], folders, [], 0,
+                                  video_reader=files.__getitem__, explain=True)
+        for scope, peer in ((first, last), (last, first)):
+            row = inspect(scope)
+            self.assertEqual(row["others"], [str(peer)])
+            self.assertEqual(row["coverage"]["total"], 50)
+            self.assertEqual(row["coverage"]["folders"][str(last)], [1, 14, 43, 50])
+            self.assertEqual(row["coverage"]["repeated"], [43])
+            self.assertNotIn("missing", row)
+            with patch("review_indexed_scope.sorter.manual_alias_rows", return_value=[]):
+                self.assertIn(str(peer), episodes(scope.name, files[scope], self.fail, scope, lambda _: folders)[1])
+        for bad in ("Bleach.S01E02.mkv", "Bleach.S17E51.mkv", "Bleach - 09.mkv"):
+            files[last].append(last / bad)
+            self.assertNotIn("coverage", inspect(first))
+            files[last].pop()
+
     def test_hitori_second_season_variants_and_extras_are_report_only(self):
         scope = Path("Hitori no Shita - The Outcast S02 [22-22of_w0]")
         peer = Path("Hitori no Shita S02 The Outcast [19-24Ew0]=dup6.0GB")

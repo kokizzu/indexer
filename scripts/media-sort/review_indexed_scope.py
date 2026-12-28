@@ -440,7 +440,14 @@ def expand_aliases(aliases, lookup):
         aliases.update(extra)
 
 
+BLEACH_WAR = {"bleachsennenkessenhen", "bleachthousandyearbloodwar"}
+
+
 def alternate_seasons(season, keys):
+    # Only the named arc is distributed as both S01 and S17, not plain Bleach.
+    if season in (1, 17) and BLEACH_WAR.intersection(keys):
+        other = 17 if season == 1 else 1
+        return {alias: other for alias in BLEACH_WAR}
     # Full Gate E11 "Treasure Hunt at Tracen" is distributed as Umayuru S03E11.
     # https://www.youtube.com/watch?v=VWBUUK5plE4
     if season == 1 and "umayurufullgate" in keys:

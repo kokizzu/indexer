@@ -9,7 +9,7 @@ import sys
 import time
 
 from media_mount_guard import PinnedPaths, preflight
-from review_indexed_scope import (NAMED_TOTALS, alias_index, batch_identity, check_segment_order, expand_aliases, folder_index,
+from review_indexed_scope import (BLEACH_WAR, NAMED_TOTALS, alias_index, batch_identity, check_segment_order, expand_aliases, folder_index,
                                   member_number, member_numbers, norm, regular_files, season_identity,
                                   queue_coverage, season_overlaps, split_title, stalled, trailing_aliases)
 import sort_finished_qbt_current as sorter
@@ -27,6 +27,10 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
                  (season == 3 and "umayuru" in aliases))
     if full_gate and total is None:
         total = 26
+    # https://www.tv-tokyo.co.jp/broad_tvtokyo/program/detail/202610/27169_202610262400.html
+    war = season in (1, 17) and BLEACH_WAR.intersection(aliases)
+    if war and total is None:
+        total = 50
     # Blu-ray episode list: https://www.youtube.com/watch?v=rOk5bMOLQY8
     hitori = season == 2 and aliases.intersection({"hitorinoshita", "hitorinoshitatheoutcast"})
     if hitori and total is None:
@@ -57,6 +61,18 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
         legacy = season == 1 and path != scope and aliases.intersection(
             {"hortensiasaga", "heionsedainoidatentachi"})
         for file in members:
+            if war:
+                n = (member_number(file.stem, 1, BLEACH_WAR, []) or
+                     member_number(file.stem, 17, BLEACH_WAR | {"bleach"}, []))
+                if not n and re.fullmatch(
+                        r"\[ASW\] Bleach Thousand-Year Blood War - 01 Sennen Kessen Hen "
+                        r"\[1080p HEVC x265 10Bit\]\[AAC\]\[[0-9A-F]{8}\]", file.stem):
+                    n = 1
+                if not n or n > total:
+                    unmatched.append(str(file))
+                else:
+                    numbers.append(n)
+                continue
             if hitori:
                 disc = re.fullmatch(r"Hitori no Shita - The Outcast S2 - (\d{2}) \(1280x720 HEVC2 AAC\)",
                                     file.stem)
