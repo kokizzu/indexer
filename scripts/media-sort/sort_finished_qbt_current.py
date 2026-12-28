@@ -787,11 +787,30 @@ class QbtClient:
         self.invalidate_files(torrent_hash)
 
     def delete(self, torrent_hash: str, delete_files: bool) -> None:
-        self.request(
-            "POST",
-            "/api/v2/torrents/delete",
-            {"hashes": torrent_hash, "deleteFiles": "true" if delete_files else "false"},
-        )
+        endpoint = "/api/v2/torrents/delete"
+        values = {"hashes": torrent_hash, "deleteFiles": "true" if delete_files else "false"}
+        if not delete_files:
+            self.request("POST", endpoint, values)
+        else:
+            def payload_paths() -> list[Path]:
+                rows = self.info(torrent_hash)
+                if len(rows) != 1 or rows[0].get("state") == "moving":
+                    raise QbtError("missing, ambiguous or moving qB payload")
+                paths = [Path(rows[0].get(key) or "") for key in ("save_path", "content_path")]
+                if any(not p.is_absolute() or ".." in p.parts or p == Path("/") for p in paths):
+                    raise QbtError("unsafe qB payload path")
+                return paths
+
+            # A Downloads symlink can target another volume. Guard both
+            # logical paths and their resolved locations through the POST.
+            paths = payload_paths()
+            with PinnedPaths(paths, write=True) as pins:
+                pinned = [pins.resolve(p) for p in paths]
+                if payload_paths() != paths or [pins.resolve(p) for p in paths] != pinned:
+                    raise QbtError("qB payload path changed before deletion")
+                pins.recheck()
+                self.request("POST", endpoint, values)
+                pins.recheck()
         self.invalidate_files(torrent_hash)
 
 

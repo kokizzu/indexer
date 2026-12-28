@@ -258,6 +258,41 @@ def test_qbt_write_requires_pinned_destination():
     check_pinned_destination("/api/v2/torrents/setLocation", "location")
 
 
+def test_payload_delete_requires_live_mount_and_stable_path():
+    client = MODULE.QbtClient()
+    digest = "b" * 40
+    row = dict(save_path="/media/fixture/alias", content_path="/media/fixture/alias/E08.mkv")
+    with patch.object(client, "info") as info, patch.object(client, "request") as send, \
+            patch.object(MODULE, "PinnedPaths") as guard:
+        client.delete(digest, False)
+        info.assert_not_called()
+        guard.assert_not_called()
+        send.reset_mock()
+        pins = guard.return_value.__enter__.return_value
+        pins.resolve.side_effect = lambda p: p
+        info.return_value = [row]
+        pins.recheck.side_effect = RuntimeError("mount changed")
+        try:
+            client.delete(digest, True)
+        except (RuntimeError, MODULE.QbtError):
+            pass
+        else:
+            raise AssertionError("deleted after mount changed")
+        pins.recheck.side_effect = None
+        info.side_effect = [[row], [dict(row, content_path="/media/fixture/alias/other.mkv")]]
+        try:
+            client.delete(digest, True)
+        except MODULE.QbtError:
+            pass
+        else:
+            raise AssertionError("deleted after content path changed")
+        send.assert_not_called()
+        info.side_effect = None
+        client.delete(digest, True)
+        guard.assert_called_with([Path(row["save_path"]), Path(row["content_path"])], write=True)
+        send.assert_called_once_with("POST", "/api/v2/torrents/delete", {"hashes": digest, "deleteFiles": "true"})
+
+
 def check_pinned_destination(endpoint, key):
     client = MODULE.QbtClient()
     folder = Path("/media/fixture/season")
@@ -1362,6 +1397,7 @@ def main() -> None:
     test_previous_as_batch_results_through_full_planner()
     test_mixed_editions_are_not_merge_losers()
     test_qbt_write_requires_pinned_destination()
+    test_payload_delete_requires_live_mount_and_stable_path()
     test_reviewed_nested_release_extras()
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
