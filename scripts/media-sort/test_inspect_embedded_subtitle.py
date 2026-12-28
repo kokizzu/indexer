@@ -68,6 +68,15 @@ def main() -> None:
         ):
             result = MODULE.inspect_embedded_subtitle(media, 2)
         assert result["english_signal"] is False, result
+        # An English intro alone must not look like sustained English dialogue.
+        mixed = english + b"\n" + french.replace(b"00:00:", b"00:30:") + b"\n" + french.replace(b"00:00:", b"00:59:")
+        evidence = MODULE.evidence(media, 10, 2, mixed)
+        assert evidence["english_signal"]
+        assert evidence["last_cue_start_s"] == 3541
+        assert [row["cues"] for row in evidence["thirds"]] == [2, 1, 1]
+        assert [row["english_pairs"] for row in evidence["thirds"]] == [2, 0, 0]
+        assert "Bonjour" not in str(evidence)
+        assert MODULE.evidence(media, 10, 2, b"invalid")["thirds"] == []
 
         with patch.object(
             MODULE.subprocess,
@@ -94,6 +103,7 @@ def main() -> None:
         assert multi.call_count == 1
         assert [t["stream_index"] for t in tracks] == [3, 7]
         assert tracks[0]["english_word_ratio"] < tracks[1]["english_word_ratio"]
+        assert sum(row["english_pairs"] for row in tracks[1]["thirds"]) == 2
         assert all("english_signal" not in t for t in tracks)
         assert MODULE.stream_indices("3,7") == [3, 7]
         assert tracks[1]["srt_sha256"] == hashlib.sha256(english).hexdigest()

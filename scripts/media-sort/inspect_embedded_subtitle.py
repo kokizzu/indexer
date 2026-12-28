@@ -65,8 +65,31 @@ def cue_text_digest(text: str) -> str | None:
     return digest.hexdigest()
 
 
+ENGLISH_PAIR = re.compile(
+    r"\b(?:this is|that is|she was|he was|you know|do you|did you|are you|you are|i have|i am|"
+    r"i was|i don['’]t|i can['’]t|i think|it was|it is|what do|what are|we have|you have|"
+    r"have to|want to|going to|to the|of the|in the|on the|for the)\b", re.I)
+
+
+def dialogue_distribution(text: str) -> dict:
+    """Count cues containing common English pairs by timeline third, not a language verdict."""
+    cues = []
+    for block in re.split(r"\n[ \t]*\n+", text.replace("\r\n", "\n").strip()):
+        _, stamp, body = block.split("\n", 2)
+        hours, minutes, seconds = map(int, stamp[:8].split(":"))
+        cues.append((hours * 3600 + minutes * 60 + seconds, " ".join(body.split())))
+    last = max(start for start, _ in cues)
+    thirds = [dict(cues=0, english_pairs=0) for _ in range(3)]
+    for start, body in cues:
+        row = thirds[start * 3 // (last + 1)]
+        row["cues"] += 1
+        row["english_pairs"] += int(bool(ENGLISH_PAIR.search(body)))
+    return {"last_cue_start_s": last, "thirds": thirds}
+
+
 def evidence(path: Path, size: int, stream_index: int, data: bytes):
     text = data.decode("utf-8-sig", errors="replace")
+    digest = cue_text_digest(text)
     return {
         "path": str(path),
         "size": size,
@@ -74,7 +97,8 @@ def evidence(path: Path, size: int, stream_index: int, data: bytes):
         "subtitle_bytes": len(data),
         # Compare the rendered SRT, not the original styling or video edition.
         "srt_sha256": hashlib.sha256(data).hexdigest(),
-        "cue_text_sha256": cue_text_digest(text),
+        "cue_text_sha256": digest,
+        **(dialogue_distribution(text) if digest else {"last_cue_start_s": None, "thirds": []}),
         "cue_count": len(TIMESTAMP.findall(text)),
         "english_signal": verify_english_srt_text(text),
     }
