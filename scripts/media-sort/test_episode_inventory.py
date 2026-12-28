@@ -7,6 +7,21 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_seasons_with_no_total_on_folder(self):
+        for title, season, marker, end, total, gaps in (
+            ("Beast Games", 1, "-5,7-9", 9, 10, [6, 10]),
+            ("Beast Games", 2, "-5,7-10", 10, 10, [6]),
+            ("Blue Lights", 3, "-2,4-6", 6, 6, [3]),
+            ("Boarders", 3, "2-6", 6, 6, [1]),
+            ("Bel-Air", 3, "1,3-10", 10, 10, [2]),
+        ):
+            with self.subTest(title=title, season=season):
+                scope = Path(f"{title} S{season:02} [{marker}of_w0]")
+                files = [scope / f"{title}.S{season:02}E{n:02}.720p.mkv"
+                         for n in range(1, end + 1) if n not in gaps]
+                row = inspect_season(scope, files, [], [], [], 0)
+                self.assertEqual((row["known"], row["missing"]), (total, gaps))
+
     def test_year_before_season_blocks_duplicate_recovery_not_an_edition_decision(self):
         stage = Path("Agatha All Along S01 [1,3-9of_w0]")
         final = Path("Agatha All Along 2024 S01 [9Ew0]=next2watch9")
