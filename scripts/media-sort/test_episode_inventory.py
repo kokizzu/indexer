@@ -7,6 +7,28 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_judas_wrapper_only_supplies_overlap_evidence(self):
+        scope = Path("[Judas] Bem (Season 1) [1080p][HEVC x265 10bit][Eng-Sub]")
+        final = Path("Bem 2019 [12Ew0]")
+        movie = Path("Bem Movie - Become Human [0-0of_w0]")
+        files = [scope / f"[Judas] Bem - {n:02}.mkv" for n in range(1, 13)]
+        library = [final / f"[HorribleSubs] Bem - {n:02} [360p].mkv" for n in range(1, 13)]
+        row = inspect_season(scope, files, [], [final, movie], [], 0, video_reader=lambda _: library)
+        self.assertEqual(row.get("others"), [str(final)])
+        self.assertEqual(row["coverage"]["repeated"], list(range(1, 13)))
+        self.assertEqual(inspect_season(scope, files[:-1], [], [movie], [], 0)["state"], "identity-review")
+        self.assertNotIn("coverage", inspect_season(scope, files, [], [final], [], 0,
+                                                   video_reader=lambda _: [final / "Bem Movie - 00.mkv"]))
+        reverse = inspect_season(Path("Bem S01 [1of_w0]"), [Path("Bem S01 [1of_w0]/Bem - 01.mkv")],
+                                 [], [scope], [], 0, video_reader=lambda _: files)
+        self.assertEqual(reverse["state"], "overlap")
+
+    def test_fractional_special_is_not_a_season_prefix(self):
+        folder = Path("86 - Eighty Six [21of_w0]")
+        special = folder / "[SubsPlease] 86 - Eighty Six - 21.5 (480p) [4171D69F].mkv"
+        self.assertIsNone(member_number(special.stem, 1, {"86eightysix"}, []))
+        self.assertEqual(inspect_season(folder, [special], [], [], [], 0)["state"], "identity-review")
+
     def test_welsh_shedar_mixed_payload_names(self):
         folder = Path("Aoki Denshou Welsh and Shedar, Welsh and Shedar S01 2026 [7of_w0]")
         files = [folder / f"Welsh.and.Shedar.S01E{n:02}.1080p.AMZN.mkv" for n in (*range(1, 8), 10)]

@@ -9,7 +9,7 @@ import sys
 import time
 
 from media_mount_guard import PinnedPaths, preflight
-from review_indexed_scope import (NAMED_TOTALS, alias_index, check_segment_order, expand_aliases, folder_index,
+from review_indexed_scope import (NAMED_TOTALS, alias_index, batch_identity, check_segment_order, expand_aliases, folder_index,
                                   member_numbers, norm, regular_files, season_identity,
                                   queue_coverage, season_overlaps, split_title, stalled, trailing_aliases)
 import sort_finished_qbt_current as sorter
@@ -54,7 +54,8 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
 
 
 def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=indexed_files):
-    title, season = split_title(scope)
+    batch = batch_identity(scope)
+    title, season = batch or split_title(scope)
     named = season is None and norm(title) in NAMED_TOTALS
     if not files or (not season and not named):
         return dict(state="identity-review")
@@ -80,6 +81,8 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
             if coverage:
                 result["coverage"] = coverage
         return result
+    if batch:
+        return dict(state="identity-review")
     counts = Counter(n for file in files for n in member_numbers(file.stem, season, aliases, ranges))
     seen = counts.keys()
     if None in seen or 0 in seen:
@@ -146,7 +149,7 @@ def main():
             if any(file.parent != path for file in files):
                 results[str(path)] = dict(state="nested-review")
             else:
-                season = split_title(path)[1]
+                season = (batch_identity(path) or split_title(path))[1]
                 if season not in lookups:
                     lookups[season] = alias_index(rows, season)
                 results[str(path)] = inspect_season(path, files, queue, index, lookups[season], now)

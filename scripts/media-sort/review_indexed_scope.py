@@ -356,10 +356,20 @@ def undated_lookup(path):
     return set()
 
 
+def batch_identity(path):
+    # Release wrappers can veto a duplicate, but cannot establish a gap.
+    match = re.fullmatch(
+        r"(?i)\[Judas\] ([^()[\]]+) \(Season (0?[1-9]|[1-9]\d)\) "
+        r"\[\d{3,4}p\](?:\[(?:HEVC x265 10bit|Eng-Sub)\])*", path.name)
+    if match:
+        return match[1], int(match[2])
+    return None
+
+
 def folder_index(folders):
     index = defaultdict(set)
     for path in folders:
-        title, season = split_title(path)
+        title, season = batch_identity(path) or split_title(path)
         # Old batch names can hide the season behind truncated codec tags.
         # Use this only to detect overlaps, never to authorize a move.
         if season is None:
@@ -470,6 +480,8 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://www.crunchyroll.com/watch/G14U4MQ4X/wishing-to-become-human-someday
+    (1, 12, {"bem", "bem2019"}),
     # https://www.primevideo.com/detail/0MAD5PLIRWKVKH3WX4IHVTE2HU
     (1, 15, {"nanatsunomakengashihaisuru", "reignofthesevenspellblades", "nanatsuma"}),
     # https://store.crunchyroll.com/products/world-witches-take-off-blu-ray-704400107290.html
