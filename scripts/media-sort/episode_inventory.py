@@ -49,6 +49,10 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
     kaiju = season == 2 and aliases.intersection({"kaijuno8", "kaijuu8gou"})
     if kaiju and total is None:
         total = 11
+    # https://kusuriyanohitorigoto.jp/season2/episodes/25.php through 48.php
+    apothecary = season == 2 and "kusuriyanohitorigoto" in aliases
+    if apothecary and total is None:
+        total = 24
     counts = Counter()
     folders = {}
     unassigned = []
@@ -70,11 +74,30 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
             unreadable.append(str(path))
             continue
         numbers = []
+        # Require both endpoints before accepting a peer's title-less filenames.
+        apothecary_disc = apothecary and path != scope and {
+            "S02E01-Maomao and Maomao [F878C427]", "S02E24-The Beginning [42003257]"
+        } <= {f.stem for f in members}
         # Older library encodes omit the series name. Only describe their
         # numbering in overlap reports, never in queue or move decisions.
         legacy = season == 1 and path != scope and aliases.intersection(
             {"hortensiasaga", "heionsedainoidatentachi"})
         for file in members:
+            if apothecary:
+                absolute = re.fullmatch(
+                    r"(?:S02E(\d{2}) - )?\[(?:ASW|EMBER|SubsPlease)\] Kusuriya no Hitorigoto - "
+                    r"(\d{2})(?:v\d+)?(?: (?:\(480p\) |\[1080p HEVC\])\[[A-F0-9]{8}\])?", file.stem)
+                if absolute:
+                    n = int(absolute[2]) - 24
+                    if 1 <= n <= 24 and (not absolute[1] or int(absolute[1]) == n):
+                        numbers.append(n)
+                    else:
+                        unmatched.append(str(file))
+                    continue
+                if apothecary_disc and (bare := re.fullmatch(
+                        r"S02E(\d{2})-(?!E\d|.*S\d+E\d)[A-Z][^\[\]]+ \[[0-9A-F]{8}\]", file.stem)):
+                    numbers.append(int(bare[1]))
+                    continue
             if edgerunners:
                 short = re.fullmatch(r"\[Judas\] Cyberpunk - S02E(0[1-9]|10)\.?", file.stem)
                 if short:

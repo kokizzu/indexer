@@ -847,6 +847,28 @@ class InventoryTest(unittest.TestCase):
                 self.assertEqual(result["coverage"]["repeated"], [ep])
                 self.assertEqual(result["coverage"]["folders"][str(scope)], [ep])
 
+    def test_apothecary_s02_overlap_requires_consistent_absolute_numbers(self):
+        scope = Path("/new/Kusuriya no Hitorigoto, The Apothecary Diaries S02 2025 [24EwX]=dup")
+        other = Path("/final/Kusuriya no Hitorigoto, The Apothecary Diaries S02 2025 [24EwX]")
+        staged = [scope / "S02E01 - [SubsPlease] Kusuriya no Hitorigoto - 25v2 (480p) [8B127886].mkv",
+                  scope / "[ASW] Kusuriya no Hitorigoto - 33 [1080p HEVC][FF40CD63].mkv",
+                  scope / "[EMBER] Kusuriya no Hitorigoto - 48.mkv"]
+        final = [other / "S02E01-Maomao and Maomao [F878C427].mkv",
+                 other / "S02E24-The Beginning [42003257].mkv"]
+
+        def check():
+            return inspect_season(scope, staged, [], [other], [], 0, video_reader=lambda _: final, explain=True)
+
+        row = check()
+        self.assertEqual(row["state"], "overlap")
+        self.assertEqual(row["coverage"]["total"], 24)
+        self.assertEqual(row["coverage"]["folders"][str(scope)], [1, 9, 24])
+        self.assertEqual(row["coverage"]["repeated"], [1, 24])
+        staged[0] = scope / staged[0].name.replace("25v2", "26v2")
+        self.assertEqual(check()["review"]["unmatched"], [str(staged[0])])
+        staged[0] = scope / "[EMBER] Kusuriya no Hitorigoto - 49.mkv"
+        self.assertNotIn("coverage", check())
+
     def test_kaiju_absolute_peer_and_special_only_scope(self):
         scope = Path("Kaiju No 8 S02 [0-0of_w0]")
         peer = Path("Kaijuu 8-gou S02 2025 [13-23EwE]")
