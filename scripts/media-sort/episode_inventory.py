@@ -27,6 +27,10 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
                  (season == 3 and "umayuru" in aliases))
     if full_gate and total is None:
         total = 26
+    # Blu-ray episode list: https://www.youtube.com/watch?v=rOk5bMOLQY8
+    hitori = season == 2 and aliases.intersection({"hitorinoshita", "hitorinoshitatheoutcast"})
+    if hitori and total is None:
+        total = 24
     counts = Counter()
     folders = {}
     unassigned = []
@@ -53,6 +57,20 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
         legacy = season == 1 and path != scope and aliases.intersection(
             {"hortensiasaga", "heionsedainoidatentachi"})
         for file in members:
+            if hitori:
+                disc = re.fullmatch(r"Hitori no Shita - The Outcast S2 - (\d{2}) \(1280x720 HEVC2 AAC\)",
+                                    file.stem)
+                if (disc and disc[1] == "00") or re.fullmatch(
+                        r"(?:\[AceAres\] Hitori No Shita - The Outcast S2 – "
+                        r"(?:Hitori No Shita Raten Taishou Arc Pre-Broadcast Special|OVA 1)|"
+                        r"\[GuodongSubs\] The Outcast S2 OVA \[1080p\]) \[[A-F0-9]{8}\]", file.stem):
+                    unassigned.append(str(file))
+                    continue
+                sub = re.fullmatch(r"\[GuodongSubs\] Hitori no Shita - EP(19|2[0-4])"
+                                   r"(?:v2| \(2\))? \[[A-F0-9]{8}\]", file.stem)
+                if disc or (sub and re.search(r"\bS02\b", path.name)):
+                    numbers.append(int((disc or sub)[1]))
+                    continue
             if season == 2 and "mairimashitairumakun" in aliases:
                 disc = re.fullmatch(
                     r"\[Shiniori-Raws\] Mairimashita! Iruma-kun S2 - (?:(\d{2})|21 END|NCOP|NCED) "

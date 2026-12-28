@@ -560,6 +560,31 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(result["coverage"]["unseen"], [])
         self.assertEqual(result["coverage"]["folders"][str(scope)], [9])
 
+    def test_hitori_second_season_variants_and_extras_are_report_only(self):
+        scope = Path("Hitori no Shita - The Outcast S02 [22-22of_w0]")
+        peer = Path("Hitori no Shita S02 The Outcast [19-24Ew0]=dup6.0GB")
+        staged = [scope / "[HorribleSubs] Hitori no Shita - The Outcast S2 - 22 [480p].mkv"]
+        extras = [peer / "Hitori no Shita - The Outcast S2 - 00 (1280x720 HEVC2 AAC).mkv",
+                  peer / "[GuodongSubs] The Outcast S2 OVA [1080p] [AB754F2A].mkv",
+                  peer / "[AceAres] Hitori No Shita - The Outcast S2 – OVA 1 [B9DBC1D6].mkv"]
+        files = extras + [peer / "Hitori no Shita - The Outcast S2 - 22 (1280x720 HEVC2 AAC).mkv",
+                          peer / "[GuodongSubs] Hitori no Shita - EP19 (2) [2430E9D4].mkv",
+                          peer / "[GuodongSubs] Hitori no Shita - EP20v2 [6D67F122].mkv"]
+        def report():
+            return inspect_season(scope, staged, [], [peer], [], 0,
+                                  video_reader=lambda _: files, explain=True)
+        row = report()
+        self.assertEqual(row["coverage"]["total"], 24)
+        self.assertEqual(row["coverage"]["folders"][str(peer)], [19, 20, 22])
+        self.assertEqual(row["coverage"]["repeated"], [22])
+        self.assertEqual(row["coverage"]["unassigned"], sorted(map(str, extras)))
+        self.assertNotIn("missing", row)
+        for name in ("Hitori no Shita - The Outcast S2 - 25 (1280x720 HEVC2 AAC).mkv",
+                     "[GuodongSubs] Other - EP23 [AB754F2A].mkv"):
+            files.append(peer / name)
+            self.assertNotIn("coverage", report())
+            files.pop()
+
     def test_umayuru_full_gate_vetoes_s03_gaps_not_original_series(self):
         full = Path("Umayuru Full Gate! S01 2026 [11of26Ew0]=check")
         third = Path("Umayuru S03 [12-13of_w0]")
