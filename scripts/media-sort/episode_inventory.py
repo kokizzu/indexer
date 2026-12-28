@@ -19,15 +19,20 @@ def indexed_files(path):
     return [Path(row["path"]) for row in sorter.indexed_videos(path)]
 
 
-def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges, total):
+def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges, total, *, explain=False):
     # Describe indexed numbers only. Neither edition equivalence nor playback is implied.
     counts = Counter()
     folders = {}
     unassigned = []
+    unreadable = []
+    unmatched = []
     for path in [scope, *map(Path, others)]:
         members = files if path == scope else video_reader(path)
         if not members or any(file.parent != path for file in members):
-            return None
+            if not explain:
+                return None
+            unreadable.append(str(path))
+            continue
         numbers = []
         # Older library encodes omit the series name. Only describe their
         # numbering in overlap reports, never in queue or move decisions.
@@ -72,16 +77,28 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
             ):
                 numbers.extend((1, 2))
             else:
-                numbers.extend(member_numbers(file.stem, season, aliases, ranges))
-        if not numbers or any(not number or number > total for number in numbers):
+                parsed = member_numbers(file.stem, season, aliases, ranges)
+                if any(not n or (total is not None and n > total) for n in parsed):
+                    if not explain:
+                        return None
+                    unmatched.append(str(file))
+                    continue
+                numbers.extend(parsed)
+        if not numbers and not explain:
             return None
         folders[str(path)] = sorted(set(numbers))
         counts.update(numbers)
+    # Never infer gaps from ambiguous members, missing index rows or a folder label.
+    if total is None or unmatched or unreadable or not all(folders.values()):
+        return dict(review=dict(known=total, observed=folders, unmatched=sorted(unmatched),
+                                unreadable=sorted(unreadable), unassigned=sorted(unassigned)))
+    if any(not n or n > total for n in counts):
+        return None
     result = dict(total=total, folders=folders, unseen=sorted(set(range(1, total + 1)) - counts.keys()),
                   repeated=sorted(n for n, count in counts.items() if count > 1))
     if unassigned:
         result["unassigned"] = sorted(unassigned)
-    return result
+    return dict(coverage=result)
 
 
 def act_ii_installments(files):
@@ -108,7 +125,7 @@ def act_ii_installments(files):
     return {key: sorted(values) for key, values in parts.items() if values}
 
 
-def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=indexed_files):
+def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=indexed_files, explain=False):
     batch = batch_identity(scope)
     title, season = batch or split_title(scope)
     named = season is None and norm(title) in NAMED_TOTALS
@@ -137,11 +154,11 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
         # ITVX numbers Supernova Part 2 as S01E20. Only use this order for overlap evidence.
         if norm(title) == "startrekprodigy" and season == 1 and not totals:
             totals = {20}
-        if totals:
-            coverage = overlap_coverage(scope, files, result["others"], video_reader, season,
-                                        aliases, ranges, next(iter(totals)))
-            if coverage:
-                result["coverage"] = coverage
+        if totals or explain:
+            evidence = overlap_coverage(scope, files, result["others"], video_reader, season,
+                                        aliases, ranges, next(iter(totals), None), explain=explain)
+            if evidence:
+                result.update(evidence)
         return result
     if batch:
         return dict(state="identity-review")
@@ -204,6 +221,7 @@ def main():
         for item in queue:
             item["_key"] = norm(item["name"])
         results, lookups = {}, {}
+        focus = os.getenv("MEDIA_INVENTORY_MATCH", "")
         now = time.time()
         for path in paths:
             if path.parent not in roots:
@@ -215,10 +233,11 @@ def main():
                 season = (batch_identity(path) or split_title(path))[1]
                 if season not in lookups:
                     lookups[season] = alias_index(rows, season)
-                results[str(path)] = inspect_season(path, files, queue, index, lookups[season], now)
+                results[str(path)] = inspect_season(path, files, queue, index, lookups[season], now,
+                                                    explain=bool(focus and focus.casefold() in str(path).casefold()))
         pins.recheck()
     # Detailed exports are opt-in. Keep the default interactive report bounded.
-    selected = report_rows(results, os.getenv("MEDIA_INVENTORY_MATCH", ""))
+    selected = report_rows(results, focus)
     print(json.dumps(dict(entries=count, qb=len(queue), aliases=len(rows),
                           elapsed=round(time.monotonic() - started, 3),
                           counts=Counter(r["state"] for r in results.values()), results=selected)))

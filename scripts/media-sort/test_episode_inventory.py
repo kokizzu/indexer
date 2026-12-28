@@ -7,6 +7,31 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_focused_overlap_explains_mixed_folders_without_inferring_gaps(self):
+        scope = Path("Tougen Anki S01 [1of_w0]")
+        other = Path("Tougen Anki S01 [24Ew0]")
+        files = [scope / "Mary the Mother Of Jesus.avi", scope / "[SubsPlease] Link Click S3 - 09.mkv"]
+        peers = [other / "[Judas] Tougen Anki - S01E03.mkv"]
+        row = inspect_season(scope, files, [], [other], [], 0, video_reader=lambda _: peers, explain=True)
+        self.assertEqual(row["state"], "overlap")
+        self.assertNotIn("coverage", row)
+        self.assertNotIn("missing", row)
+        self.assertEqual(row["review"]["unmatched"], sorted(map(str, files)))
+        self.assertEqual(row["review"]["observed"][str(other)], [3])
+        self.assertEqual(row["review"]["observed"][str(scope)], [])
+        self.assertNotIn("review", inspect_season(scope, files, [], [other], [], 0, video_reader=lambda _: peers))
+
+    def test_unverified_total_is_not_inferred_from_partial_folder_markers(self):
+        scope = Path("Example Serial S01 [3-3of_w0]")
+        peer = Path("Example Serial S01 [12Ew0]")
+        staged = [scope / "Example.Serial.S01E03.mkv"]
+        row = inspect_season(scope, staged, [], [peer], [], 0, video_reader=lambda _: [], explain=True)
+        self.assertIsNone(row["review"]["known"])
+        self.assertEqual(row["review"]["unreadable"], [str(peer)])
+        self.assertEqual(row["review"]["observed"], {str(scope): [3]})
+        self.assertNotIn("coverage", row)
+        self.assertNotIn("missing", row)
+
     def test_jujutsu_third_season_local_and_absolute_overlap(self):
         scope = Path("Jujutsu Kaisen S03 2026 [3-4,7,11of12Ew0]=dup1.55GB=check")
         peer = Path("Jujutsu Kaisen S03 2026 [12Ew0]")
