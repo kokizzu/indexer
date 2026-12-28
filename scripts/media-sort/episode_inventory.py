@@ -287,6 +287,12 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
         if norm(title) == "startrekprodigy" and season == 1 and not totals:
             totals = {20}
         release = OVERLAP_RELEASES.get((season, norm(title.split(",")[0])))
+        # The short title alone is ambiguous. Match the 2026 broadcast only.
+        # https://www.bnfw.co.jp/eye/articles/n26746/
+        if season == 1 and norm(title) == "mao" and all(
+                any(file.name.startswith(prefix) for file in files)
+                for prefix in ("MAO.S01E01.Nanoka.and.Mao.", "MAO.S01E26.Yurakos.World.")):
+            release = (26, "broadcast")
         if totals or explain or release:
             evidence = overlap_coverage(scope, files, result["others"], video_reader, season,
                                         aliases, ranges, next(iter(totals), None), explain=explain,

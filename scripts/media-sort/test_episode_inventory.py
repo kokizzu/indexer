@@ -7,6 +7,23 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_mao_requires_both_broadcast_endpoints(self):
+        scope = Path("MAO S01 [26of_w0]")
+        peer = Path("MAO S01 [17-17of_w0]")
+        premiere = scope / "MAO.S01E01.Nanoka.and.Mao.1080p.mkv"
+        finale = scope / "MAO.S01E26.Yurakos.World.1080p.mkv"
+
+        def inspect(files):
+            return inspect_season(scope, files, [], [peer], [], 0,
+                                  video_reader=lambda _: [peer / "MAO.S01E17.720p.HEVC.x265-MeGusta.mkv"])
+
+        for endpoint in (premiere, finale):
+            self.assertNotIn("coverage", inspect([endpoint]))
+        row = inspect([premiere, scope / "MAO.S01E17.Maogui.mkv", finale])
+        self.assertEqual(row["coverage"]["total"], 26)
+        self.assertEqual(row["coverage"]["repeated"], [17])
+        self.assertNotIn("missing", row)
+
     def test_overlap_release_sets_never_promote_or_queue(self):
         for title, season, count, extent in (
             ("Hokuto no Ken (2026)", 1, 14, "first-cour"),
