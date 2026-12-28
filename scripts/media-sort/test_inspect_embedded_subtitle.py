@@ -72,6 +72,37 @@ def main() -> None:
             else:
                 raise AssertionError("failed subtitle extraction must be reported")
 
+        def extract(command, **kwargs):
+            assert [command[i + 1] for i, arg in enumerate(command) if arg == "-map"] == ["0:3", "0:7"]
+            for dest, data in zip([a for a in command if a.startswith("pipe:")], (french, english)):
+                fd = int(dest.split(":")[1])
+                assert fd in kwargs["pass_fds"]
+                os.write(fd, data)
+            return SimpleNamespace(returncode=0, stderr=b"")
+
+        with patch.object(MODULE.subprocess, "run", side_effect=extract) as multi:
+            tracks = MODULE.inspect_tracks(media, [3, 7], pass_fds=(), display_path=media)
+        assert multi.call_count == 1
+        assert [t["stream_index"] for t in tracks] == [3, 7]
+        assert tracks[0]["english_word_ratio"] < tracks[1]["english_word_ratio"]
+        assert all("english_signal" not in t for t in tracks)
+        assert MODULE.stream_indices("3,7") == [3, 7]
+        assert tracks[1]["srt_sha256"] == hashlib.sha256(english).hexdigest()
+        assert "story and you" not in str(tracks)
+        with patch.object(MODULE.subprocess, "run", return_value=SimpleNamespace(returncode=1, stderr=b"")):
+            try:
+                MODULE.inspect_tracks(media, [3, 7], pass_fds=(), display_path=media)
+            except ValueError as exc:
+                assert "extraction failed" in str(exc)
+            else:
+                raise AssertionError("failed multi-track extraction returned a partial result")
+        for invalid in ("2,2", "-1,2", "1,x", ",".join(map(str, range(65)))):
+            try:
+                MODULE.stream_indices(invalid)
+            except ValueError:
+                continue
+            raise AssertionError(invalid)
+
         calls = {}
 
         class FakePinnedPaths:

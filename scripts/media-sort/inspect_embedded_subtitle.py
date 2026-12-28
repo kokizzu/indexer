@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Inspect one embedded text subtitle without creating sidecar files."""
+"""Inspect selected text subtitles in one pass without creating sidecar files."""
 
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 
 from media_mount_guard import PinnedPaths, preflight
-from rename_verified_movie_folder import verify_english_srt_text
+from rename_verified_movie_folder import ENGLISH_WORDS, verify_english_srt_text
 
 
 TIMESTAMP = re.compile(
@@ -44,36 +46,86 @@ def inspect_embedded_subtitle(
         detail = result.stderr.decode("utf-8", errors="replace").strip()[-500:]
         raise ValueError(f"subtitle extraction failed: {detail or result.returncode}")
 
-    text = result.stdout.decode("utf-8-sig", errors="replace")
+    return evidence(display_path or path, path.stat().st_size, stream_index, result.stdout)
+
+
+def evidence(path: Path, size: int, stream_index: int, data: bytes):
+    text = data.decode("utf-8-sig", errors="replace")
     return {
-        "path": str(display_path or path),
-        "size": path.stat().st_size,
+        "path": str(path),
+        "size": size,
         "stream_index": stream_index,
-        "subtitle_bytes": len(result.stdout),
+        "subtitle_bytes": len(data),
         # Compare the rendered SRT, not the original styling or video edition.
-        "srt_sha256": hashlib.sha256(result.stdout).hexdigest(),
+        "srt_sha256": hashlib.sha256(data).hexdigest(),
         "cue_count": len(TIMESTAMP.findall(text)),
         "english_signal": verify_english_srt_text(text),
     }
 
 
+def stream_indices(value: str) -> list[int]:
+    indices = [int(part) for part in value.split(",")]
+    if min(indices) < 0 or len(indices) > 64 or len(set(indices)) != len(indices):
+        raise ValueError("expected 1-64 distinct non-negative indices")
+    return indices
+
+
+def inspect_tracks(path: Path, indices: list[int], *, pass_fds: tuple[int, ...], display_path: Path):
+    if path.is_symlink() or not path.is_absolute() or not path.is_file():
+        raise ValueError("expected an absolute regular file")
+    before = path.stat()
+    limit = 2 * 1024 * 1024
+    command = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-i", str(path)]
+    # Independent anonymous outputs avoid pipe backpressure and sidecars.
+    with ExitStack() as stack:
+        outputs = {}
+        for index in indices:
+            fd = os.memfd_create("subtitle")
+            stack.callback(os.close, fd)
+            outputs[index] = fd
+            command.extend(["-map", f"0:{index}", "-c:s", "srt", "-fs", str(limit),
+                            "-f", "srt", f"pipe:{fd}"])
+        result = subprocess.run(command, capture_output=True, timeout=180,
+                                pass_fds=(*pass_fds, *outputs.values()))
+        after = path.stat()
+        if result.returncode or result.stderr or not os.path.samestat(before, after) or (
+            before.st_size, before.st_mtime_ns, before.st_ctime_ns
+        ) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+            raise ValueError("subtitle extraction failed or media changed")
+        tracks = []
+        for index, fd in outputs.items():
+            data = os.pread(fd, limit, 0)
+            if len(data) >= limit:
+                raise ValueError(f"subtitle {index} reached extraction limit")
+            track = evidence(display_path, before.st_size, index, data)
+            # The single-stream common-word test also matches other languages.
+            # Report a ranking hint only, never an automatic edition decision.
+            track.pop("english_signal")
+            words = re.findall(r"[^\W\d_]+", data.decode(errors="replace").casefold())
+            track["english_word_ratio"] = round(sum(w in ENGLISH_WORDS for w in words) / max(1, len(words)), 4)
+            tracks.append(track)
+        return tracks
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("media", type=Path)
-    parser.add_argument("stream_index", type=int)
+    parser.add_argument("stream_index", type=stream_indices, help="one index or comma-separated indices")
     args = parser.parse_args(argv[1:])
     try:
         path = args.media.expanduser()
         preflight([path], False)
         with PinnedPaths([path]) as pinned:
-            result = inspect_embedded_subtitle(
-                pinned.resolve(path), args.stream_index,
+            single = len(args.stream_index) == 1
+            inspect = inspect_embedded_subtitle if single else inspect_tracks
+            result = inspect(
+                pinned.resolve(path), args.stream_index[0] if single else args.stream_index,
                 pass_fds=tuple(pinned.fds.values()), display_path=path,
             )
             pinned.recheck()
         print(json.dumps(result, sort_keys=True))
         return 0
-    except (OSError, RuntimeError, ValueError) as exc:
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
         print(str(exc), file=sys.stderr)
         return 1
 
