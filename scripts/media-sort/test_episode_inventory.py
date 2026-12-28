@@ -7,6 +7,40 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_aoashi_first_season_is_not_second_cour(self):
+        scope = Path("Ao Ashi, Aoashi S02 2026 [12of24Ew0]=check")
+        peer = Path("Ao Ashi [24Ew0]")
+        files = [scope / f"[ASW] Ao Ashi S2 - {n:02} [1080p HEVC].mkv" for n in range(1, 13)]
+        batch = [peer / f"[ASW] Ao Ashi - {n:02}v2 [1080p HEVC].mkv" for n in range(1, 25)]
+
+        def inspect():
+            return inspect_season(scope, files, [], [peer], [], 0, explain=True, video_reader=lambda _: batch)
+
+        row = inspect()
+        self.assertEqual(row["state"], "overlap")
+        self.assertEqual(row["coverage"]["prior_seasons"][str(peer)], dict(season=1, owned=list(range(1, 25))))
+        self.assertEqual(row["coverage"]["extent"], "first-cour")
+        self.assertEqual(row["coverage"]["repeated"], [])
+        self.assertEqual(row["coverage"]["unseen"], [])
+        batch.pop()
+        self.assertNotIn("coverage", inspect())
+
+    def test_tsubasa_junior_youth_requires_explicit_s2(self):
+        scope = Path("Captain Tsubasa S02 [8-8of_w0]")
+        peer = Path("Captain Tsubasa S02 2001 [39Ew0]")
+        files = [scope / "[SubsPlease] Captain Tsubasa S2 - 08v2 (480p) [F49988BB].mkv"]
+        batch = [peer / f"[ASW] Captain Tsubasa S2 - {n:02} [1080p HEVC].mkv" for n in range(1, 40)]
+
+        def inspect():
+            return inspect_season(scope, files, [], [peer], [], 0, explain=True, video_reader=lambda _: batch)
+
+        row = inspect()
+        self.assertEqual(row["state"], "overlap")
+        self.assertEqual(row["coverage"]["total"], 39)
+        self.assertEqual(row["coverage"]["repeated"], [8])
+        batch[0] = peer / "Captain Tsubasa - 01.mkv"
+        self.assertNotIn("coverage", inspect())
+
     def test_absolute_last_boss_batch_checks_second_season_only(self):
         title = "Yasei no Last Boss ga Arawareta!"
         scope = Path(title + " S01 [24-24of_w0]")

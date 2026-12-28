@@ -23,6 +23,10 @@ def indexed_files(path):
 
 # Report-only boundaries, not season totals for routing or recovery.
 OVERLAP_RELEASES = {
+    # https://aoashi-pr.com/news/642/
+    (2, "aoashi"): (12, "first-cour"),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=26647
+    (2, "captaintsubasa"): (39, "junior-youth"),
     # https://hokuto-anime.com/story/14.html
     (1, "hokutonoken2026"): (14, "first-cour"),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28823
@@ -74,6 +78,7 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
         total = 13
     counts = Counter()
     folders = {}
+    prior_seasons = {}
     unassigned = []
     unreadable = []
     unmatched = []
@@ -91,6 +96,19 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
             if not explain:
                 return None
             unreadable.append(str(path))
+            continue
+        # The legacy 2001 label alone cannot establish Junior Youth.
+        if release == (39, "junior-youth") and not all(
+                f.stem.startswith(("[ASW] Captain Tsubasa S2 - ", "[SubsPlease] Captain Tsubasa S2 - "))
+                for f in members):
+            unreadable.append(str(path))
+            continue
+        if season == 2 and "aoashi" in aliases and path != scope and split_title(path) == ("Ao Ashi", None):
+            owned = sorted(member_number(f.stem, 1, {"aoashi"}, []) or 0 for f in members)
+            if owned == list(range(1, 25)) and all(f.stem.startswith("[ASW] Ao Ashi - ") for f in members):
+                prior_seasons[str(path)] = dict(season=1, owned=owned)
+            else:
+                unreadable.append(str(path))
             continue
         numbers = []
         # Require both endpoints before accepting a peer's title-less filenames.
@@ -232,6 +250,8 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
                   repeated=sorted(n for n, count in counts.items() if count > 1))
     if release and total == release[0]:
         result["extent"] = release[1]
+    if prior_seasons:
+        result["prior_seasons"] = prior_seasons
     if unassigned:
         result["unassigned"] = sorted(unassigned)
     return dict(coverage=result)
