@@ -56,6 +56,31 @@ def inventory(folder: Path) -> list[dict[str, Any]]:
     return entries
 
 
+def check_ownership(source: Path, destination: Path, infos: list[dict[str, Any]]) -> None:
+    client = None
+    for info in infos:
+        # Rootless batches report the entire shared save directory as content.
+        parent = source.parent
+        if (Path(info.get("content_path") or "") == parent
+                and Path(info.get("save_path") or "") == parent and info.get("hash")):
+            if client is None:
+                client = sorter.QbtClient()
+            files = client.files(info["hash"])
+            if not files:
+                raise ValueError("missing shared-root qB manifest")
+            for entry in files:
+                relative = Path(entry.get("name") or "")
+                if not relative.parts or relative.is_absolute() or ".." in relative.parts:
+                    raise ValueError("invalid shared-root qB member")
+                if relative.parts[0].casefold() in {source.name.casefold(), destination.name.casefold()}:
+                    raise ValueError(f"qB owns source or destination member: {relative}")
+            continue
+        if sorter.qbt_owns_path(info, source):
+            raise ValueError(f"qB owns source directory; use qB-native move: {source}")
+        if sorter.qbt_owns_path(info, destination):
+            raise ValueError(f"qB owns destination directory: {destination}")
+
+
 def build_plan(source: Path, destination: Path, qbt_infos: list[dict[str, Any]]) -> dict[str, Any]:
     source = source.absolute()
     destination = destination.absolute()
@@ -65,8 +90,7 @@ def build_plan(source: Path, destination: Path, qbt_infos: list[dict[str, Any]])
         raise ValueError("destination must be a distinct sibling directory")
     if destination.exists():
         raise FileExistsError(f"destination already exists: {destination}")
-    if any(sorter.qbt_owns_path(info, source) for info in qbt_infos):
-        raise ValueError(f"qB owns source directory; use qB-native move: {source}")
+    check_ownership(source, destination, qbt_infos)
     return {
         "version": 1,
         "source": str(source),
@@ -98,8 +122,7 @@ def apply(plan_path: Path) -> None:
     if destination.exists():
         raise FileExistsError(f"destination appeared after planning: {destination}")
     qbt_infos = sorter.QbtClient().info()
-    if any(sorter.qbt_owns_path(info, source) for info in qbt_infos):
-        raise ValueError(f"qB ownership appeared after planning: {source}")
+    check_ownership(source, destination, qbt_infos)
     current_matches(source, expected)
     with PinnedPaths([source, destination], write=True) as pinned:
         pinned_source = pinned.resolve(source)

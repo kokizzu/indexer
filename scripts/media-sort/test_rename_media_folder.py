@@ -5,6 +5,7 @@ import importlib.util
 from pathlib import Path
 import sys
 import tempfile
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).with_name("rename_media_folder.py")
@@ -127,7 +128,41 @@ def test_apply_rejects_changed_manifest() -> None:
         MODULE.PinnedPaths = old_pinned
 
 
+def test_shared_save_root_requires_disjoint_manifest_at_both_stages() -> None:
+    with tempfile.TemporaryDirectory() as temp, patch.object(MODULE.sorter, "QbtClient") as client:
+        root = Path(temp)
+        source = root / "Spirit Circle S01 [7of_w0]=check"
+        dest = root / "Spirit Circle S01 [7of_w0]"
+        source.mkdir()
+        (source / "01.mkv").write_bytes(b"episode")
+        info = {"hash": "a" * 40, "content_path": str(root), "save_path": str(root)}
+        qb = client.return_value
+        qb.info.return_value = [info]
+        qb.files.return_value = [{"name": "Other/01.mkv"}]
+        plan = root / "plan.json"
+        MODULE.atomic_json(plan, MODULE.build_plan(source, dest, [info]))
+        for files in ([], [{"name": "../outside"}], [{"name": str(source)}],
+                      [{"name": source.name + "/01.mkv", "priority": 0}],
+                      [{"name": dest.name + "/02.mkv"}]):
+            qb.files.return_value = files
+            with patch.object(MODULE.sorter, "preflight_media_paths"):
+                try:
+                    MODULE.apply(plan)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("ambiguous or overlapping manifest accepted")
+            assert source.is_dir() and not dest.exists()
+        qb.files.return_value = [{"name": "Other/01.mkv"}]
+        with patch.object(MODULE.sorter, "preflight_media_paths"), patch.object(
+            MODULE, "PinnedPaths", RecordingPinnedPaths
+        ):
+            MODULE.apply(plan)
+            MODULE.verify(plan)
+
+
 def main() -> None:
+    test_shared_save_root_requires_disjoint_manifest_at_both_stages()
     test_rename_preserves_nested_extras_and_is_resumable()
     test_plan_rejects_qbt_owned_source_and_colliding_destination()
     test_apply_rejects_changed_manifest()
