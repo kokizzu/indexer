@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -11,6 +12,105 @@ import (
 	"indexer/mediamount"
 	"indexer/model"
 )
+
+func checkRenamedVideos(src, dst string, old, fresh []model.FileEntry) error {
+	if len(old) < 2 || len(old) != len(fresh) {
+		return fmt.Errorf("expected matching nonempty title inventories, got %d and %d", len(old), len(fresh))
+	}
+	expected := make(map[string]model.FileEntry, len(old))
+	for _, row := range old {
+		if row.Path == src && row.IsDir == 1 {
+			expected[dst] = row
+		} else if filepath.Dir(row.Path) == src && row.IsDir == 0 && row.Fingerprint != "" && row.Size > 0 {
+			expected[filepath.Join(dst, filepath.Base(row.Path))] = row
+		} else {
+			return fmt.Errorf("unexpected indexed entry %s", row.Path)
+		}
+	}
+	if len(expected) != len(old) || expected[dst].IsDir != 1 {
+		return fmt.Errorf("duplicate entries or missing title directory")
+	}
+	for _, row := range fresh {
+		prev, ok := expected[row.Path]
+		if !ok || prev.IsDir != row.IsDir || (row.IsDir == 0 && (prev.Size != row.Size || prev.Fingerprint != row.Fingerprint)) {
+			return fmt.Errorf("inventory mismatch at %s", row.Path)
+		}
+		delete(expected, row.Path)
+	}
+	return nil
+}
+
+// IndexRenamedVideos reconciles one already renamed flat title folder. No media is moved.
+func IndexRenamedVideos(cfg conf.Config, src, dst string, apply bool) error {
+	d := arrivalDomain(cfg)
+	parent := filepath.Dir(src)
+	if !d.stagingRoot(parent) || !d.mediaMountGuard.Enabled() || cfg.ClickHouseURL == "" ||
+		filepath.Clean(src) != src || filepath.Clean(dst) != dst || src == dst || filepath.Dir(dst) != parent {
+		return fmt.Errorf("expected distinct sibling title paths in eastern staging")
+	}
+	pin, err := d.mediaMountGuard.Pin(parent, true)
+	if err != nil {
+		return err
+	}
+	defer pin.Close()
+	dir, err := pin.Resolve(parent)
+	if err != nil {
+		return err
+	}
+	check := func() error {
+		if err := pin.Recheck(parent, true); err != nil {
+			return err
+		}
+		if _, err := os.Lstat(filepath.Join(dir, filepath.Base(src))); !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("source not confirmed absent")
+		}
+		if fi, err := os.Lstat(filepath.Join(dir, filepath.Base(dst))); err != nil || !fi.IsDir() {
+			return fmt.Errorf("destination must be a real directory")
+		}
+		return nil
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	return d.scanMediaOpsIndexScope(dst, func(_ string, files []model.FileEntry) error {
+		old, err := d.Store.LoadEntriesUnder(src)
+		if err != nil {
+			return err
+		}
+		if len(old) > 0 {
+			if err := checkRenamedVideos(src, dst, old, files); err != nil {
+				return err
+			}
+			if rows, err := d.Store.LoadEntriesUnder(dst); err != nil || len(rows) != 0 {
+				return fmt.Errorf("destination not confirmed unindexed: %v", err)
+			}
+			if err := check(); err != nil || !apply {
+				return err
+			}
+			if err := d.Store.RenameEntries(src, dst); err != nil {
+				return err
+			}
+		}
+		if rows, err := d.Store.LoadEntriesUnder(src); err != nil || len(rows) != 0 {
+			return fmt.Errorf("old index not cleared: %v", err)
+		}
+		rows, err := d.Store.LoadEntriesUnder(dst)
+		if err != nil {
+			return err
+		}
+		if err := checkRenamedVideos(dst, dst, rows, files); err != nil {
+			return err
+		}
+		// A completed rename can resume here if refreshing the counts failed.
+		if err := check(); err != nil || !apply {
+			return err
+		}
+		if err := d.Store.RefreshDirectoryStats([]string{src, files[1].Path}); err != nil {
+			return err
+		}
+		return check()
+	})
+}
 
 func directVideoPresent(rows []model.FileEntry, video model.FileEntry) (bool, error) {
 	parent, found := false, false

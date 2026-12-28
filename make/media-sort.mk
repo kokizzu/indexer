@@ -611,6 +611,14 @@ MEDIA_OPS_MOVE_SCOPE ?=
 media-ops-import-video:
 	go run ./cmd/direct-video-import
 
+# Reconcile a verified sibling title rename without restarting the live indexer.
+.PHONY: media-ops-folder-index-plan media-ops-folder-index-apply media-ops-folder-index-test
+media-ops-folder-index-plan media-ops-folder-index-apply:
+	go run ./cmd/direct-video-import $(@:media-ops-folder-index-%=%)
+
+media-ops-folder-index-test:
+	go test ./domain -run '^TestDirectVideo'
+
 media-ops-record-external-move:
 	@test -n "$(MEDIA_OPS_MOVE_SOURCE)" || { printf '%s\n' 'Set MEDIA_OPS_MOVE_SOURCE to the old indexed path'; exit 2; }
 	@test -n "$(MEDIA_OPS_MOVE_DESTINATION)" || { printf '%s\n' 'Set MEDIA_OPS_MOVE_DESTINATION to the current path'; exit 2; }
