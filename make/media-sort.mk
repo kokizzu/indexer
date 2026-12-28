@@ -483,6 +483,14 @@ media-western-merge-plan:
 media-western-import:
 	go run ./cmd/western-import
 
+# Bootstrap a new Eastern staging index without replacing existing inventory.
+.PHONY: media-staging-import-test media-staging-import-plan media-staging-import-apply
+media-staging-import-test:
+	GOCACHE=$(CURDIR)/_tmp/media-ops-build-cache go test ./domain -run '^TestStagingImport'
+
+media-staging-import-plan media-staging-import-apply:
+	GOCACHE=$(CURDIR)/_tmp/media-ops-build-cache go run ./cmd/staging-import $(@:media-staging-import-%=%)
+
 media-western-merge-test:
 	python3 -B scripts/media-sort/test_western_merge_plan.py
 
