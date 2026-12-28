@@ -1433,6 +1433,10 @@ def test_partial_move_samples_exclude_renames_and_preallocation() -> None:
 
 
 def main() -> None:
+    label = "AOTU World Reborn, AOTU Shijie Reborn"
+    for title in ("AOTU WORLD REBORN", "Aotu Shijie Reborn", label):
+        assert MODULE.known_anime_aliases(title)[0] == label
+    assert MODULE.known_anime_aliases("AOTU World")[0] != label
     test_partial_move_samples_exclude_renames_and_preallocation()
     test_previous_as_batch_results_through_full_planner()
     test_mixed_editions_are_not_merge_losers()

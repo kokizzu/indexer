@@ -966,6 +966,12 @@ def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     lower = title.casefold()
     normalized = norm(title)
     if normalized in {
+        "aotuworldreborn", "aotushijiereborn", "aotuworldrebornaotushijiereborn",
+        "aotushijierebornaotuworldreborn",
+    }:
+        aliases = ("AOTU World Reborn", "AOTU Shijie Reborn")
+        return ", ".join(aliases), aliases
+    if normalized in {
         "uchinootoutodomogasumimasen", "pleaseexcusemyyoungerbrothers",
         "uchinootoutodomogasumimasenpleaseexcusemyyoungerbrothers",
         "pleaseexcusemyyoungerbrothersuchinootoutodomogasumimasen",
