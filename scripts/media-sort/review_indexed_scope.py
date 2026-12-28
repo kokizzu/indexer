@@ -244,7 +244,9 @@ def member_number(stem, season, aliases, ranges):
         if season == 1:
             stem = re.sub(r"(?i)^(Nige Jouzu no Wakagimi - \d{2})(?: v\d+)? "
                           r"\(WEB 1080p AV1 E-AC3\) \[Multi Subs\] ", r"\1 ", stem)
-    explicit = re.fullmatch(r"(?i)(.+?)[ ._-]+S(\d{1,3})E(\d{1,4})(?:v\d+)?((?:[ ._\[].*)?)", stem)
+    # Accept S01E10-HDTV without also accepting ranges such as S01E09-10.
+    explicit = re.fullmatch(r"(?i)(.+?)[ ._-]+S(\d{1,3})E(\d{1,4})(?:v\d+)?"
+                            r"((?:(?:[ ._\[]|-HDTV\b).*)?)", stem)
     if explicit:
         name, number, ep, suffix = explicit.groups()
         if int(number) != season or re.search(r"(?i)S\d+E\d+", suffix):

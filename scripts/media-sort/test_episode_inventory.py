@@ -7,6 +7,20 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_hyphenated_hdtv_queue_is_not_an_episode_range(self):
+        scope = Path("Anna Pigeon S01 [1,3,6-8of_w0]")
+        files = [scope / f"Anna.Pigeon.S01E{n:02}.720p.mkv" for n in (1, 3, 6, 7, 8)]
+        queue = [{"name": name} for name in (
+            "Anna_Pigeon_S01E02-HDTV-X264-NGP", "Anna Pigeon S01E04 Hell Is Other People 720p",
+            "Anna Pigeon S01E09-HDTV-X264-NGP", "Anna Pigeon S01E10-HDTV-X264-NGP.mp4",
+        )]
+        row = inspect_season(scope, files, queue, [], [], 0)
+        self.assertEqual(row.get("queued"), [2, 4, 9, 10])
+        self.assertEqual(row["missing"], [5])
+        for suffix in ("-10", "-E10", "-HDTV-S01E10"):
+            queue[-1] = {"name": "Anna Pigeon S01E09" + suffix}
+            self.assertEqual(inspect_season(scope, files, queue, [], [], 0)["state"], "queue-review")
+
     def test_yozakura_complete_second_season_and_seasonless_first(self):
         scope = Path("Yozakura-san Chi no Daisakusen, Mission Yozakura Family S02 2026 [24of_w0]=check")
         peer = Path("Mission Yozakura Family, Yozakura-san Chi no Daisakusen [27Ew0]")
