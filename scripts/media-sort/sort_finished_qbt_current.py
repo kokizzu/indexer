@@ -5738,7 +5738,7 @@ def remove_empty_source_directory(
     ):
         raise ValueError(f"empty source directory is outside the approved media roots: {target}")
     if any(
-        path_under(managed, target) or path_under(target, managed)
+        path_under(managed, target)
         for managed in managed_paths
     ):
         raise ValueError(f"qBittorrent still owns a path overlapping the directory: {target}")

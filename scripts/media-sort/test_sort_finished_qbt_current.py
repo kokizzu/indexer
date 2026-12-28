@@ -1438,6 +1438,16 @@ def test_remove_empty_qbt_source_directory_is_non_recursive_and_scoped() -> None
         assert MODULE.remove_empty_source_directory(sibling, paths, [qbt_root]) is True
         assert not sibling.exists()
 
+        parent_owned = qbt_root / "empty-child"
+        parent_owned.mkdir()
+        root_paths = MODULE.qbt_content_paths([{
+            "save_path": str(qbt_root),
+            "content_path": str(qbt_root),
+        }])
+        assert root_paths == [qbt_root]
+        assert MODULE.remove_empty_source_directory(parent_owned, root_paths, [qbt_root]) is True
+        assert not parent_owned.exists()
+
         outside = root.parent / f"{root.name}-outside"
         outside.mkdir()
         try:
