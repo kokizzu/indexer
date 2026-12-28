@@ -3020,6 +3020,9 @@ def english_subtitle_status(path: Path, *, check_untagged: bool = False) -> bool
         tracks = [s for s in receipt.get("subtitle_streams", [])
                   if s.get("codec") == "subrip" and not s.get("forced")
                   and s.get("language") in ("", "und")]
+        if len(tracks) > 1:
+            # The default chooses which track to sample, not its language.
+            tracks = [s for s in tracks if s.get("default")]
         if len(tracks) == 1:
             from inspect_embedded_subtitle import inspect_embedded_subtitle
             try:

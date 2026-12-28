@@ -474,6 +474,37 @@ def test_ludwig_untagged_keeper() -> None:
                 assert verify.call_count == 2
 
 
+def test_animal_oddballs_untagged_default() -> None:
+    with tempfile.TemporaryDirectory() as folder:
+        staging = Path(folder) / "_ws2sort"
+        staging.mkdir()
+        paths = [staging / f"Animal.Oddballs.S01E03.{p}p.HEVC.x265-MeGusta[EZTVx.to].mkv"
+                 for p in (720, 1080)]
+        for i, path in enumerate(paths, 1):
+            path.write_bytes(b"x" * i)
+        pairs = [({"name": path.name.split("[")[0].replace(".", " "), "hash": str(i)}, path)
+                 for i, path in enumerate(paths)]
+        tracks = [dict(index=i, codec="subrip", language="", forced=False, default=i == 2)
+                  for i in range(2, 27)]
+        receipt = dict(english_subtitle_streams=[], subtitle_streams=tracks)
+        with patch.object(MODULE, "destination_for", return_value=(folder,)), \
+                patch.object(MODULE, "verify_media_integrity") as verify, \
+                patch.object(MODULE, "inspect_cached_receipt", return_value=receipt), \
+                patch.object(MODULE, "PinnedPaths") as pins, \
+                patch("inspect_embedded_subtitle.inspect_embedded_subtitle") as inspect:
+            pins.return_value.__enter__.return_value.resolve.return_value = paths[0]
+            inspect.return_value = dict(english_signal=True, cue_count=565)
+            assert MODULE.qbt_episode_duplicate_losers(pairs) == {"1": paths[0]}
+            verify.assert_called_once_with(paths[0])
+            assert inspect.call_args.args == (paths[0], 2)
+            for first, second, signal in ((False, False, True), (True, True, True), (True, False, False)):
+                tracks[0]["default"], tracks[1]["default"] = first, second
+                inspect.return_value = dict(english_signal=signal, cue_count=565)
+                verify.reset_mock()
+                MODULE.qbt_episode_duplicate_losers(pairs)
+                assert verify.call_count == 2
+
+
 def test_ace_finale_cross_group() -> None:
     from tempfile import TemporaryDirectory
     from unittest.mock import patch
@@ -1116,6 +1147,7 @@ def main() -> None:
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
     test_ludwig_untagged_keeper()
+    test_animal_oddballs_untagged_default()
     test_ace_finale_cross_group()
     test_dandivine_batch_uses_existing_title()
     test_single_qbt_candidate_skips_duplicate_probes()
