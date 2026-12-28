@@ -854,8 +854,17 @@ class InventoryTest(unittest.TestCase):
         final = Path("Tougen Anki Nikko Kegon no Taki-hen, Tougen Anki Nikko Kegon Falls Arc S02 2026 [12Ew0]")
         folders = [scope, main, final, Path(arc + " S03 [1of_w0]")]
         files = [scope / f"[SubsPlease] {arc} - 11 (480p) [1829C576].mkv"]
-        self.assertEqual(inspect_season(scope, files, [], folders, [], 0),
+        self.assertEqual(inspect_season(scope, files, [], folders, [], 0, video_reader=lambda _: []),
                          {"state": "overlap", "others": [str(final)]})
+        files.append(scope / f"[ASW] {arc} - 11 [1080p HEVC][F672B5DC].mkv")
+        batch = [final / f"[SubsPlease] {arc} - {n:02} (480p) [1829C576].mkv" for n in range(1, 13)]
+        row = inspect_season(scope, files, [], folders, [], 0, video_reader=lambda _: batch)
+        self.assertEqual(row["state"], "overlap")
+        self.assertEqual(row["others"], [str(final)])
+        self.assertEqual(row["coverage"]["extent"], "announced")
+        self.assertEqual(row["coverage"]["repeated"], [11])
+        self.assertEqual(row["coverage"]["unseen"], list(range(13, 25)))
+        self.assertNotIn("missing", row)
         with patch("review_indexed_scope.sorter.manual_alias_rows", return_value=[]):
             result = episodes(scope.name, files, self.fail, scope, lambda keys: folders)
         self.assertIn(str(final), result[1])

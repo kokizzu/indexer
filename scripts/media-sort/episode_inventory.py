@@ -9,7 +9,7 @@ import sys
 import time
 
 from media_mount_guard import PinnedPaths, preflight
-from review_indexed_scope import (BLEACH_WAR, BUNNY_GIRL_S2, KIMIAI, NAMED_TOTALS, SANTA_CLAUS,
+from review_indexed_scope import (BLEACH_WAR, BUNNY_GIRL_S2, KIMIAI, NAMED_TOTALS, NIKKO_ARC, SANTA_CLAUS,
                                   alias_index, batch_identity,
                                   check_segment_order, expand_aliases, folder_index,
                                   member_number, member_numbers, norm, regular_files, season_identity,
@@ -357,6 +357,10 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
         if norm(title) == "startrekprodigy" and season == 1 and not totals:
             totals = {20}
         release = OVERLAP_RELEASES.get((season, norm(title.split(",")[0])))
+        # Arc-local S01 is series S02. Volumes 4-6 are announced, not necessarily available.
+        # https://www.tougenanki-anime.com/bd/season2/bd_6/
+        if season in (1, 2) and norm(title.split(",")[0]) in NIKKO_ARC:
+            release = (24, "announced")
         # The short title alone is ambiguous. Match the 2026 broadcast only.
         # https://www.bnfw.co.jp/eye/articles/n26746/
         if season == 1 and norm(title) == "mao" and all(
