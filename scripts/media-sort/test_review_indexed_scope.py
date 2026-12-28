@@ -7,6 +7,22 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_airing_gap_recovery_does_not_infer_final_count(self):
+        title = "90 Day Fiancé: The Other Way S08 2026 [10of_w0]=check"
+        def check(numbers, queued=()):
+            files = [Path(f"90.Day.Fiance.The.Other.Way.S08E{n:02}.mkv") for n in numbers]
+            gaps = []
+            state, reason = review.episodes(title, files, lambda: list(queued),
+                                            on_gaps=lambda *args: gaps.extend(args[-1]))
+            self.assertEqual(state, "review", reason)
+            return gaps
+
+        owned = [*range(1, 12), 13]
+        self.assertEqual(check(owned), [12])
+        self.assertEqual(check(owned, [{"name": "90 Day Fiance The Other Way S08E12"}]), [])
+        self.assertEqual(check(range(1, 14)), [])
+        self.assertEqual(check([*range(1, 13), 15]), [])
+
     def test_eastern_staging_gaps_require_exact_title_and_season(self):
         for title, season, total, gap in (
             ("A Love Other Than Yours", 1, 14, 14),

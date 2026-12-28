@@ -49,6 +49,10 @@ LOCKDOWN_TITLES = {"lockdownzonelevelx", "kankinkuikilevelx", "監禁区域レ�
 NIGEWAKA_TITLES = {"nigejouzunowakagimi", "theelusivesamurai", "nigewaka"}
 OTHER_WAY_TITLES = frozenset(map(norm, sorter.OTHER_WAY_TITLES))
 
+# Published episodes, not final counts. Never use these to promote a season.
+# https://whenitsout.com/tv/90-day-fiance-the-other-way-season-8/
+AIRED_THROUGH = {(title, 8): 13 for title in OTHER_WAY_TITLES}
+
 
 def season_identity(title, season):
     # Use exact names, not the sorter's substring hints: a spin-off can share the prefix.
@@ -877,8 +881,13 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
                 return "review", "qB batch or numbering ambiguous; verify manifest before gap recovery"
             queued = coverage["queued"]
             hint = ""
-            if known and on_gaps is not None:
-                hint = on_gaps(queue, number, aliases, ranges, (set(gaps) - queued) | coverage["stalled"]) or ""
+            eligible = (set(gaps) - queued) | coverage["stalled"]
+            if not known:
+                aired = AIRED_THROUGH.get((norm(prefix), number), 0)
+                first, last = min(seen), max(seen)
+                eligible = {ep for ep in eligible if first < ep < last <= aired}
+            if (known or eligible) and on_gaps is not None:
+                hint = on_gaps(queue, number, aliases, ranges, eligible) or ""
 
             def display(values):
                 return ",".join(map(str, sorted(values)[:40])) + ("..." if len(values) > 40 else "") or "none"
