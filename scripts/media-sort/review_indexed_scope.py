@@ -567,6 +567,8 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("911nashville", 1): 18,  # https://www.tvmaze.com/shows/82759/9-1-1-nashville/episodeguide
+    ("911lonestar", 5): 12,  # https://www.tvmaze.com/seasons/152341/9-1-1-lone-star-season-5
     ("andrewtatetoxicempire", 1): 4,  # https://www.hbomax.com/show/205d71fa-f5c5-46f7-80bd-b6350c107fa7/s1/e4-toxic-takedown/476d5de0-9146-482c-9e62-dd3554ecdcc3
     ("salishs12gamesofchristmas", 1): 4,  # https://www.justwatch.com/us/tv-show/salishs-12-games-of-christmas/season-1
     ("robandromeshvs", 9): 4,  # https://www.sky.com/watch/rob-and-romesh-vs/series-9

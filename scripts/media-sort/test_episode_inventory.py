@@ -58,6 +58,8 @@ class InventoryTest(unittest.TestCase):
 
     def test_seasons_with_no_total_on_folder(self):
         for title, season, marker, end, total, gaps in (
+            ("9-1-1 Nashville", 1, "-4,6-18", 18, 18, [5]),
+            ("9-1-1 Lone Star", 5, "-4,6-9,11", 11, 12, [5, 10, 12]),
             ("Beast Games", 1, "-5,7-9", 9, 10, [6, 10]),
             ("Beast Games", 2, "-5,7-10", 10, 10, [6]),
             ("Blue Lights", 1, "4", 4, 6, [5, 6]),
