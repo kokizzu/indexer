@@ -313,6 +313,7 @@ def unrelated_short_title(name, aliases):
 
 def queue_coverage(queue, season, aliases, ranges, gaps, now):
     queued, protected = set(), set()
+    archives = {}
     for item in queue:
         name = item["name"]
         normalized = item.get("_key") or norm(name)
@@ -331,9 +332,17 @@ def queue_coverage(queue, season, aliases, ranges, gaps, now):
                 continue
             return dict(state="queue-review", hash=item.get("hash"))
         matched = gaps.intersection(numbers)
+        if item.get("progress") == 1 and Path(item.get("content_path") or "").suffix.lower() == ".zip":
+            for number in matched:
+                archives[number] = item.get("hash")
+            continue
         queued.update(matched)
         if matched and not stalled(item, now):
             protected.update(matched)
+    # Wait for all owners: a separate video can satisfy the same episode.
+    for number, digest in archives.items():
+        if number not in queued:
+            return dict(state="queue-review", hash=digest)
     return dict(state="checked", queued=queued, stalled=queued - protected)
 
 

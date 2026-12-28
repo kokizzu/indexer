@@ -70,6 +70,10 @@ def select(rows, queue, season, target, aliases, ranges):
                 return None  # A renamed owner may already cover the gap.
             threshold = max(threshold, seeds)
             continue
+        # Installer-only ZIPs with plausible episode titles share a narrow size
+        # signature. Skip automatic selection only; never delete by size.
+        if 118_557_000 <= size < 118_558_000:
+            continue
         # A bare MULTi tag lists no languages. Keep looking for a separate subtitle hint.
         english_hint = any(m[0].casefold() != "multi" for m in search.ENGLISH_MARKERS.finditer(name))
         choices.append(dict(index=index, name=name, hash=digest, seeds=seeds, size=size,

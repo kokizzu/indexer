@@ -15,6 +15,26 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_archive_owner_needs_review_unless_episode_has_another_owner(self):
+        name = "Smartypants S03E15 Change Your Expectations 1080p HEVC x265-MeGusta"
+        archive = dict(name=name, hash="a" * 40, progress=1, content_path="/in/movie.ZIP")
+        video = dict(name=name, hash="b" * 40, progress=1, content_path="/in/movie.mkv")
+
+        def coverage(queue):
+            return recovery.review.queue_coverage(queue, 3, {"smartypants"}, [], {15}, 0)
+
+        self.assertEqual(coverage([archive])["state"], "queue-review")
+        for queue in ([archive, video], [video, archive]):
+            self.assertEqual(coverage(queue)["queued"], {15})
+
+    def test_installer_sized_results_are_not_auto_selected(self):
+        name = "Call The Midwife Sisters In Arms S01E01"
+        rows = [release(name + " 720p HEVC x265-MeGusta", seeds=47, size=118557133)]
+        args = ([], 1, 1, {"callthemidwifesistersinarms"}, [])
+        self.assertIsNone(select(rows, *args))
+        rows.append(release(name + " 480p x264-mSD", "b", size=353179383))
+        self.assertEqual(select(rows, *args)["index"], 1)
+
     def test_welsh_and_shedar_aliases_share_gap_and_queue_coverage(self):
         aliases, ranges, totals = recovery.review.season_identity(
             "Aoki Denshou Welsh and Shedar, Welsh and Shedar", 1)
