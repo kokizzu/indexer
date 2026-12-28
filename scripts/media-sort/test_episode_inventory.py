@@ -7,6 +7,30 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_year_before_season_blocks_duplicate_recovery_not_an_edition_decision(self):
+        stage = Path("Agatha All Along S01 [1,3-9of_w0]")
+        final = Path("Agatha All Along 2024 S01 [9Ew0]=next2watch9")
+        files = [stage / f"Agatha.All.Along.S01E{n:02}.720p.WEB.x265-MiNX.mkv"
+                 for n in range(1, 10) if n != 2]
+        result = inspect_season(stage, files, [], [final], [], 0)
+        self.assertEqual(result, dict(state="overlap", others=[str(final)]))
+        self.assertFalse(member_number("Agatha All Along (2024) - S01E02", 1, {"agathaallalong"}, []))
+        for other in ("Agatha All Along 2024 S02", "Agatha All Along Special 2024 S01"):
+            self.assertEqual(inspect_season(stage, files, [], [Path(other)], [], 0)["missing"], [2])
+        dated = [final / "Agatha All Along (2024) - S01E02.mkv"]
+        self.assertEqual(inspect_season(final, dated, [], [stage], [], 0)["state"], "overlap")
+        with patch("review_indexed_scope.sorter.manual_alias_rows", return_value=[]):
+            result = episodes(final.name, dated, self.fail, final,
+                              lambda keys: [stage, final] if "agathaallalong" in keys else [final])
+            self.assertIn("overlap", result[1])
+
+    def test_western_episode_six_gaps(self):
+        for title, season in (("The Altruists", 1), ("The Gilded Age", 4)):
+            scope = Path(f"{title} S{season:02} 2026 [-5,7-8of8Ew0]=check")
+            files = [scope / f"{title}.S{season:02}E{n:02}.720p.mkv" for n in range(1, 9) if n != 6]
+            row = inspect_season(scope, files, [], [], [], 0)
+            self.assertEqual((row["known"], row["missing"]), (8, [6]))
+
     def test_released_cartoon_seasons_identify_only_unowned_episodes(self):
         for title, season, total, owned in (
             ("Lil Kev", 2, 10, [1, 3, 6]),

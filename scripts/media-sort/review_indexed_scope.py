@@ -317,6 +317,15 @@ def overlap_lookup_keys(season, aliases):
     return keys
 
 
+def undated_lookup(path):
+    # A year before Sxx is common in older libraries. Broaden only the
+    # duplicate veto, never episode recognition, totals or auto-routing.
+    title, season = split_title(path)
+    if season and (match := re.fullmatch(r"(.+?) (?:19|20)\d{2}", title)):
+        return {key for key in title_keys(match[1]) if len(key) >= 5}
+    return set()
+
+
 def folder_index(folders):
     index = defaultdict(set)
     for path in folders:
@@ -330,7 +339,7 @@ def folder_index(folders):
             if legacy:
                 title = f"{legacy[1]}, {legacy[2]}"
                 season = int(legacy[3])
-        keys = season_identity(title, season)[0] | trailing_aliases(path)
+        keys = season_identity(title, season)[0] | trailing_aliases(path) | undated_lookup(path)
         if season is None:
             repeated = re.fullmatch(r"hitorinoshitas(\d+)theoutcasts(\d+)", norm(path.name.split("[", 1)[0]))
             if repeated:
@@ -383,7 +392,7 @@ def alternate_seasons(season, keys):
 def season_overlaps(scope, season, aliases, folders):
     if not isinstance(folders, dict):
         folders = folder_index(folders)
-    keys = overlap_lookup_keys(season, aliases)
+    keys = overlap_lookup_keys(season, aliases) | undated_lookup(scope)
     others = {str(path) for alias in keys for path, s in folders.get(alias, ())
               if path != scope and (season is None or s in (None, season))}
     for alias, alternate in alternate_seasons(season, keys).items():
@@ -525,6 +534,8 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("thealtruists", 1): 8,  # https://www.netflix.com/tudum/articles/the-altruists-cast-release-date-news
+    ("thegildedage", 4): 8,  # https://press.wbd.com/us/media-release/hbo-releases-official-trailer-season-four-original-drama-series-gilded-age-debuting
     ("lilkev", 2): 10,  # https://www.paramountplus.com/sneak-peak/lil-kev-season-2-everything-you-need-to-know/
     ("avatarsevenhavens", 1): 13,  # https://www.paramountplus.com/sneak-peak/everything-you-need-to-know-about-avatar-seven-havens
     ("thunder3", 1): 12,  # https://www.animatetimes.com/news/details.php?id=1790665761
@@ -582,7 +593,7 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
         expand_aliases(aliases, lookup)
         if not any(len(sorter.norm(key)) >= 5 for key in aliases):
             return "review", "Title too short for a scoped alias lookup"
-        overlap_keys = overlap_lookup_keys(number, aliases | trailing_aliases(scope))
+        overlap_keys = overlap_lookup_keys(number, aliases | trailing_aliases(scope)) | undated_lookup(scope)
         # Search cross-season labels without treating them as same-season aliases.
         folders = folder_reader(overlap_keys | set(alternate_seasons(number, overlap_keys)))
         if scope not in folders:
