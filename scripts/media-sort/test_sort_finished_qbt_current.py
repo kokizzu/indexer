@@ -792,13 +792,103 @@ def test_zombie_batch_alias_uses_existing_staging_season():
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
 
 
+def test_dark_summoner_episode_routes_to_existing_season_not_omake_folder():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        anime_final = root / "_as"
+        anime_staging = root / "_as-new"
+        anime_final.mkdir()
+        anime_staging.mkdir()
+        existing = anime_staging / (
+            "Dark Summoner to Dekiteiru, I'm Dating a Dark Summoner "
+            "S01 2026 [12of_w0]=check"
+        )
+        existing.mkdir()
+        for episode in range(1, 13):
+            (existing / f"[SubsPlease] Dark Summoner to Dekiteiru - {episode:02d} (480p).mkv").touch()
+        omake = anime_staging / "Dark Summoner to Dekiteiru - Omake Shorts S01 [7-8of_w0]"
+        omake.mkdir()
+        (omake / "[SubsPlease] Dark Summoner to Dekiteiru - Omake Shorts - 07 (480p).mkv").touch()
+        (omake / "[SubsPlease] Dark Summoner to Dekiteiru - Omake Shorts - 08 (480p).mkv").touch()
+
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = anime_final, anime_staging
+        try:
+            name = "[Judas] Dark Summoner - S01E11.mkv"
+            display, aliases = MODULE.known_anime_aliases(MODULE.display_title(name))
+            assert display == "Dark Summoner to Dekiteiru, I'm Dating a Dark Summoner", display
+            rule = MODULE.Rule(
+                "contextual_anime_episode", "anime_episode", anime_staging,
+                display, aliases, 1, 11,
+            )
+            alias_rows = [
+                {
+                    "active": "yes",
+                    "mapping_type": "alias_append",
+                    "season": "1",
+                    "canonical_title": "Dark Summoner to Dekiteiru, I'm Dating a Dark Summoner",
+                    "alias": alias,
+                }
+                for alias in (
+                    "Dark Summoner to Dekiteiru",
+                    "I'm Dating a Dark Summoner",
+                    "Dark Summoner to Dekiteiru - Omake Shorts",
+                )
+            ]
+            with patch.object(MODULE, "manual_alias_rows", return_value=alias_rows):
+                expanded = MODULE.expand_manual_rule_aliases(rule)
+            main_eleven = existing / "[SubsPlease] Dark Summoner to Dekiteiru - 11 (480p).mkv"
+            assert MODULE.episode_files(
+                existing, 1, 11, expanded.aliases, auxiliary_scope="main",
+            ) == [main_eleven]
+            assert MODULE.requires_uncensored_edition(expanded.aliases)
+            assert MODULE.release_edition_status(main_eleven.name) == "censored"
+            judas_source = anime_staging / name
+            judas_source.write_bytes(b"unknown edition")
+            assert MODULE.choose_episode_keeper(
+                "Judas", judas_source.stat().st_size, [main_eleven], judas_source.name,
+                source_path=judas_source, strict_uncensored=True,
+            ) == ("review", None, [])
+            assert MODULE.choose_qbt_episode_keeper([
+                ({"name": judas_source.name}, judas_source, "Judas"),
+                ({"name": main_eleven.name}, main_eleven, "SubsPlease"),
+            ]) is None
+            omake_seven = omake / "[SubsPlease] Dark Summoner to Dekiteiru - Omake Shorts - 07 (480p).mkv"
+            assert MODULE.episode_files(
+                omake, 1, 7, expanded.aliases, auxiliary_scope="main",
+            ) == []
+            assert MODULE.episode_files(
+                omake, 1, 7, expanded.aliases, auxiliary_scope="omake",
+            ) == [omake_seven]
+            destination, _, rename_from, _, merge_sources = MODULE.destination_for(
+                expanded, judas_source,
+            )
+            assert destination == existing
+            assert rename_from is None
+            assert merge_sources == []
+            omake_rule = MODULE.Rule(
+                expanded.key, expanded.kind, expanded.root, expanded.display,
+                expanded.aliases, expanded.season, 7, year=expanded.year,
+                total=expanded.total,
+            )
+            omake_source = anime_staging / "[SubsPlease] Dark Summoner Omake Shorts - 07.mkv"
+            omake_destination, _, omake_rename_from, _, omake_merge_sources = (
+                MODULE.destination_for(omake_rule, omake_source)
+            )
+            assert omake_destination == omake
+            assert omake_rename_from is None
+            assert omake_merge_sources == []
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+
+
 def test_single_qbt_candidate_skips_duplicate_probes() -> None:
     source = Path("/downloads/Example.Show.S01E01.mkv")
     with patch.object(Path, "is_file", side_effect=AssertionError("unexpected duplicate probe")):
         assert MODULE.qbt_episode_duplicate_losers([({"name": source.name}, source)]) == {}
 
 
-def test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate() -> None:
+def test_qbt_episode_duplicate_losers_preserves_omake_scope_and_uncertain_editions() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         main_episode = root / "[ToonsHub] Dark Summoner to Dekiteiru S01E06.mkv"
@@ -838,9 +928,7 @@ def test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate() -> None:
                 root, 1, 6,
                 ("Dark Summoner to Dekiteiru Omake Shorts",),
             ) == [omake_small, omake_large]
-            assert MODULE.qbt_episode_duplicate_losers(candidates) == {
-                "omake-large": omake_small,
-            }
+            assert MODULE.qbt_episode_duplicate_losers(candidates) == {}
         finally:
             MODULE.rule_for = original_rule_for
             MODULE.destination_for = original_destination_for
@@ -881,7 +969,8 @@ def test_nested_western_gap_uses_audited_total():
         for ep in (1, 2, 3, 5, 6, 7, 8):
             (season / f"Boots.S01E{ep:02}.mkv").touch()
         with patch.object(MODULE, "WESTERN_FINAL", final), patch.object(
-            MODULE, "matching_dirs", side_effect=lambda root, *_: [season] if root == staging else [],
+            MODULE, "matching_dirs",
+            side_effect=lambda root, *_, **__: [season] if root == staging else [],
         ):
             rule = MODULE.rule_for(None, {"name": source.stem}, source)
             assert MODULE.destination_for(rule, source)[0] == final / "Boots S01 [8Ew0]"
@@ -907,7 +996,8 @@ def test_exact_plan_keeps_other_owner_paths():
                            staging, "The Altruists", ("The Altruists",), 1, 6)
         final = Path(folder) / "_ws"
         with patch.object(MODULE, "WESTERN_FINAL", final), patch.object(
-            MODULE, "matching_dirs", side_effect=lambda root, *_: [season] if root == staging else [],
+            MODULE, "matching_dirs",
+            side_effect=lambda root, *_, **__: [season] if root == staging else [],
         ):
             target = final / "The Altruists S01 2026 [8Ew0]=check"
             assert MODULE.destination_for(rule, source)[0] == target
@@ -1600,8 +1690,9 @@ def main() -> None:
     test_ace_finale_cross_group()
     test_dandivine_batch_uses_existing_title()
     test_zombie_batch_alias_uses_existing_staging_season()
+    test_dark_summoner_episode_routes_to_existing_season_not_omake_folder()
     test_single_qbt_candidate_skips_duplicate_probes()
-    test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate()
+    test_qbt_episode_duplicate_losers_preserves_omake_scope_and_uncertain_editions()
     test_complete_short_judas_titles()
     test_revision_limit_uses_smallest_release()
     test_nested_western_gap_uses_audited_total()
@@ -3623,7 +3714,7 @@ def main() -> None:
         "Zoku Sayonara Zetsubou Sensei",
     )
     original_matching_dirs = MODULE.matching_dirs
-    MODULE.matching_dirs = lambda *_args: []
+    MODULE.matching_dirs = lambda *_args, **__: []
     try:
         zoku_destination = MODULE.destination_for(zoku_rule, zoku_source)[0]
     finally:
@@ -3687,7 +3778,7 @@ def main() -> None:
         range(1, 14)
     )
     original_matching_dirs = MODULE.matching_dirs
-    MODULE.matching_dirs = lambda *_args: []
+    MODULE.matching_dirs = lambda *_args, **__: []
     try:
         zan_destination = MODULE.destination_for(zan_rule, zan_source)[0]
     finally:
@@ -3760,7 +3851,7 @@ def main() -> None:
         *range(1, 27), None, None, None, None,
     ]
     original_matching_dirs = MODULE.matching_dirs
-    MODULE.matching_dirs = lambda _root, aliases, _season: (
+    MODULE.matching_dirs = lambda _root, aliases, _season, **__: (
         [sora_source.parents[1]] if aliases == sora_rule.aliases else []
     )
     try:

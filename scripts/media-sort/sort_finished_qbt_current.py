@@ -994,6 +994,9 @@ def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     if "zombiesagashitemasu" in normalized or "imlookingforazombie" in normalized:
         aliases = ("Zombie Sagashitemasu", "I'm Looking for a Zombie")
         return ", ".join(aliases), aliases
+    if "darksummoner" in normalized or "imdatingadarksummoner" in normalized:
+        aliases = ("Dark Summoner to Dekiteiru", "I'm Dating a Dark Summoner")
+        return ", ".join(aliases), aliases
     if "paripi koumei" in lower or "ya boy kongming" in lower:
         aliases = ("Paripi Koumei", "Ya Boy Kongming!")
         return ", ".join(aliases), aliases
@@ -2929,7 +2932,10 @@ def qbt_single_video_path_matches(
     )
 
 
-def matching_dirs(root: Path, aliases: tuple[str, ...], season: int | None) -> list[Path]:
+def matching_dirs(
+    root: Path, aliases: tuple[str, ...], season: int | None, *,
+    auxiliary_scope: str | None = None,
+) -> list[Path]:
     alias_keys = {norm(alias) for alias in aliases if norm(alias)}
     if alias_keys & OTHER_WAY_KEYS:
         alias_keys.update(OTHER_WAY_KEYS)
@@ -2947,6 +2953,8 @@ def matching_dirs(root: Path, aliases: tuple[str, ...], season: int | None) -> l
         except OSError:
             return []
     for child in children:
+        if auxiliary_scope is not None and episode_auxiliary_scope(child.name) != auxiliary_scope:
+            continue
         title_text = folder_base(child.name)
         season_match = re.search(
             r"\b(?:S\s*0*\d{1,3}|Season\s*0*\d{1,3})\b",
@@ -3039,9 +3047,12 @@ def library_file_size(path: Path) -> int:
         return 1 << 62
 
 
-def episode_files(folder: Path, season: int, episode: int, aliases: Iterable[str] = ()) -> list[Path]:
+def episode_files(
+    folder: Path, season: int, episode: int, aliases: Iterable[str] = (), *,
+    auxiliary_scope: str | None = None,
+) -> list[Path]:
     result: list[Path] = []
-    expected_scope = episode_auxiliary_scope(*aliases)
+    expected_scope = auxiliary_scope or episode_auxiliary_scope(*aliases)
     if _LIBRARY_INDEX is not None and indexed_path_is_fresh(folder):
         files = [Path(str(row["path"])) for row in indexed_videos(folder)]
     else:
@@ -3153,11 +3164,17 @@ def english_subtitle_status(path: Path, *, check_untagged: bool = False) -> bool
 def choose_episode_keeper(
     source_group: str, source_size: int, existing: list[Path], source_name: str = "",
     source_path: Path | None = None, *, judas_expanded_title: bool = True,
+    strict_uncensored: bool = False,
 ) -> tuple[str, Path | None, list[Path]]:
     """Choose a canonical copy and return all existing files that should lose."""
     source_edition = release_edition_status(
         f"{source_name} {source_path.parent.name}" if source_path is not None else source_name
     )
+    if strict_uncensored and source_edition == "unknown" and any(
+        release_edition_status(f"{path.name} {path.parent.name}") == "censored"
+        for path in existing
+    ):
+        return "review", None, []
     explicitly_uncensored = [
         path for path in existing if release_edition_status(f"{path.name} {path.parent.name}") == "uncensored"
     ]
@@ -3285,7 +3302,16 @@ def release_edition_status(name: str) -> str:
         return "uncensored"
     if re.search(r"(?i)(?:^|[^a-z0-9])censored(?:$|[^a-z0-9])|=cen(?:$|[^a-z0-9])", name):
         return "censored"
+    if requires_uncensored_edition((name,)) and "subsplease" in normalized:
+        return "censored"
     return "unknown"
+
+
+def requires_uncensored_edition(values: Iterable[str]) -> bool:
+    return any(
+        "darksummoner" in norm(value) or "imdatingadarksummoner" in norm(value)
+        for value in values
+    )
 
 
 def choose_existing_episode_keeper(existing: list[Path]) -> tuple[Path, list[Path]]:
@@ -3349,6 +3375,11 @@ def choose_qbt_episode_keeper(
         return release_edition_status(f"{qbt_title} {source.stem} {source.parent.name}")
 
     statuses = {edition_status(candidate) for candidate in candidates}
+    strict_uncensored = requires_uncensored_edition(
+        f"{candidate[0].get('name') or ''} {candidate[1].name}" for candidate in candidates
+    )
+    if strict_uncensored and "unknown" in statuses and "censored" in statuses:
+        return None
     if "uncensored" in statuses:
         pool = [candidate for candidate in candidates if edition_status(candidate) == "uncensored"]
     elif len(statuses) > 1:
@@ -3402,6 +3433,7 @@ def plan_qbt_batch_duplicate_keepers(
             return None
         winner, keeper, discarded = choose_episode_keeper(
             group_of(name), size, candidates, name,
+            strict_uncensored=requires_uncensored_edition(rule.aliases),
         )
         if winner != "existing" or keeper is None:
             return None
@@ -3457,6 +3489,7 @@ def plan_qbt_batch_source_wins(
         winner, _, discarded = choose_episode_keeper(
             group_of(str(member["name"])), int(member["size"]), paths,
             str(member["name"]),
+            strict_uncensored=requires_uncensored_edition(rule.aliases),
         )
         if winner != "source":
             return None
@@ -3533,6 +3566,7 @@ def plan_qbt_batch_keepers(
         candidates = existing_by_episode.get(episode, [])
         winner, keeper, discarded = choose_episode_keeper(
             group_of(name), size, candidates, name,
+            strict_uncensored=requires_uncensored_edition(rule.aliases),
         )
         if winner == "source":
             keepers.append({
@@ -3866,7 +3900,10 @@ def destination_for(
         return rule.root, rule.root, None, set(), []
 
     if rule.kind == "anime_movie":
-        matches = matching_dirs(rule.root, rule.aliases, None)
+        auxiliary_scope = (
+            episode_auxiliary_scope(source.name, source.parent.name) if source is not None else None
+        )
+        matches = matching_dirs(rule.root, rule.aliases, None, auxiliary_scope=auxiliary_scope)
         if len(matches) > 1:
             raise ValueError(f"multiple matching movie directories: {', '.join(str(p) for p in matches)}")
         old = matches[0] if matches else None
@@ -3913,8 +3950,15 @@ def destination_for(
         return target, target, None, set(), []
 
     if rule.kind == "anime_batch":
-        matches = matching_dirs(ANIME_FINAL, rule.aliases, rule.season)
-        matches += matching_dirs(ANIME_STAGING, rule.aliases, rule.season)
+        auxiliary_scope = (
+            episode_auxiliary_scope(source.name, source.parent.name) if source is not None else None
+        )
+        matches = matching_dirs(
+            ANIME_FINAL, rule.aliases, rule.season, auxiliary_scope=auxiliary_scope,
+        )
+        matches += matching_dirs(
+            ANIME_STAGING, rule.aliases, rule.season, auxiliary_scope=auxiliary_scope,
+        )
         if source is not None:
             matches = [path for path in matches if not path_under(source, path)]
         old = None
@@ -3960,11 +4004,16 @@ def destination_for(
     elif rule.kind == "live_action_episode" and rule.root.name == "_es2sort":
         search_roots = [EASTERN_FINAL, rule.root]
     matches: list[Path] = []
+    auxiliary_scope = (
+        episode_auxiliary_scope(source.name, source.parent.name) if source is not None else None
+    )
     for search_root in search_roots:
         if rule.key == "brothers_apple_tv_2026":
             matches.extend(matching_brothers_2026_dirs(search_root))
         else:
-            matches.extend(matching_dirs(search_root, rule.aliases, rule.season))
+            matches.extend(matching_dirs(
+                search_root, rule.aliases, rule.season, auxiliary_scope=auxiliary_scope,
+            ))
     check_cartoon = not matches and rule.kind == "anime_episode" and rule.root == ANIME_STAGING
     if check_cartoon or rule.key == "the_husband_2026":
         # Legacy seasons can be in Western staging with live integrity claims.
@@ -4820,7 +4869,11 @@ def build_plan(
             ):
                 existing = [
                     path
-                    for path in episode_files(rename_from or destination_dir, rule.season, rule.episode, rule.aliases)
+                    for path in episode_files(
+                        rename_from or destination_dir, rule.season, rule.episode,
+                        rule.aliases,
+                        auxiliary_scope=episode_auxiliary_scope(source.name, source.parent.name),
+                    )
                     if path != source
                 ]
                 source_group = group_of(source.name)
@@ -4833,9 +4886,16 @@ def build_plan(
                     judas_expanded_title=judas_has_expanded_title(
                         f"{info.get('name') or ''} {source.name}", rule.aliases,
                     ),
+                    strict_uncensored=requires_uncensored_edition(rule.aliases),
                 )
                 managed_losers = [path for path in losers if path in managed_paths]
                 cleanup_extras = [path for path in losers if path not in managed_paths]
+                if winner == "review":
+                    row["reason"] = (
+                        "review required: uncensored edition is preferred, but this source's cut is unknown"
+                    )
+                    rows.append(row)
+                    continue
                 if existing and winner == "existing":
                     if len(qbt_video_entries(client, info)) > 1:
                         row["reason"] = (
