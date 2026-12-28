@@ -7,6 +7,20 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_comma_inside_series_name_does_not_match_unrelated_queue_entries(self):
+        for title, season, unrelated in (
+            ("I, Jack Wright", 2, "Beyond the Gates S02E07 720p WEB h264-DiRT"),
+            ("It's Florida, Man!", 3, "[Commie] Mangirl! - 05 [657DDCBE].mkv"),
+        ):
+            with self.subTest(title=title):
+                scope = Path(f"{title} S{season:02} [-4,6of6Ew0]")
+                files = [scope / f"{title} S{season:02}E{n:02}.mkv" for n in (1, 2, 3, 4, 6)]
+                queue = [{"name": unrelated}]
+                row = inspect_season(scope, files, queue, [], [], 0)
+                self.assertEqual(row.get("missing"), [5], row)
+                queue.append({"name": f"{title.replace(',', '')} S{season:02}E05.mkv"})
+                self.assertEqual(inspect_season(scope, files, queue, [], [], 0).get("queued"), [5])
+
     def test_seasons_with_no_total_on_folder(self):
         for title, season, marker, end, total, gaps in (
             ("Beast Games", 1, "-5,7-9", 9, 10, [6, 10]),

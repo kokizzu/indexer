@@ -25,6 +25,8 @@ def title_keys(title):
     # Keep punctuation inside known titles, including bilingual folder names.
     joined = title
     if "," in title:
+        joined = re.sub(r"(?i)\bI,\s*(?=Jack Wright\b)", "I ", joined)
+        joined = re.sub(r"(?i)\b(It['’]?s Florida),\s*(?=Man\b)", r"\1 ", joined)
         joined = re.sub(r"(?i)\bTadaima,\s*(?=Ojama\s*Saremasu\b|Okaeri\b)", "Tadaima ", joined)
         joined = re.sub(r"(?i)(Ojama\s*Saremasu!)\s+(?=Pardon the Intrusion\b)", r"\1, ", joined)
         joined = re.sub(r"(?i)\bPardon the Intrusion,\s*(?=I['\x60’]?m Home\b)", "Pardon the Intrusion ", joined)
