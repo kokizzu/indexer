@@ -60,6 +60,7 @@ class InventoryTest(unittest.TestCase):
         for title, season, marker, end, total, gaps in (
             ("9-1-1 Nashville", 1, "-4,6-18", 18, 18, [5]),
             ("9-1-1 Lone Star", 5, "-4,6-9,11", 11, 12, [5, 10, 12]),
+            ("Bad Monkey", 1, "1,3-8", 8, 10, [2, 9, 10]),
             ("Beast Games", 1, "-5,7-9", 9, 10, [6, 10]),
             ("Beast Games", 2, "-5,7-10", 10, 10, [6]),
             ("Blue Lights", 1, "4", 4, 6, [5, 6]),
@@ -71,6 +72,7 @@ class InventoryTest(unittest.TestCase):
             ("Black Lightning", 3, "-7,9-16", 16, 16, [8]),
             ("Boots", 1, "-3,5-8", 8, 8, [4]),
             ("Cobra Kai", 5, "-3,5-8", 8, 10, [4, 9, 10]),
+            ("Criminal Record", 1, "-3,5,7", 7, 8, [4, 6, 8]),
             ("Criminal Record", 2, "-6,8", 8, 8, [7]),
             ("Dexter Original Sin", 1, "-6,8-9", 9, 10, [7, 10]),
             ("Doctor Odyssey", 1, "-4,6-18", 18, 18, [5]),

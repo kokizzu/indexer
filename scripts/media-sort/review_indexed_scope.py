@@ -580,9 +580,11 @@ SEASON_TOTALS = {
     ("thesplitup", 1): 6,  # https://www.primevideo.com/detail/0ITQQNIU79KRUNHRDYI9VX6XAC
     ("viennagame", 1): 6,  # https://www.hulu.com/series/5bd39bd1-01a0-4c7a-bb7a-c0eb4f2c7088?tab=episodes
     ("ijackwright", 2): 6,  # https://www.britbox.com/us/season/I_Jack_Wright_S2_10370808
+    ("badmonkey", 1): 10,  # https://www.rottentomatoes.com/tv/bad_monkey/s01
     ("blacklightning", 3): 16,  # https://www.rottentomatoes.com/tv/black_lightning/s03
     ("boots", 1): 8,  # https://www.rottentomatoes.com/tv/boots/s01
     ("cobrakai", 5): 10,  # https://www.rottentomatoes.com/tv/cobra_kai/s05
+    ("criminalrecord", 1): 8,  # https://www.rottentomatoes.com/tv/criminal_record/s01
     ("criminalrecord", 2): 8,  # https://www.rottentomatoes.com/tv/criminal_record/s02
     ("dexteroriginalsin", 1): 10,  # https://www.rottentomatoes.com/tv/dexter_original_sin/s01
     ("doctorodyssey", 1): 18,  # https://www.rottentomatoes.com/tv/doctor_odyssey/s01
