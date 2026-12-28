@@ -9,19 +9,19 @@ import (
 	"time"
 )
 
-var errBackupChanged = errors.New("backup source changed while being archived")
+type capturedInfo struct {
+	os.FileInfo
+	size int64
+}
+
+func (i capturedInfo) Size() int64 { return i.size }
 
 func openBackupFile(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 }
 
-func backupFileStable(file *os.File, before os.FileInfo) bool {
-	after, err := file.Stat()
-	return err == nil && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
-}
-
-// Retry before writing the tar header. Once a header is emitted the stream
-// cannot be rewound. Keep at most one recently modified large file on disk.
+// Cap growing files at their initial length. Stage before emitting a header
+// so truncation records only the bytes read, without inventing padding.
 func backupFileReader(path string, buf *bytes.Buffer, open func(string) (*os.File, error)) (io.Reader, os.FileInfo, func(), error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
@@ -44,9 +44,6 @@ func backupFileReader(path string, buf *bytes.Buffer, open func(string) (*os.Fil
 		var src io.Reader = buf
 		closeReader := func() {}
 		if info.Size() > 8<<20 {
-			if info.Size() > 1<<30 || time.Since(info.ModTime()) > 24*time.Hour {
-				return file, info, func() { file.Close() }, nil
-			}
 			tmp, err := os.CreateTemp("", ".indexer-backup-*")
 			if err != nil || os.Remove(tmp.Name()) != nil {
 				file.Close()
@@ -59,16 +56,13 @@ func backupFileReader(path string, buf *bytes.Buffer, open func(string) (*os.Fil
 			src = io.NewSectionReader(tmp, 0, info.Size())
 			closeReader = func() { tmp.Close() }
 		}
-		_, copyErr := io.CopyN(dst, file, info.Size())
-		stable := backupFileStable(file, info)
+		n, copyErr := io.Copy(dst, io.LimitReader(file, info.Size()))
 		closeErr := file.Close()
-		if stable && copyErr == nil && closeErr == nil {
-			return src, info, closeReader, nil
-		}
-		closeReader()
-		if stable {
+		if copyErr != nil || closeErr != nil {
+			closeReader()
 			return nil, nil, nil, errors.New("backup staging read or write failed")
 		}
+		return src, capturedInfo{info, n}, closeReader, nil
 	}
-	return nil, nil, nil, errBackupChanged
+	return nil, nil, nil, errors.New("backup file disappeared")
 }

@@ -335,9 +335,6 @@ func writeBackupTar(output *tar.Writer, source string, excludes []string) error 
 		if _, err := io.CopyN(output, reader, info.Size()); err != nil {
 			return errors.New("backup file transfer failed")
 		}
-		if file, direct := reader.(*os.File); direct && !backupFileStable(file, info) {
-			return errBackupChanged
-		}
 		return nil
 	})
 }

@@ -186,12 +186,12 @@ membership again when streaming and rejects stale selections. Archive skip
 counts exclude redundant, nested and intentionally excluded entries. Missing
 sources still count. The separate config view retains all warnings.
 
-Before emitting a tar header, the helper retries unstable reads up to three
-attempts for files up to 8 MiB and recent files up to 1 GiB (modified within
-24 hours). The latter use a private unlinked temporary file, one at a time.
-Other large files stream directly with a final stability check. Persistent
-changes fail the stream. Helper errors go to local syslog as fixed categories
-and opaque IDs. This is a file-level backup, not an application snapshot.
+The helper captures ordinary files up to their initial length before emitting
+each tar header. If a file shrinks, the header uses the actual bytes captured.
+Timestamp changes do not abort the archive. Concurrent edits can produce a
+mixed version. Files over 8 MiB use one private unlinked temporary file at
+a time, requiring free space for the largest file. Read and write errors still
+fail the stream. Helper errors go to local syslog as fixed categories and opaque IDs.
 
 `make backup-helper-install-verify` installs the compiled helper with a
 root-only rollback snapshot, then checks root reads and backup-user destination
