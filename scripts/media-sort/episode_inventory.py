@@ -21,7 +21,21 @@ def indexed_files(path):
     return [Path(row["path"]) for row in sorter.indexed_videos(path)]
 
 
-def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges, total, *, explain=False):
+# Report-only boundaries, not season totals for routing or recovery.
+OVERLAP_RELEASES = {
+    # https://hokuto-anime.com/story/14.html
+    (1, "hokutonoken2026"): (14, "first-cour"),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28823
+    (4, "tenseishitaraslimedattaken"): (24, "published-set"),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28772
+    (1, "marikowa"): (8, "broadcast"),
+}
+
+
+def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges, total, *, explain=False,
+                     release=None):
+    if release and total is None:
+        total = release[0]
     # Describe indexed numbers only. Neither edition equivalence nor playback is implied.
     # Full Gate is also distributed as S03. Its announced run includes
     # unaired episodes: https://www.youtube.com/watch?v=qRdCSqwkg5M
@@ -212,6 +226,8 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
         return None
     result = dict(total=total, folders=folders, unseen=sorted(set(range(1, total + 1)) - counts.keys()),
                   repeated=sorted(n for n, count in counts.items() if count > 1))
+    if release and total == release[0]:
+        result["extent"] = release[1]
     if unassigned:
         result["unassigned"] = sorted(unassigned)
     return dict(coverage=result)
@@ -270,9 +286,11 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
         # ITVX numbers Supernova Part 2 as S01E20. Only use this order for overlap evidence.
         if norm(title) == "startrekprodigy" and season == 1 and not totals:
             totals = {20}
-        if totals or explain:
+        release = OVERLAP_RELEASES.get((season, norm(title.split(",")[0])))
+        if totals or explain or release:
             evidence = overlap_coverage(scope, files, result["others"], video_reader, season,
-                                        aliases, ranges, next(iter(totals), None), explain=explain)
+                                        aliases, ranges, next(iter(totals), None), explain=explain,
+                                        release=release)
             if evidence:
                 result.update(evidence)
         return result

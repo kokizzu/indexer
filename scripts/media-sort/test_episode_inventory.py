@@ -7,6 +7,26 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_overlap_release_sets_never_promote_or_queue(self):
+        for title, season, count, extent in (
+            ("Hokuto no Ken (2026)", 1, 14, "first-cour"),
+            ("Tensei Shitara Slime Datta Ken", 4, 24, "published-set"),
+            ("Marikowa", 1, 8, "broadcast"),
+        ):
+            with self.subTest(title=title):
+                label = f"{title} S{season:02}"
+                scope, peer = Path(label + " [1of_w0]"), Path(label + " [2of_w0]")
+                def check(n):
+                    return inspect_season(scope, [scope / f"{label}E01.mkv"], [], [peer], [], 0,
+                                          video_reader=lambda _: [peer / f"{label}E{n:02}.mkv"])
+                row = check(1)
+                self.assertEqual(row["state"], "overlap")
+                self.assertNotIn("missing", row)
+                self.assertEqual(row["coverage"]["extent"], extent)
+                self.assertEqual(row["coverage"]["total"], count)
+                self.assertEqual(row["coverage"]["repeated"], [1])
+                self.assertNotIn("coverage", check(count + 1))
+
     def test_bunny_girl_second_season_finds_only_santa_claus(self):
         title = "Rascal Does Not Dream of Bunny Girl Senpai"
         scope = Path(title + " S02 [4-4of_w0]")
