@@ -3,6 +3,7 @@ from collections import defaultdict
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -896,7 +897,33 @@ def tracks(original, file):
     return gate.subtitle_stream_summary(metadata)["english_subtitle_streams"]
 
 
-def edition_probe(original):
+def video_packet_end(file):
+    """Max presentation end, not runtime. Decline truncated or incomplete timing."""
+    with file.open("rb") as stream:
+        fd = stream.fileno()
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "V:0",
+             "-read_intervals", "%+#100001", "-show_entries", "packet=pts_time,duration_time",
+             "-of", "csv=p=0", f"/proc/self/fd/{fd}"],
+            pass_fds=(fd,), capture_output=True, check=True, timeout=60, text=True)
+    if result.stderr:
+        return None
+    end = None
+    for count, line in enumerate(result.stdout.splitlines(), 1):
+        if count > 100000:
+            return None
+        try:
+            pts, duration = map(float, line.split(",")[:2])
+        except ValueError:
+            return None
+        if not math.isfinite(pts + duration) or duration <= 0:
+            return None
+        if end is None or pts + duration > end:
+            end = pts + duration
+    return end
+
+
+def edition_probe(original, *, video_timing=False):
     """Collect comparison evidence only; never issue a playback or cut verdict."""
     if not original.is_absolute() or ".." in original.parts:
         raise ValueError("Expected absolute media file")
@@ -904,7 +931,14 @@ def edition_probe(original):
         file = pins.resolve(original)
         if file.resolve(strict=True) != original or not file.is_file():
             raise ValueError("Expected regular media file without aliases")
+        if video_timing:
+            before = file.stat()
         metadata, cached = probe_metadata(original, file)
+        timing = {}
+        if video_timing:
+            timing["video_packet_end"] = video_packet_end(file)
+            if gate.stat_identity(original, before) != gate.stat_identity(original, file.stat()):
+                raise ValueError("File changed during packet inspection")
         pins.recheck()
     # A late subtitle cue can extend the container past the video. Keep raw
     # Matroska timestamps distinct from ffprobe's stream duration in seconds.
@@ -917,7 +951,7 @@ def edition_probe(original):
                           "seconds": stream.get("duration"), "tag": tags.get("DURATION") or tags.get("duration")})
     return {"path": str(original), "source": "receipt" if cached else "ffprobe",
             "stream_durations": durations,
-            **gate.receipt_stream_summary(metadata)}
+            **timing, **gate.receipt_stream_summary(metadata)}
 
 
 def subtitles(scope, files):
@@ -989,6 +1023,7 @@ def run_followup(on_gaps=None):
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["edition-probe"]:
-        print(json.dumps(edition_probe(Path(os.environ["MEDIA_AUDIT_FILE"]))))
+        print(json.dumps(edition_probe(Path(os.environ["MEDIA_AUDIT_FILE"]),
+                                       video_timing=os.getenv("MEDIA_VIDEO_TIMING") == "1")))
     else:
         run_followup()

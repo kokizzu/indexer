@@ -25,6 +25,34 @@ class FollowUpTest(unittest.TestCase):
         self.assertNotIn(12, review.season_identity("The Final Table", 1)[2])
         self.assertNotIn(6, review.season_identity("LOL Last One Laughing Philippines", 1)[2])
 
+    def test_video_packet_timing_ignores_late_subtitles_and_reordered_pts(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(review, "PinnedPaths") as pins:
+            video = Path(temp).resolve() / "OP1.mkv"
+            video.touch()
+            pins.return_value.__enter__.return_value.resolve.return_value = video
+            data = {"format": {"duration": "1303.000000"}, "streams": [
+                {"index": 0, "codec_type": "video"},
+                {"index": 2, "codec_type": "subtitle", "duration": "1303.000000"}]}
+            with patch.object(review, "cached_probe", return_value=data), patch.object(review.subprocess, "run") as run:
+                run.return_value.stderr = ""
+                run.return_value.stdout = "0.0,0.04\n90.0,0.04\n89.96,0.04\n"
+                result = review.edition_probe(video, video_timing=True)
+                self.assertEqual(result["duration"], "1303.000000")
+                self.assertEqual(result["video_packet_end"], 90.04)
+                args = run.call_args.args[0]
+                self.assertEqual(args[args.index("-select_streams") + 1], "V:0")
+                self.assertNotIn("-show_frames", args)
+                self.assertTrue(args[-1].startswith("/proc/self/fd/"))
+                for unknown in ("", "90.0,N/A\n", "N/A,0.04\n", "nan,1\n", "1,1\n" * 100001):
+                    run.return_value.stdout = unknown
+                    self.assertIsNone(review.edition_probe(video, video_timing=True)["video_packet_end"])
+                run.return_value.stdout = "90.0,0.04\n"
+                run.return_value.stderr = "truncated input"
+                self.assertIsNone(review.edition_probe(video, video_timing=True)["video_packet_end"])
+                with patch.object(review, "video_packet_end", side_effect=lambda p: p.write_bytes(b"x")):
+                    with self.assertRaisesRegex(ValueError, "File changed"):
+                        review.edition_probe(video, video_timing=True)
+
     def test_edition_probe_reuses_receipt_without_decoding(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(review, "PinnedPaths") as pins:
             video = Path(temp).resolve() / "[Group] Title S01E01.mkv"

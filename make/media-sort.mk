@@ -56,6 +56,7 @@ media-sort-integrity-gate-test:
 
 MEDIA_AUDIT_FILE ?=
 .PHONY: media-sort-edition-probe
+# MEDIA_VIDEO_TIMING=1 optionally checks the first video packet timeline without decoding.
 media-sort-edition-probe:
 	MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -B scripts/media-sort/review_indexed_scope.py edition-probe
 
