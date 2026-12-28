@@ -134,6 +134,15 @@ func directVideoPresent(rows []model.FileEntry, video model.FileEntry) (bool, er
 	return found, nil
 }
 
+// A qB-created anime title can precede its first index row. Never bootstrap
+// a partial inventory, or import unreviewed siblings alongside the arrival.
+func firstAnimeArrival(scope string, rows, scan []model.FileEntry, video model.FileEntry) bool {
+	return filepath.Base(filepath.Dir(scope)) == "_as-new" && len(rows) == 0 &&
+		len(scan) == 2 && scan[0].Path == scope && scan[0].IsDir == 1 &&
+		filepath.Dir(video.Path) == scope && scan[1].Path == video.Path &&
+		scan[1].IsDir == 0 && scan[1].Size == video.Size && scan[1].Fingerprint == video.Fingerprint
+}
+
 // ImportDirectVideo adds one qB arrival without claiming a move from an unindexed temp root.
 func ImportDirectVideo(cfg conf.Config, path string, size int64) error {
 	d := &Domain{Cfg: cfg, Store: model.NewStore(cfg, &http.Client{Timeout: time.Minute}),
@@ -168,9 +177,15 @@ func ImportDirectVideo(cfg conf.Config, path string, size int64) error {
 				if err != nil {
 					return err
 				}
-				present, err := directVideoPresent(rows, video)
-				if err != nil {
-					return err
+				insertPath, insertRows := path, []model.FileEntry{video}
+				present := false
+				if attempt == 0 && firstAnimeArrival(scope, rows, entries, video) {
+					insertPath, insertRows = scope, entries
+				} else {
+					present, err = directVideoPresent(rows, video)
+					if err != nil {
+						return err
+					}
 				}
 				if err := pin.Recheck(scope, true); err != nil {
 					return err
@@ -183,7 +198,7 @@ func ImportDirectVideo(cfg conf.Config, path string, size int64) error {
 					return d.Store.RefreshDirectoryStats([]string{path})
 				}
 				if attempt == 0 {
-					if err := d.Store.InsertNewSubtree(path, []model.FileEntry{video}); err != nil {
+					if err := d.Store.InsertNewSubtree(insertPath, insertRows); err != nil {
 						return err
 					}
 				}

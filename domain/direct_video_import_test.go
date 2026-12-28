@@ -19,6 +19,24 @@ func TestDirectVideoRename(t *testing.T) {
 	}
 }
 
+func TestDirectVideoFirstArrival(t *testing.T) {
+	scope := "/library/_as-new/Ninja Kamui S01 2024 [2-3,5-7,9of13Ew0]"
+	parent := model.FileEntry{Path: scope, IsDir: 1}
+	video := model.FileEntry{Path: scope + "/[EMBER] Ninja Kamui - 09.mkv", Size: 384237973, Fingerprint: "abc"}
+	scan := []model.FileEntry{parent, video}
+	if !firstAnimeArrival(scope, nil, scan, video) {
+		t.Fatal("single reviewed arrival rejected")
+	}
+	if firstAnimeArrival(scope, scan[1:], scan, video) {
+		t.Fatal("orphaned index accepted")
+	}
+	for _, bad := range [][]model.FileEntry{nil, {video}, {parent, video, video}, {parent, parent}, {video, video}} {
+		if firstAnimeArrival(scope, nil, bad, video) {
+			t.Fatal("ambiguous scan accepted")
+		}
+	}
+}
+
 func TestDirectVideoImport(t *testing.T) {
 	video := model.FileEntry{Path: "/library/title/episode.mkv", Size: 100, Fingerprint: "abc"}
 	parent := model.FileEntry{Path: "/library/title", IsDir: 1}
