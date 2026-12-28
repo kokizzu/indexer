@@ -536,6 +536,7 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("ijackwright", 2): 6,  # https://www.britbox.com/us/season/I_Jack_Wright_S2_10370808
     ("blacklightning", 3): 16,  # https://www.rottentomatoes.com/tv/black_lightning/s03
     ("boots", 1): 8,  # https://www.rottentomatoes.com/tv/boots/s01
     ("cobrakai", 5): 10,  # https://www.rottentomatoes.com/tv/cobra_kai/s05
