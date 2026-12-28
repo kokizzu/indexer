@@ -42,6 +42,7 @@ def title_keys(title):
     return {norm(s) for s in [title, *parts]} - {""}
 
 
+HIGURASHI_GOU = {"higurashinonakukoroni2020", "higurashinonakukoronigou"}
 LOCKDOWN_TITLES = {"lockdownzonelevelx", "kankinkuikilevelx", "監禁区域レベルx"}
 NIGEWAKA_TITLES = {"nigejouzunowakagimi", "theelusivesamurai", "nigewaka"}
 
@@ -63,6 +64,8 @@ def season_identity(title, season):
         totals.add(23)
     if season is None and norm(title) in NAMED_TOTALS:
         totals.add(NAMED_TOTALS[norm(title)])
+        if norm(title) in HIGURASHI_GOU:
+            aliases.update(HIGURASHI_GOU)
     exact = SEASON_TOTALS.get((norm(title), season))
     if exact:
         totals.add(exact)
@@ -680,6 +683,9 @@ SEASON_TOTALS = {
 
 # Exact installment names, not season numbers inferred from trailing digits.
 NAMED_TOTALS = {
+    # The 2020 series was retitled Gou, not a reissue of the 2006 series.
+    # https://en.wikipedia.org/wiki/Higurashi_When_They_Cry
+    **dict.fromkeys(HIGURASHI_GOU, 24),
     "jashinchandropkickx": 12,  # https://www.justwatch.com/us/tv-show/drop-kick-on-my-devil/season-3
     "galtokyouryuu": 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=23718
     "psychopass3": 8,  # https://psycho-pass.com/3rd/story/story.php

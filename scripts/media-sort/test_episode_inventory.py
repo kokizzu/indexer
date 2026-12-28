@@ -981,6 +981,24 @@ class InventoryTest(unittest.TestCase):
             self.assertIn(inspect_season(scope, files + [Path(extra)], [], [], [], 0)["state"],
                           ("numbering-review", "total-review"))
 
+    def test_higurashi_gou_overlaps_2020_but_not_original_or_sotsu(self):
+        title = "Higurashi no Naku Koro ni"
+        gou = Path(f"/new/{title} Gou [24of_w0]")
+        early = Path(f"/new/{title} (2020) [3of_w0]")
+        files = {gou: [gou / f"[SubsPlease] {title} Gou - {n:02} (540p).mkv" for n in range(1, 25)],
+                 early: [early / f"[SubsPlease] {title} (2020) - {n:02} (360p).mkv" for n in range(1, 4)]}
+        files[early].append(early / f"[HorribleSubs] {title} (2020) - 01 [360p].mkv")
+        others = [Path(f"/final/{title}, When They Cry [26Ew0]"), Path(f"/new/{title} Sotsu [15of_w0]")]
+        for scope, peer in ((gou, early), (early, gou)):
+            result = inspect_season(scope, files[scope], [], [peer, *others], [], 0, video_reader=files.get)
+            self.assertEqual(result["state"], "overlap")
+            self.assertEqual(result["others"], [str(peer)])
+            self.assertEqual(result["coverage"]["repeated"], [1, 2, 3])
+            self.assertEqual(result["coverage"]["unseen"], [])
+            self.assertNotIn("missing", result)
+        self.assertEqual(inspect_season(gou, files[gou], [], others, [], 0)["known"], 24)
+        self.assertEqual(episodes(early.name, files[early], self.fail)[0], "review")
+
     def test_named_installments_match_followup_without_guessing_missing_season(self):
         for name, count in (("Gal to Kyouryuu", 12), ("PSYCHO-PASS 3", 8),
                             ("Higurashi no Naku Koro ni Sotsu", 15)):
