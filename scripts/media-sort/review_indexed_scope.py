@@ -248,6 +248,26 @@ def stalled(item, now):
             and item.get("progress", 1) < 1 and not item.get("dlspeed"))
 
 
+def unrelated_short_title(name, aliases):
+    # Apply only after exact episode parsing fails. A real pack, even with
+    # compact numbering or punctuation between letters, must still veto recovery.
+    if len(aliases) != 1:
+        return False
+    key = next(iter(aliases))
+    if key == "from":
+        return bool(re.match(
+            r"(?i)^\[Judas\] (?:Kanata kara \(From Far Away|"
+            r"Yowaki Max Reijou[^()]*\([^()]*I Accepted the Bet From My Cunning Fiance)\) \(Season \d+\)", name))
+    if key not in {"er", "elle", "kin", "see", "you", "sanda"}:
+        return False
+    title = re.sub(r"^\s*(?:\[[^]]+\]\s*)*", "", name)
+    if norm(title).startswith(key):
+        return False
+    letters = r"[\W_]*".join(key)
+    return not re.search(r"(?:^|[\W_])" + letters +
+                         r"(?=$|[\W_]|\d|s\d|season|e(?:p)?\d|complete|batch)", name, re.I)
+
+
 def queue_coverage(queue, season, aliases, ranges, gaps, now):
     queued, protected = set(), set()
     for item in queue:
@@ -261,6 +281,8 @@ def queue_coverage(queue, season, aliases, ranges, gaps, now):
         stem = Path(name).stem if Path(name).suffix.lower() in sorter.VIDEO_EXTENSIONS else name
         numbers = member_numbers(stem, season, aliases, ranges)
         if None in numbers:
+            if unrelated_short_title(name, aliases):
+                continue
             explicit = sorter.parse_season_episode(name)
             if explicit and explicit[0] != season and not sorter.global_anime_episode(name):
                 continue
@@ -343,6 +365,11 @@ def folder_index(folders):
                 season = int(legacy[3])
         keys = season_identity(title, season)[0] | trailing_aliases(path) | undated_lookup(path)
         if season is None:
+            # A dated batch without Sxx can veto first-season recovery only.
+            # Keep the original keys for explicitly mapped legacy collections.
+            batch = re.fullmatch(r"(.+?) (?:19|20)\d{2} \[\d+Ew\w+\](?:=.*)?", path.name)
+            if batch and len(norm(batch[1])) >= 5:
+                index[norm(batch[1])].add((path, 1))
             repeated = re.fullmatch(r"hitorinoshitas(\d+)theoutcasts(\d+)", norm(path.name.split("[", 1)[0]))
             if repeated:
                 if repeated[1] != repeated[2]:

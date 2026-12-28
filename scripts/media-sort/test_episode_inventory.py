@@ -7,6 +7,41 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_unnumbered_dated_series_vetoes_short_title_gap_recovery(self):
+        stage = Path("SANDA S01 [2-2,4-5,8-12of_w0]")
+        files = [stage / f"SANDA.S01E{n:02}.720p.HEVC.x265-MeGusta.mkv"
+                 for n in (2, 4, 5, 8, 9, 10, 11, 12)]
+        queue = [{"name": "The Lady in the Car with Glasses and a Gun 2015"}]
+        final = Path("Sanda 2025 [12Ew0]")
+        row = inspect_season(stage, files, queue, [final], [], 0)
+        self.assertEqual(row, {"state": "overlap", "others": [str(final)]})
+        movie = Path("Sanda 2025 [w0]")
+        self.assertEqual(inspect_season(stage, files, queue, [movie], [], 0)["missing"], [1, 3, 6, 7])
+
+    def test_short_titles_do_not_claim_unrelated_releases(self):
+        for title, other in (
+            ("ER", "Pusher 1996 720p BluRay x264 AAC"),
+            ("Elle", "Emmanuelle (2024) 1080p WEBRip"),
+            ("Kin", "Aladdin and the King of Thieves 1996"),
+            ("See", "[Judas] Please Excuse My Younger Brothers (Season 01)"),
+            ("You", "Behind Your Touch S01E02 480p"),
+            ("SANDA", "The Lady in the Car with Glasses and a Gun 2015"),
+            ("From", "[Judas] Kanata kara (From Far Away) (Season 01)"),
+            ("From", "[Judas] Yowaki Max Reijou (I Accepted the Bet From My Cunning Fiance) (Season 01)"),
+        ):
+            with self.subTest(title=title):
+                folder = Path(f"{title} S01 [1of2Ew0]")
+                files = [folder / f"{title}.S01E01.mkv"]
+                queue = [{"name": other}]
+                row = inspect_season(folder, files, queue, [], [], 0)
+                self.assertEqual(row.get("missing"), [2], row)
+                queue.append({"name": f"[Group] {title}.S01E02.mkv"})
+                self.assertEqual(inspect_season(folder, files, queue, [], [], 0).get("queued"), [2])
+                for pack in (f"{title} Season 01", f"[Group] {title}S01", f"{title}_S01_Complete",
+                             f"[Judas] Other ({title}) (Season 01)", f"{title}SeasonOne"):
+                    row = inspect_season(folder, files, queue + [{"name": pack}], [], [], 0)
+                    self.assertEqual(row["state"], "queue-review", pack)
+
     def test_comma_inside_series_name_does_not_match_unrelated_queue_entries(self):
         for title, season, unrelated in (
             ("I, Jack Wright", 2, "Beyond the Gates S02E07 720p WEB h264-DiRT"),
