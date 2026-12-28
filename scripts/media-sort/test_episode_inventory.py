@@ -519,6 +519,8 @@ class InventoryTest(unittest.TestCase):
             ("Dope Thief", 1, "-2,4-8", 8, 8, [3]),
             ("Down Cemetery Road", 1, "-3,5-8", 8, 8, [4]),
             ("Gangs of London", 3, "2-8", 8, 8, [1]),
+            ("Anna Pigeon", 1, "1,3,6-8", 8, 10, [2, 4, 5, 9, 10]),
+            ("The Husband 2026", 1, "1,3-12", 12, 12, [2]),
             ("I, Jack Wright", 2, "-4,6", 6, 6, [5]),
             ("The Split Up", 1, "2-6", 6, 6, [1]),
             ("Vienna Game", 1, "-3,5", 5, 6, [4, 6]),

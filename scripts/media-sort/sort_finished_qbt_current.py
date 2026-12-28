@@ -107,6 +107,7 @@ KNOWN_COMPLETED_FILM_ROUTES = (
     ),
 )
 EXACT_WESTERN_TOTALS = {
+    ("annapigeon", 1): 10,  # https://pressroom.versantmedia.com/usa/shows/anna-pigeon/press-releases/usa-networks-new-original-drama-series-anna-pigeon-premiere
     ("boots", 1): 8,  # https://www.rottentomatoes.com/tv/boots/s01
     ("boarders", 2): 6,  # https://www.thebottleyard.com/boarders-returns-with-second-series-made-in-bristol/
     ("boarders", 3): 6,  # https://www.thebottleyard.com/first-look-boarders-series-three/
@@ -1472,6 +1473,8 @@ def existing_season_folders(
 # Keep this pair scoped to the spin-off, not the entire franchise.
 OTHER_WAY_TITLES = ("90 Day Fiancé: The Other Way", "90 Day Fiance The Other Way")
 OTHER_WAY_KEYS = frozenset(map(norm, OTHER_WAY_TITLES))
+HUSBAND_2026_TITLES = ("The Husband 2026", "Gyeolhonui Wanseong")
+HUSBAND_2026_KEYS = frozenset(map(norm, HUSBAND_2026_TITLES))
 
 
 def title_keys(value: str) -> set[str]:
@@ -1484,6 +1487,8 @@ def title_keys(value: str) -> set[str]:
     }
     if keys & OTHER_WAY_KEYS:
         keys.update(OTHER_WAY_KEYS)
+    if keys & HUSBAND_2026_KEYS:
+        keys.update(HUSBAND_2026_KEYS)
     return keys
 
 
@@ -2166,6 +2171,13 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
             18,
             60,
             year=2026,
+        )
+
+    if parsed and parsed[0] == 1 and norm(display_title(name)) in HUSBAND_2026_KEYS:
+        return Rule(
+            "the_husband_2026", "live_action_episode", EASTERN_STAGING,
+            "The Husband, Gyeolhonui Wanseong", HUSBAND_2026_TITLES,
+            parsed[0], parsed[1], year=2026, total=12,
         )
 
     if "merry berry love" in lower and parsed:
@@ -3939,8 +3951,9 @@ def destination_for(
             matches.extend(matching_brothers_2026_dirs(search_root))
         else:
             matches.extend(matching_dirs(search_root, rule.aliases, rule.season))
-    if not matches and rule.kind == "anime_episode" and rule.root == ANIME_STAGING:
-        # Legacy cartoons can be in Western staging with live integrity claims.
+    check_cartoon = not matches and rule.kind == "anime_episode" and rule.root == ANIME_STAGING
+    if check_cartoon or rule.key == "the_husband_2026":
+        # Legacy seasons can be in Western staging with live integrity claims.
         # Do not create a second season or implicitly migrate a different root.
         keys = {norm(alias) for alias in rule.aliases}
         for bucket in ("_ws2sort", "_w2sort"):
@@ -3951,7 +3964,8 @@ def destination_for(
                 label = re.fullmatch(r"(.+) S(\d+)(?: (?:19|20)\d{2})?", folder_base(peer.name), re.I)
                 if (label and int(label[2]) == rule.season and norm(label[1]) in keys
                         and indexed_videos(peer)):
-                    raise ValueError(f"existing western staging season requires cartoon reconciliation: {peer}")
+                    kind = "cartoon" if rule.kind == "anime_episode" else "eastern"
+                    raise ValueError(f"existing western staging season requires {kind} reconciliation: {peer}")
     if rule.key == "existing_library_episode_continuation":
         previous_episode = rule.episode - 1
         matches = [

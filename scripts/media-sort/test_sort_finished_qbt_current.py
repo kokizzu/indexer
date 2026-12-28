@@ -1156,6 +1156,30 @@ def test_library_snapshot_explicitly_denied_title_scope_is_rejected() -> None:
         MODULE.reset_library_index()
 
 
+def test_husband_2026_eastern_routing_avoids_parallel_season():
+    root = MODULE.WESTERN_FINAL.parent / "_ws2sort"
+    peer = root / "The Husband 2026 S01 [1,3-12of_w0]"
+    name = "The Husband 2026 S01E02 1080p DSNP WEB-DL AAC2 0 H 264-playWEB"
+    source = peer / (name + "[EZTVx.to].mkv")
+    assert "gyeolhonuiwanseong" in MODULE.library_title_hints([{"name": name}])
+    rule = MODULE.rule_for(None, {"name": name}, source)
+    assert (rule.root, rule.season, rule.episode, rule.total) == (MODULE.EASTERN_STAGING, 1, 2, 12)
+    other = name.replace("2026", "2023")
+    assert MODULE.rule_for(None, {"name": other}, root / other).root != MODULE.EASTERN_STAGING
+    row = {"path": str(peer), "is_dir": 1}
+    with patch.object(MODULE, "matching_dirs", return_value=[]), patch.object(
+        MODULE, "indexed_children", side_effect=lambda p: [row] if p == root else [],
+    ), patch.object(MODULE, "indexed_videos", return_value=[{"path": str(source)}]):
+        try:
+            MODULE.destination_for(rule, source)
+        except ValueError as exc:
+            assert str(peer) in str(exc)
+        else:
+            raise AssertionError("created a second season while the Western copy exists")
+        row["path"] = str(root / "The Husband 2023 S01 [1of_w0]")
+        assert MODULE.destination_for(rule, source)[0].parent == MODULE.EASTERN_STAGING
+
+
 def test_short_cartoon_title_finds_existing_western_staging():
     title = "Kiff S02E01 Kiff Has to Sneeze 1080p HULU WEB-DL"
     hints = MODULE.library_title_hints([{"name": title}, {"name": "AOTU WORLD REBORN S01E07"}])
@@ -1455,6 +1479,7 @@ def test_partial_move_samples_exclude_renames_and_preallocation() -> None:
 
 
 def main() -> None:
+    test_husband_2026_eastern_routing_avoids_parallel_season()
     test_short_cartoon_title_finds_existing_western_staging()
     label = "AOTU World Reborn, AOTU Shijie Reborn"
     for title in ("AOTU WORLD REBORN", "Aotu Shijie Reborn", label):

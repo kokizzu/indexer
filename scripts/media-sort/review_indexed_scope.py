@@ -740,6 +740,8 @@ SEASON_TOTALS = {
     ("akanebanashi", 1): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28732
     ("blacktorch", 1): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29116
     ("aloveotherthanyours", 1): 14,  # https://www.tvmaze.com/shows/91451/a-love-other-than-yours
+    ("thehusband2026", 1): 12,  # https://www.disneyplus.com/en-nz/explore/articles/the-husband
+    ("gyeolhonuiwanseong", 1): 12,
     ("finaltable", 1): 12,  # https://www.primevideo.com/detail/0N3OHMS8K24DKH0IKMV9A7BS5U
     ("lollastonelaughingphilippines", 2): 6,  # https://www.primevideo.com/detail/0KJBDA1XBBCGLLRSIOAISFT4Y7
     ("betweensteps", 1): 12,  # https://www.hulu.com/series/between-steps-994e7dec-fcbd-416e-ab2e-b4de8cc6d154
