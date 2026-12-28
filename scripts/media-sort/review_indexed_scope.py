@@ -501,6 +501,11 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # The previously unaired finale is E13, not an extra.
+    # https://osomatsusan.com/osmt10th/news/detail/?id=1132994
+    (4, 13, {"osomatsusan", "mrosomatsu"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28815
+    (4, 16, {"classroomoftheelite", "youjitsu", "youkosojitsuryokushijoushuginokyoushitsue"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29066
     (1, 12, {"flamingdodgeballgirldanko", "honoonotoukyuujododgedanko", "honoonotoukyuujyododgedanko"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28837
@@ -651,6 +656,11 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("getjiro", 1): 10,  # https://www.tvmaze.com/shows/77795/get-jiro/episodeguide
+    ("thedailylifeoftheimmortalking", 3): 12,  # https://www.primevideo.com/detail/0KFNGYTFUO4W871STAMZJZ56CY/
+    # Local S01 is the first numbered season under the explicit Asatir 2 title.
+    # https://manga.com.sa/news/manga-productions-has-launched-the-teaser-for-the-saudi-anime-series-asateer2-futures-folktales/
+    ("asatir2mirainomukashibanashi", 1): 13,
     ("rentagirlfriend", 5): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28794
     ("lovelivesuperstar", 2): 12,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=25662
     ("rockisaladysmodesty", 1): 13,  # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27884

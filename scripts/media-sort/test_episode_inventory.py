@@ -7,6 +7,26 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_staged_ranges_against_existing_seasons(self):
+        for name, alias, season, first, last, archived, total in (
+            ("Osomatsu-san", "Mr. Osomatsu", 4, 13, 13, 12, 13),
+            ("Classroom of the Elite", "Youjitsu", 4, 1, 9, 16, 16),
+            ("Get Jiro!", "Get Jiro", 1, 7, 10, 10, 10),
+            ("Asatir 2 - Mirai no Mukashi Banashi", "Asatir 2, Mirai no Mukashi Banashi", 1, 8, 12, 13, 13),
+            ("The Daily Life of the Immortal King", "The Daily Life of the Immortal King", 3, 1, 12, 12, 12),
+        ):
+            with self.subTest(name=name):
+                scope = Path(f"{name} S{season:02} [{first}-{last}of_w0]")
+                other = Path(f"{alias} S{season:02} [{archived}Ew0]")
+                files = [scope / f"{name} S{season:02}E{n:02}.mkv" for n in range(first, last + 1)]
+                saved = [other / f"{alias} S{season:02}E{n:02}.mkv" for n in range(1, archived + 1)]
+                row = inspect_season(scope, files, [], [other], [], 0, video_reader=lambda _: saved)
+                self.assertEqual(row["state"], "overlap")
+                self.assertEqual(row["coverage"]["total"], total)
+                self.assertEqual(row["coverage"]["repeated"], list(range(first, min(last, archived) + 1)))
+                self.assertEqual(row["coverage"]["unseen"], [])
+                self.assertNotIn("missing", row)
+
     def test_overlap_coverage_does_not_depend_on_starting_alias(self):
         for name, alias, season, total in (
             ("Flaming Dodgeball Girl Danko", "Honoo no Toukyuujo Dodge Danko", 1, 12),
