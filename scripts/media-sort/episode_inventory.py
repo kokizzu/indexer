@@ -23,6 +23,10 @@ def indexed_files(path):
 
 # Report-only boundaries, not season totals for routing or recovery.
 OVERLAP_RELEASES = {
+    # https://kusuriyanohitorigoto.jp/season2/episodes/25.php
+    (1, "kusuriyanohitorigoto"): (24, "broadcast"),
+    # https://kusuriyanohitorigoto.jp/season3/bd/vol2.php
+    (3, "kusuriyanohitorigoto"): (12, "first-cour"),
     # https://aeoncinema-video.unext.jp/title/SID0305860?aeon=1
     (1, "kamuihesbehindyou"): (12, "broadcast"),
     # https://aoashi-pr.com/news/642/
@@ -36,6 +40,15 @@ OVERLAP_RELEASES = {
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28772
     (1, "marikowa"): (8, "broadcast"),
 }
+
+
+def apothecary_third_cour(path, members):
+    # The legacy S01 marker is the highest absolute number, not the file count.
+    if split_title(path) != ("Kusuriya no Hitorigoto", 1) or len(members) != 12:
+        return False
+    return all(f.parent == path and re.fullmatch(
+        r"\[SubsPlease\] Kusuriya no Hitorigoto - (?:49|5\d|60)(?:v\d+)? \(480p\) \[[0-9A-F]{8}\]\.mkv", f.name)
+        for f in members) and sorted(sorter.parse_episode(f.name, 3) or 0 for f in members) == list(range(1, 13))
 
 
 def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges, total, *, explain=False,
@@ -81,6 +94,7 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
     counts = Counter()
     folders = {}
     prior_seasons = {}
+    other_seasons = {}
     unassigned = []
     unreadable = []
     unmatched = []
@@ -98,6 +112,15 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
             if not explain:
                 return None
             unreadable.append(str(path))
+            continue
+        if (path != scope and season in (1, 3) and "kusuriyanohitorigoto" in aliases
+                and apothecary_third_cour(path, members)):
+            owned = list(range(1, 13))
+            if season == 1:
+                other_seasons[str(path)] = dict(season=3, owned=owned)
+            else:
+                folders[str(path)] = owned
+                counts.update(owned)
             continue
         # The legacy 2001 label alone cannot establish Junior Youth.
         if release == (39, "junior-youth") and not all(
@@ -260,6 +283,8 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
         result["extent"] = release[1]
     if prior_seasons:
         result["prior_seasons"] = prior_seasons
+    if other_seasons:
+        result["other_seasons"] = other_seasons
     if unassigned:
         result["unassigned"] = sorted(unassigned)
     return dict(coverage=result)
@@ -314,6 +339,11 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
     lookup = rows if isinstance(rows, dict) else alias_index(rows, season)
     expand_aliases(aliases, lookup)
     others = season_overlaps(scope, season, aliases | trailing_aliases(scope), folders)
+    if season == 3 and norm(title.split(",")[0]) == "kusuriyanohitorigoto":
+        for peer in season_overlaps(scope, 1, aliases, folders):
+            path = Path(peer)
+            if split_title(path) == ("Kusuriya no Hitorigoto", 1) and apothecary_third_cour(path, video_reader(path)):
+                others.add(peer)
     if ((season == 2 and norm(title) == "aceofdiamondactii") or
             (others and season == 4 and "aceofthediamondactiisecondseason" in aliases)):
         result = dict(state="overlap", others=sorted(others)) if others else dict(state="numbering-review")

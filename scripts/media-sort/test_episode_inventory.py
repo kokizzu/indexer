@@ -7,6 +7,34 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_apothecary_absolute_batch_in_first_season_folder(self):
+        peer = Path("Kusuriya no Hitorigoto S01 [60Ew0]")
+        batch = [peer / f"[SubsPlease] Kusuriya no Hitorigoto - {n}v3 (480p) [B66BC7CD].mkv"
+                 for n in range(49, 61)]
+
+        def inspect(s):
+            scope = Path(f"Kusuriya no Hitorigoto, The Apothecary Diaries S{s:02} 2026 [12of_w0]")
+            files = [scope / f"[Trix] Kusuriya no Hitorigoto S{s:02}E{n:02} [WEBRip 1080p AV1] (Multi Subs).mkv"
+                     for n in range(1, 13)]
+            return inspect_season(scope, files, [], [peer], [], 0, explain=True, video_reader=lambda _: batch)
+
+        row = inspect(3)
+        self.assertEqual(row["state"], "overlap")
+        self.assertEqual(row["coverage"]["extent"], "first-cour")
+        self.assertEqual(row["coverage"]["repeated"], list(range(1, 13)))
+        self.assertEqual(row["coverage"]["unseen"], [])
+        first = inspect(1)["coverage"]
+        self.assertEqual(first["other_seasons"][str(peer)]["season"], 3)
+        self.assertEqual(first["unseen"], list(range(13, 25)))
+        self.assertFalse(first["repeated"])
+        batch.pop()
+        self.assertNotIn(str(peer), inspect(3).get("others", []))
+        batch.append(peer / "unrelated S03E12.mkv")
+        self.assertNotIn(str(peer), inspect(3).get("others", []))
+        batch[:] = [peer / f"[SubsPlease] Kusuriya no Hitorigoto - {n:02} (480p) [B66BC7CD].mkv"
+                    for n in range(1, 13)]
+        self.assertNotIn(str(peer), inspect(3).get("others", []))
+
     def test_kamui_mixed_peer_never_supplies_ninja_episodes(self):
         scope = Path("KAMUI Hes Behind You, Kamui, the One Standing Behind You S01 2026 [2-2of_w0]")
         peer = Path("Kamui S01 [13of_w0]")
