@@ -76,6 +76,8 @@ class InventoryTest(unittest.TestCase):
             ("Down Cemetery Road", 1, "-3,5-8", 8, 8, [4]),
             ("Gangs of London", 3, "2-8", 8, 8, [1]),
             ("I, Jack Wright", 2, "-4,6", 6, 6, [5]),
+            ("The Split Up", 1, "2-6", 6, 6, [1]),
+            ("Vienna Game", 1, "-3,5", 5, 6, [4, 6]),
         ):
             with self.subTest(title=title, season=season):
                 scope = Path(f"{title} S{season:02} [{marker}of_w0]")
