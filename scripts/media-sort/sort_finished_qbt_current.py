@@ -991,6 +991,9 @@ def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
                       "juuoubushindandivinedandivine", "juuoumujindandivinedandivine"}:
         aliases = ("Juuou Mujin Dandivine", "Dandivine", "Juuou Bushin Dandivine")
         return ", ".join(aliases[:2]), aliases
+    if "zombiesagashitemasu" in normalized or "imlookingforazombie" in normalized:
+        aliases = ("Zombie Sagashitemasu", "I'm Looking for a Zombie")
+        return ", ".join(aliases), aliases
     if "paripi koumei" in lower or "ya boy kongming" in lower:
         aliases = ("Paripi Koumei", "Ya Boy Kongming!")
         return ", ".join(aliases), aliases
@@ -3937,12 +3940,15 @@ def destination_for(
         target = ANIME_FINAL / (
             f"{rule.display} S{rule.season or 1:02d}{year_suffix} [{rule.episode or 0}Ew0]"
         )
-        # Generic batches have no authoritative year override. Keep a canonical dated target.
-        if rule.key == "generic_anime_batch" and old and old.parent == ANIME_FINAL and re.fullmatch(
-            re.escape(f"{rule.display} S{rule.season or 1:02d}") + r" (?:19|20)\d{2} "
-            + re.escape(f"[{rule.episode or 0}Ew0]"), old.name,
-        ):
-            target = old
+        if rule.key == "generic_anime_batch" and old:
+            old_year = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", old.name)
+            if old_year:
+                target = ANIME_FINAL / (
+                    f"{rule.display} S{rule.season or 1:02d} {old_year.group(0)} "
+                    f"[{rule.episode or 0}Ew0]"
+                )
+            if old.parent == ANIME_FINAL and old.name == target.name:
+                target = old
         return target, target, old if old and old != target else None, set(), merge_sources
 
     assert rule.season is not None and rule.episode is not None

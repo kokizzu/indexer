@@ -754,6 +754,44 @@ def test_dandivine_batch_uses_existing_title():
     assert "dandivine" in MODULE.library_title_hints([{"name": name}])
 
 
+def test_zombie_batch_alias_uses_existing_staging_season():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        anime_final = root / "_as"
+        anime_staging = root / "_as-new"
+        anime_final.mkdir()
+        anime_staging.mkdir()
+        existing = anime_staging / "Zombie Sagashitemasu, I'm Looking for a Zombie S01 2026 [12of_w0]=check"
+        existing.mkdir()
+        for episode in range(1, 13):
+            (existing / f"Zombie.S01E{episode:02d}.mkv").write_bytes(b"episode")
+
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = anime_final, anime_staging
+        try:
+            batch = (
+                "[Judas] #Zombie Sagashitemasu (#I`m Looking for a Zombie) "
+                "(Season 01) [1080p][HEVC x265 10bit][Dual-Audio][Multi-Subs]"
+            )
+            display, aliases = MODULE.known_anime_aliases(MODULE.display_title(batch))
+            assert display == "Zombie Sagashitemasu, I'm Looking for a Zombie"
+            hints = MODULE.library_title_hints([{"name": batch}])
+            assert MODULE.norm("Zombie Sagashitemasu") in hints
+            assert MODULE.norm("I'm Looking for a Zombie") in hints
+            rule = MODULE.Rule(
+                "generic_anime_batch", "anime_batch", anime_final,
+                display, aliases, 1, 12,
+            )
+            destination, _, rename_from, _, merge_sources = MODULE.destination_for(
+                rule, anime_staging / "[Judas] Zombie - S01E01.mkv",
+            )
+            assert destination == anime_final / "Zombie Sagashitemasu, I'm Looking for a Zombie S01 2026 [12Ew0]"
+            assert rename_from == existing
+            assert merge_sources == []
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+
+
 def test_single_qbt_candidate_skips_duplicate_probes() -> None:
     source = Path("/downloads/Example.Show.S01E01.mkv")
     with patch.object(Path, "is_file", side_effect=AssertionError("unexpected duplicate probe")):
@@ -1561,6 +1599,7 @@ def main() -> None:
     test_gift_season_year_not_repeated()
     test_ace_finale_cross_group()
     test_dandivine_batch_uses_existing_title()
+    test_zombie_batch_alias_uses_existing_staging_season()
     test_single_qbt_candidate_skips_duplicate_probes()
     test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate()
     test_complete_short_judas_titles()
