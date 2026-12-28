@@ -1478,7 +1478,45 @@ def test_partial_move_samples_exclude_renames_and_preallocation() -> None:
             assert out.getvalue() == "QB MOVE PROGRESS bytes=400 elapsed_ms=2000\n"
 
 
+def test_preferred_episode_in_stale_marker_folder():
+    assert MODULE.parse_compact_episode("[ASW] PSYREN - 10 [1080p]", ("PSYREN",)) == 10
+    assert MODULE.parse_compact_episode("[ASW] PSYREN - 10 [1080p]", ("PSYREN",), 2) is None
+    assert MODULE.parse_compact_episode("[ASW] PSYREN II - 10 [1080p]", ("PSYREN",)) is None
+    assert MODULE.parse_compact_episode("[ASW] PSYREN - Omake - 10 [1080p]", ("PSYREN",)) is None
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp) / "_as-new"
+        season = root / "PSYREN S01 2026 [9of_w0]"
+        season.mkdir(parents=True)
+        for number in range(1, 10):
+            (season / f"[ASW] PSYREN - {number:02d} [1080p HEVC].mkv").write_bytes(b"earlier")
+        keeper = season / "[SubsPlease] PSYREN - 10 (480p) [6FC732E4].mkv"
+        keeper.write_bytes(b"keep")
+        source = root / "PSYREN.S01E10.1080p.CR.WEB-DL.JPN.AAC2.0.H.264.MSubs-ToonsHub.mkv"
+        source.write_bytes(b"larger copy")
+        info = dict(hash="a"*40, name=source.name, progress=1, amount_left=0,
+                    content_path=str(source), save_path=str(root), size=source.stat().st_size)
+
+        class Client:
+            def info(self, *_):
+                return [info]
+
+            def files(self, *_):
+                return [dict(name=source.name, size=info["size"], priority=1)]
+
+        MODULE.reset_library_index()
+        with patch.multiple(MODULE, ANIME_STAGING=root, ANIME_FINAL=Path(temp)/"_as",
+                            library_context_roots=lambda _: ((root, "anime"),),
+                            load_library_index=lambda *_: 0, manual_alias_rows=lambda: [],
+                            verify_media_integrity=MODULE.sha256_file,
+                            english_subtitle_status=lambda *_a, **_kw: True):
+            row, = MODULE.build_plan(Client())
+            assert row["action"] == "delete_qbt_duplicate", (row["reason"], row["action"])
+            assert row["cleanup_path"] == str(keeper)
+            assert not row["merge_plan"] and not row["rename_from"]
+
+
 def main() -> None:
+    test_preferred_episode_in_stale_marker_folder()
     test_husband_2026_eastern_routing_avoids_parallel_season()
     test_short_cartoon_title_finds_existing_western_staging()
     label = "AOTU World Reborn, AOTU Shijie Reborn"

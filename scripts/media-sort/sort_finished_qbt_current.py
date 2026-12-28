@@ -550,12 +550,20 @@ def parse_season_episode(name: str) -> tuple[int, int] | None:
     return None
 
 
-def parse_compact_episode(name: str, aliases: Iterable[str]) -> int | None:
-    normalized = norm(name)
-    if not any((alias_norm := norm(alias)) and len(alias_norm) >= 7 and alias_norm in normalized for alias in aliases):
-        return None
+def parse_compact_episode(name: str, aliases: Iterable[str], season: int | None = None) -> int | None:
     match = re.search(r"\s-\s0*(\d{1,4})(?:v\d+)?(?=\s*(?:\(|\[|$))", name, flags=re.IGNORECASE)
-    return int(match.group(1)) if match else None
+    if not match:
+        return None
+    normalized = norm(name)
+    # Short titles must match the entire release title, never a substring.
+    title = norm(re.sub(r"^\s*\[[^\]]+\]\s*", "", name[:match.start()]))
+    for alias in aliases:
+        key = norm(alias)
+        if len(key) >= 7 and key in normalized:
+            return int(match.group(1))
+        if key and key == title and season in (None, 1) and group_of(name) in PREFERRED_GROUPS:
+            return int(match.group(1))
+    return None
 
 
 def parse_marker(name: str) -> set[int]:
@@ -600,7 +608,7 @@ def episode_set(folder: Path, season: int, aliases: Iterable[str] = ()) -> set[i
     for name in episode_names:
         episode = parse_episode(name, season)
         if episode is None:
-            episode = parse_compact_episode(name, aliases)
+            episode = parse_compact_episode(name, aliases, season)
         if episode is not None:
             values.add(episode)
     if not values:
@@ -3046,7 +3054,7 @@ def episode_files(folder: Path, season: int, episode: int, aliases: Iterable[str
         if parse_episode(name, season) == episode:
             result.append(path)
             continue
-        if parse_compact_episode(name, aliases) == episode:
+        if parse_compact_episode(name, aliases, season) == episode:
             result.append(path)
             continue
         if re.search(rf"s0*{season}\D{{1,8}}0*{episode}(?:\D|$)", name, flags=re.IGNORECASE):
@@ -4836,7 +4844,17 @@ def build_plan(
                     row["cleanup_path"] = str(winner_path)
                     row["cleanup_size"] = str(winner_path.stat().st_size)
                     row["cleanup_extras"] = cleanup_snapshot(cleanup_extras)
-                    if not rename_from and not merge_sources:
+                    # A single existing season needs no relocation to discard a redundant feed item.
+                    if (source_group in {"ToonHub", "MeGusta"} and rename_from
+                            and merge_sources == [rename_from] and winner_path.parent == rename_from
+                            and group_of(winner_path.name) in PREFERRED_GROUPS and not losers
+                            and winner_path.stat().st_size < source.stat().st_size
+                            and english_subtitle_status(winner_path) is True):
+                        row["destination_dir"] = str(rename_from)
+                        row["destination"] = str(winner_path)
+                        row["rename_from"] = row["merge_sources"] = row["merge_plan"] = ""
+                        row["merge_count"] = row["merge_bytes"] = "0"
+                    elif not rename_from and not merge_sources:
                         row["rename_from"] = ""
                         row["merge_sources"] = ""
                         row["merge_plan"] = ""
@@ -5410,7 +5428,7 @@ def episode_key_for_rule(path: Path, rule: Rule) -> int | None:
     episode = parse_episode(path.name, rule.season)
     if episode is not None:
         return episode
-    episode = parse_compact_episode(path.name, rule.aliases)
+    episode = parse_compact_episode(path.name, rule.aliases, rule.season)
     if episode is not None:
         return episode
     if rule.key == "zoku_sayonara_zetsubou_sensei_s02":
