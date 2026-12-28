@@ -11,7 +11,10 @@ class InventoryTest(unittest.TestCase):
         for title, season, marker, end, total, gaps in (
             ("Beast Games", 1, "-5,7-9", 9, 10, [6, 10]),
             ("Beast Games", 2, "-5,7-10", 10, 10, [6]),
+            ("Blue Lights", 1, "4", 4, 6, [5, 6]),
+            ("Blue Lights", 2, "3-4", 4, 6, [1, 2, 5, 6]),
             ("Blue Lights", 3, "-2,4-6", 6, 6, [3]),
+            ("Boarders", 2, "2-3", 3, 6, [1, 4, 5, 6]),
             ("Boarders", 3, "2-6", 6, 6, [1]),
             ("Bel-Air", 3, "1,3-10", 10, 10, [2]),
         ):
@@ -38,6 +41,19 @@ class InventoryTest(unittest.TestCase):
             result = episodes(final.name, dated, self.fail, final,
                               lambda keys: [stage, final] if "agathaallalong" in keys else [final])
             self.assertIn("overlap", result[1])
+
+    def test_split_blue_lights_four_is_covered_not_a_recovery_candidate(self):
+        groups = {"2": [1, 2], "3-3": [3], "4-4": [4], "5-5": [5], "6-6": [6]}
+        folders = {}
+        for marker, numbers in groups.items():
+            folder = Path(f"Blue Lights S04 [{marker}of_w0]")
+            folders[folder] = [folder / f"Blue.Lights.S04E{n:02}.{size}p.mkv"
+                               for n in numbers for size in (720, 1080)]
+        first = next(iter(folders))
+        row = inspect_season(first, folders[first], [], list(folders), [], 0, video_reader=folders.get)
+        self.assertEqual(row["state"], "overlap")
+        self.assertEqual(row["coverage"]["unseen"], [])
+        self.assertEqual(row["coverage"]["repeated"], list(range(1, 7)))
 
     def test_bbc_season_edge_gaps(self):
         for title, season, marker, total, gap in (

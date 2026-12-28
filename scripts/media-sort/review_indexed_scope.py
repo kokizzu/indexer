@@ -536,7 +536,12 @@ INSTALLMENT_ALIASES = (
 SEASON_TOTALS = {
     ("beastgames", 1): 10,  # https://www.primevideo.com/detail/0TC47K49HUJK01R9FA42BAO22A
     ("beastgames", 2): 10,  # https://www.primevideo.com/detail/0F8CR7S83CZ72C99M2PCENII4H
-    ("bluelights", 3): 6,  # https://tv.apple.com/gb/episode/episode-6/umc.cmc.2rconbv5k3uyw0lihcu78vung
+    # https://www.tvmaze.com/shows/54401/blue-lights/episodeguide
+    ("bluelights", 1): 6,
+    ("bluelights", 2): 6,
+    ("bluelights", 3): 6,
+    ("bluelights", 4): 6,
+    ("boarders", 2): 6,  # https://www.thebottleyard.com/boarders-returns-with-second-series-made-in-bristol/
     ("boarders", 3): 6,  # https://www.thebottleyard.com/first-look-boarders-series-three/
     ("belair", 3): 10,  # https://www.peacocktv.com/watch-online/tv/bel-air/5827147521039228112/seasons/3
     ("mastercheftheprofessionals", 19): 21,  # https://www.bbc.co.uk/programmes/m0035mg9
