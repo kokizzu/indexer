@@ -583,6 +583,14 @@ media-ops-arrivals-start:
 media-ops-arrivals-resume:
 	go run ./cmd/arrival-check resume
 
+# Recover an arrival with a verified receipt but a failed SQLite progress write.
+.PHONY: media-ops-arrivals-reconcile-plan media-ops-arrivals-reconcile-apply media-ops-arrivals-reconcile-test
+media-ops-arrivals-reconcile-plan media-ops-arrivals-reconcile-apply:
+	MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -B scripts/media-sort/reconcile_arrival.py $(patsubst media-ops-arrivals-reconcile-%,%,$@) "$(MEDIA_OPS_DB)"
+
+media-ops-arrivals-reconcile-test:
+	python3 -B scripts/media-sort/test_reconcile_arrival.py
+
 .PHONY: media-ops-arrivals-log
 media-ops-arrivals-log:
 	journalctl --user -u 'indexer-arrival-check*.service' -n 30 --no-pager
