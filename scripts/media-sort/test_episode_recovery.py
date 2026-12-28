@@ -269,6 +269,15 @@ class RecoveryTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIsNone(select([release(name)], [], 2, 3, {"exampleshow"}, []))
 
+    def test_multi_alone_does_not_identify_english(self):
+        name = "Blue.Lights.S02E01"
+        rows = [release(name + ".MULTi.1080p.WEB.x264-AMB3R", size=1514107077),
+                release("Blue Lights S02E01 480p x264-mSD", "b", size=434055706)]
+        self.assertEqual(select(rows, [], 2, 1, {"bluelights"}, [])["index"], 1)
+        self.assertFalse(select(rows[:1], [], 2, 1, {"bluelights"}, [])["english_marker"])
+        rows.append(release(name + ".MULTi.ENG.720p", "c", size=501000000))
+        self.assertEqual(select(rows, [], 2, 1, {"bluelights"}, [])["index"], 2)
+
     def test_smallest_seeded_english_and_renamed_owner(self):
         name = "Example.Show.S02E03.720p"
         rows = [release(name, size=1), release(name + ".English", "b", size=30),

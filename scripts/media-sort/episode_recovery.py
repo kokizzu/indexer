@@ -70,8 +70,10 @@ def select(rows, queue, season, target, aliases, ranges):
                 return None  # A renamed owner may already cover the gap.
             threshold = max(threshold, seeds)
             continue
+        # A bare MULTi tag lists no languages. Keep looking for a separate subtitle hint.
+        english_hint = any(m[0].casefold() != "multi" for m in search.ENGLISH_MARKERS.finditer(name))
         choices.append(dict(index=index, name=name, hash=digest, seeds=seeds, size=size,
-                            english_marker=bool(search.ENGLISH_MARKERS.search(name))))
+                            english_marker=english_hint))
     return min((c for c in choices if c["seeds"] > threshold), key=rank, default=None)
 
 
