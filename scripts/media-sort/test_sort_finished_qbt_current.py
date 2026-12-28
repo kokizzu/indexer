@@ -253,6 +253,34 @@ def replay_planner_mix(batches, manifests, sources, expected):
           f"stream_median_s={statistics.median(timings[True]):.4f} identical=360")
 
 
+def test_reviewed_nested_release_extras():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        wrapper = root / "Release"
+        screens = wrapper / "Screens"
+        screens.mkdir(parents=True)
+        video = wrapper / "Example.S01E06.mkv"
+        reviewed = [wrapper / "Example.S01E06.mkv.nfo", screens / "screen0001.png"]
+        keep = [video, wrapper / "Example.S01E06.en.srt", wrapper / "other.nfo",
+                screens / "cover.png", root / "screen0002.png"]
+        members = []
+        for path in reviewed + keep:
+            path.write_bytes(b"test")
+            members.append({"name": str(path.relative_to(root)), "size": 4})
+
+        class Client:
+            def files(self, _):
+                return members
+
+        info = {"save_path": str(root), "content_path": str(wrapper)}
+        assert MODULE.qbt_auxiliary_cleanup(info, Client()) == []
+        with patch.dict(os.environ, {"QBT_REVIEWED_RELEASE_EXTRAS": json.dumps(list(map(str, reviewed + keep)))}):
+            assert MODULE.qbt_auxiliary_cleanup(info, Client(), nested_video=video) == reviewed
+            assert MODULE.qbt_auxiliary_cleanup(info, Client()) == []
+            members[0]["size"] = 5
+            assert MODULE.qbt_auxiliary_cleanup(info, Client(), nested_video=video) == reviewed[1:]
+
+
 def test_qbt_move_detaches_before_cleanup_sidecars() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -1291,6 +1319,7 @@ def main() -> None:
     test_partial_move_samples_exclude_renames_and_preallocation()
     test_previous_as_batch_results_through_full_planner()
     test_mixed_editions_are_not_merge_losers()
+    test_reviewed_nested_release_extras()
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
     test_western_download_alias_duplicate()

@@ -4028,13 +4028,20 @@ def planned_destination(
     return destination_dir / relative
 
 
-def qbt_auxiliary_cleanup(info: dict[str, Any], client: QbtClient) -> list[Path]:
+def qbt_auxiliary_cleanup(
+    info: dict[str, Any], client: QbtClient, *, nested_video: Path | None = None,
+) -> list[Path]:
     save_path = Path(str(info.get("save_path") or ""))
     if not save_path.is_dir():
         return []
     members = client.files(str(info.get("hash") or ""))
     candidates: list[Path] = []
     subtitle_hashes: set[str] = set()
+    reviewed = json.loads(os.getenv("QBT_REVIEWED_RELEASE_EXTRAS", "[]"))
+    wrapper = Path(str(info.get("content_path") or ""))
+    if not (isinstance(reviewed, list) and nested_video and nested_video.parent == wrapper
+            and wrapper.parent == save_path and not wrapper.is_symlink()):
+        reviewed = []
     for member in members:
         relative = Path(str(member.get("name") or ""))
         if relative.is_absolute() or ".." in relative.parts:
@@ -4044,6 +4051,16 @@ def qbt_auxiliary_cleanup(info: dict[str, Any], client: QbtClient) -> list[Path]
             continue
         lower = path.name.casefold()
         suffix = path.suffix.casefold()
+        if nested_video and str(path) in reviewed and not path.is_symlink():
+            if path.parent == wrapper and lower in {
+                nested_video.name.casefold() + ".nfo", nested_video.stem.casefold() + ".nfo",
+            } and path.stat().st_size <= 65536:
+                candidates.append(path)
+                continue
+            if (path.parent == wrapper / "Screens" and not path.parent.is_symlink()
+                    and re.fullmatch(r"screen[0-9]{4}\.png", lower)):
+                candidates.append(path)
+                continue
         if suffix == ".txt" and path.stat().st_size < 1024:
             candidates.append(path)
             continue
@@ -4822,7 +4839,7 @@ def build_plan(
                 and destination_dir == Path(str(info.get("save_path") or ""))
                 and source.parent != destination_dir
             ):
-                row["cleanup_extras"] = cleanup_snapshot(qbt_auxiliary_cleanup(info, client))
+                row["cleanup_extras"] = cleanup_snapshot(qbt_auxiliary_cleanup(info, client, nested_video=source))
             if row["merge_count"] != "0":
                 row["reason"] = row["reason"] or f"qB complete; consolidate {row['merge_count']} files from duplicate season directories"
             else:
@@ -6687,6 +6704,10 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                     if cleanup != "[]" and destination_dir != save_path:
                         cleanup = rebase_cleanup_snapshot(cleanup, save_path, destination_dir)
                     deleted_extras = delete_cleanup_entries(cleanup, client, receipts=removed_extras)
+                    screens = Path(str(info.get("content_path") or "")) / "Screens"
+                    if any(path.parent == screens for path in deleted_extras) and screens.is_dir():
+                        if not screens.is_symlink() and not any(screens.iterdir()):
+                            remove_empty_source_directory(screens, current_qbt_paths(client), [save_path])
                     remove_empty_qbt_source_dirs(info, client)
                     if (
                         not destination.is_file()
