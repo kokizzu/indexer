@@ -1156,6 +1156,28 @@ def test_library_snapshot_explicitly_denied_title_scope_is_rejected() -> None:
         MODULE.reset_library_index()
 
 
+def test_short_cartoon_title_finds_existing_western_staging():
+    title = "Kiff S02E01 Kiff Has to Sneeze 1080p HULU WEB-DL"
+    hints = MODULE.library_title_hints([{"name": title}, {"name": "AOTU WORLD REBORN S01E07"}])
+    assert "kiffs02" in hints, hints
+    root = MODULE.WESTERN_FINAL.parent / "_ws2sort"
+    peer = root / "Kiff S02 [1,3,5of_w0]"
+    row = {"path": str(peer), "is_dir": 1}
+    source = MODULE.ANIME_STAGING / (title + ".mkv")
+    rule = MODULE.rule_for(None, {"name": title}, source)
+    with patch.object(MODULE, "matching_dirs", return_value=[]), patch.object(
+        MODULE, "indexed_children", side_effect=lambda p: [row] if p == root else [],
+    ), patch.object(MODULE, "indexed_videos", return_value=[{"path": str(peer / "Kiff.S02E01.mkv")}]):
+        try:
+            MODULE.destination_for(rule, source)
+        except ValueError as exc:
+            assert str(peer) in str(exc)
+        else:
+            raise AssertionError("created a parallel cartoon season")
+        row["path"] = str(root / "Kiff S01 [1of_w0]")
+        assert MODULE.destination_for(rule, source)[0].parent == MODULE.ANIME_STAGING
+
+
 def test_library_title_hints_include_known_aliases() -> None:
     info = {
         "hash": "chiramune-test",
@@ -1433,6 +1455,7 @@ def test_partial_move_samples_exclude_renames_and_preallocation() -> None:
 
 
 def main() -> None:
+    test_short_cartoon_title_finds_existing_western_staging()
     label = "AOTU World Reborn, AOTU Shijie Reborn"
     for title in ("AOTU WORLD REBORN", "Aotu Shijie Reborn", label):
         assert MODULE.known_anime_aliases(title)[0] == label

@@ -1508,6 +1508,13 @@ def library_title_hints(
                 values.extend((display, *aliases))
         for value in values:
             hints.update(title_keys(value))
+            # The title API drops keys shorter than five characters. In mixed
+            # batches that silently omitted canonical folders such as Kiff S02.
+            short = norm(value)
+            if 2 <= len(short) < 5:
+                parsed = parse_season_episode(name) or parse_season_episode(content_path.name)
+                if parsed:
+                    hints.add(f"{short}s{parsed[0]:02d}")
     return sorted(hints)
 
 
@@ -3932,6 +3939,19 @@ def destination_for(
             matches.extend(matching_brothers_2026_dirs(search_root))
         else:
             matches.extend(matching_dirs(search_root, rule.aliases, rule.season))
+    if not matches and rule.kind == "anime_episode" and rule.root == ANIME_STAGING:
+        # Legacy cartoons can be in Western staging with live integrity claims.
+        # Do not create a second season or implicitly migrate a different root.
+        keys = {norm(alias) for alias in rule.aliases}
+        for bucket in ("_ws2sort", "_w2sort"):
+            for entry in indexed_children(WESTERN_FINAL.parent / bucket):
+                if not entry.get("is_dir"):
+                    continue
+                peer = Path(entry["path"])
+                label = re.fullmatch(r"(.+) S(\d+)(?: (?:19|20)\d{2})?", folder_base(peer.name), re.I)
+                if (label and int(label[2]) == rule.season and norm(label[1]) in keys
+                        and indexed_videos(peer)):
+                    raise ValueError(f"existing western staging season requires cartoon reconciliation: {peer}")
     if rule.key == "existing_library_episode_continuation":
         previous_episode = rule.episode - 1
         matches = [
