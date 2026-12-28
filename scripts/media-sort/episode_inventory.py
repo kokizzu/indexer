@@ -34,6 +34,18 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
         legacy = season == 1 and path != scope and aliases.intersection(
             {"hortensiasaga", "heionsedainoidatentachi"})
         for file in members:
+            if season == 2 and "mairimashitairumakun" in aliases:
+                disc = re.fullmatch(
+                    r"\[Shiniori-Raws\] Mairimashita! Iruma-kun S2 - (?:(\d{2})|21 END|NCOP|NCED) "
+                    r"\(BD 1280x720 x264 10bit AAC\)", file.stem)
+                if disc:
+                    if disc[1]:
+                        numbers.append(int(disc[1]))
+                    elif "21 END" in file.stem:
+                        numbers.append(21)
+                    else:
+                        unassigned.append(str(file))
+                    continue
             if season == 2 and "tsuetotsuruginowistoria" in aliases and re.fullmatch(
                     r"\[Judas\] Wistoria - S02E00|"
                     r"\[SubsPlease\] Tsue to Tsurugi no Wistoria (?:S2 - 00|- (?:0[1-9]|1[0-2])v2) "

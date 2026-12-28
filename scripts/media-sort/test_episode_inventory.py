@@ -7,6 +7,33 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_iruma_second_season_creditless_extras_do_not_hide_coverage(self):
+        scope = Path("Mairimashita! Iruma-kun S02 [21of_w0]")
+        other = Path("Mairimashita! Iruma-kun S02, Welcome to Demon School! Iruma-kun [21Ew0]")
+        staged = [scope / f"[SubsPlease] Mairimashita! Iruma-kun S2 - {n} (480p) [770BE1F5].mkv"
+                  for n in ("01", "20v2", "21")]
+        files = [other / f"[Shiniori-Raws] Mairimashita! Iruma-kun S2 - {n} (BD 1280x720 x264 10bit AAC).mp4"
+                 for n in ("01", "21 END", "NCED", "NCOP")]
+        dub = Path("Welcome To Demon School Iruma-kun S02 [1of_w0]")
+        dubbed = dub / "Welcome.To.Demon.School.Iruma-kun.S02E01.DUBBED.720p.HEVC.x265-MeGusta.mkv"
+        row = inspect_season(scope, staged, [], [other, dub], [], 0,
+                             video_reader={other: files, dub: [dubbed]}.__getitem__)
+        self.assertEqual(row["coverage"]["folders"][str(dub)], [1])
+        self.assertEqual(row["coverage"]["repeated"], [1, 21])
+        self.assertEqual(row["coverage"]["unseen"], list(range(2, 20)))
+        self.assertEqual(row["coverage"]["unassigned"], list(map(str, files[2:])))
+        files.append(other / "Other S2 - NCOP.mp4")
+        self.assertNotIn("coverage", inspect_season(scope, staged, [], [other], [], 0, video_reader=lambda _: files))
+
+    def test_tanmoshi_original_is_not_a_second_season_copy(self):
+        name = "Tantei wa Mou, Shindeiru, The Detective Is Already Dead"
+        scope = Path(f"{name}, Tanmoshi S02 2026 [12of_w0]=check")
+        files = [scope / f"[ASW] Tantei wa Mou, Shindeiru. S2 - {n:02} [1080p HEVC][1E4EBBC1].mkv"
+                 for n in range(1, 13)]
+        row = inspect_season(scope, files, [], [Path(f"{name} [12Ew0]")], [], 0)
+        self.assertEqual(row["owned"], list(range(1, 13)))
+        self.assertEqual(row["missing"], [])
+
     def test_act_ii_mixed_folder_reports_both_installments_without_queueing(self):
         scope = Path("Ace of Diamond Act II S02 [1-5,25-52of_w0]")
         files = [scope / f"[HorribleSubs] Ace of Diamond Act II - {n} [480p].mkv" for n in range(25, 53)]

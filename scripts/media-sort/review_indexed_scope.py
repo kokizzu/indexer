@@ -25,6 +25,7 @@ def title_keys(title):
     # Keep punctuation inside known titles, including bilingual folder names.
     joined = title
     if "," in title:
+        joined = re.sub(r"(?i)\bTantei wa Mou,\s*(?=Shindeiru\b)", "Tantei wa Mou ", joined)
         joined = re.sub(r"(?i)\bI,\s*(?=Jack Wright\b)", "I ", joined)
         joined = re.sub(r"(?i)\b(It['’]?s Florida),\s*(?=Man\b)", r"\1 ", joined)
         joined = re.sub(r"(?i)\bTadaima,\s*(?=Ojama\s*Saremasu\b|Okaeri\b)", "Tadaima ", joined)
@@ -477,6 +478,8 @@ def indexed_folders(keys):
 
 
 VERIFIED_FIRST_SEASONS = {
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=24809
+    "tanteiwamoushindeiruthedetectiveisalreadydead",
     "seihantainakimitobokuyouandiarepolaropposites",
     "tsuetotsuruginowistoriawindandsword",
     "nanatsunomakengashihaisuru",
@@ -493,6 +496,8 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=24505
+    (2, 21, {"mairimashitairumakun", "welcometodemonschoolirumakun"}),
     # https://bisquedoll-anime.com/story/
     (2, 12, {"sonobisquedollwakoiwosuru", "mydressupdarling"}),
     # https://sh-anime.shochiku.co.jp/seihantai_anime/news/755
