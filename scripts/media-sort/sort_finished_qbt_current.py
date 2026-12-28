@@ -960,6 +960,13 @@ def display_title(name: str) -> str:
 def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     lower = title.casefold()
     normalized = norm(title)
+    if normalized in {
+        "uchinootoutodomogasumimasen", "pleaseexcusemyyoungerbrothers",
+        "uchinootoutodomogasumimasenpleaseexcusemyyoungerbrothers",
+        "pleaseexcusemyyoungerbrothersuchinootoutodomogasumimasen",
+    }:
+        aliases = ("Please Excuse My Younger Brothers", "Uchi no Otouto-domo ga Sumimasen")
+        return ", ".join(aliases), aliases
     if normalized in {"dandivine", "juuoubushindandivine", "juuoumujindandivine",
                       "juuoubushindandivinedandivine", "juuoumujindandivinedandivine"}:
         aliases = ("Juuou Mujin Dandivine", "Dandivine", "Juuou Bushin Dandivine")
@@ -3888,6 +3895,12 @@ def destination_for(
         target = ANIME_FINAL / (
             f"{rule.display} S{rule.season or 1:02d}{year_suffix} [{rule.episode or 0}Ew0]"
         )
+        # Generic batches have no authoritative year override. Keep a canonical dated target.
+        if rule.key == "generic_anime_batch" and old and old.parent == ANIME_FINAL and re.fullmatch(
+            re.escape(f"{rule.display} S{rule.season or 1:02d}") + r" (?:19|20)\d{2} "
+            + re.escape(f"[{rule.episode or 0}Ew0]"), old.name,
+        ):
+            target = old
         return target, target, old if old and old != target else None, set(), merge_sources
 
     assert rule.season is not None and rule.episode is not None

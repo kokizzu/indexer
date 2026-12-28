@@ -1930,6 +1930,11 @@ def main() -> None:
 
     canonical_batch_titles = (
         (
+            "[Judas] Uchi no Otouto-domo ga Sumimasen (Please Excuse My Younger Brothers) "
+            "(Season 01) [1080p][HEVC x265 10bit][Multi-Subs]",
+            "Please Excuse My Younger Brothers, Uchi no Otouto-domo ga Sumimasen",
+        ),
+        (
             "[Judas] Paripi Koumei (Ya Boy Kongming!) (Season 01) [BD 1080p][HEVC x265 10bit]",
             "Paripi Koumei, Ya Boy Kongming!",
         ),
@@ -1990,6 +1995,19 @@ def main() -> None:
                 assert destination == anime_final / f"{', '.join(aliases)} S01 [12Ew0]"
                 assert rename_from == legacy and merge_sources == []
                 legacy.rmdir()
+            title = "Please Excuse My Younger Brothers, Uchi no Otouto-domo ga Sumimasen"
+            legacy = anime_final / f"{title} S01 2026 [24Ew0]"
+            legacy.mkdir()
+            batch = canonical_batch_titles[0][0]
+            hints = MODULE.library_title_hints([{"name": batch}])
+            for alias in title.split(", "):
+                assert MODULE.norm(alias) in hints
+            display, aliases = MODULE.known_anime_aliases(MODULE.display_title(batch))
+            assert MODULE.matching_dirs(anime_final, aliases, 1) == [legacy]
+            assert not MODULE.matching_dirs(anime_final, aliases, 2)
+            rule = MODULE.Rule("generic_anime_batch", "anime_batch", anime_final, display, aliases, 1, 24)
+            assert MODULE.destination_for(rule)[:3] == (legacy, legacy, None)
+            assert MODULE.known_anime_aliases("Uchi no Otouto OVA")[0] != display
         finally:
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = original_final, original_staging
 
