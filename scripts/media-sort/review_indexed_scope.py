@@ -534,6 +534,15 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("blacklightning", 3): 16,  # https://www.rottentomatoes.com/tv/black_lightning/s03
+    ("boots", 1): 8,  # https://www.rottentomatoes.com/tv/boots/s01
+    ("cobrakai", 5): 10,  # https://www.rottentomatoes.com/tv/cobra_kai/s05
+    ("criminalrecord", 2): 8,  # https://www.rottentomatoes.com/tv/criminal_record/s02
+    ("dexteroriginalsin", 1): 10,  # https://www.rottentomatoes.com/tv/dexter_original_sin/s01
+    ("doctorodyssey", 1): 18,  # https://www.rottentomatoes.com/tv/doctor_odyssey/s01
+    ("dopethief", 1): 8,  # https://www.rottentomatoes.com/tv/dope_thief/s01
+    ("downcemeteryroad", 1): 8,  # https://www.rottentomatoes.com/tv/down_cemetery_road/s01
+    ("gangsoflondon", 3): 8,  # https://www.rottentomatoes.com/tv/gangs_of_london/s03
     ("121212", 1): 8,  # https://images.apple.com/uk/tv-pr/originals/12-12-12/
     ("honey", 1): 6,  # https://www.comedy.co.uk/tv/honey-2026/episodes/1/6/
     ("loveisblindsouthafrica", 1): 10,  # https://thetvdb.com/series/love-is-blind-south-africa/allseasons/official

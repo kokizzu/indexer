@@ -17,6 +17,15 @@ class InventoryTest(unittest.TestCase):
             ("Boarders", 2, "2-3", 3, 6, [1, 4, 5, 6]),
             ("Boarders", 3, "2-6", 6, 6, [1]),
             ("Bel-Air", 3, "1,3-10", 10, 10, [2]),
+            ("Black Lightning", 3, "-7,9-16", 16, 16, [8]),
+            ("Boots", 1, "-3,5-8", 8, 8, [4]),
+            ("Cobra Kai", 5, "-3,5-8", 8, 10, [4, 9, 10]),
+            ("Criminal Record", 2, "-6,8", 8, 8, [7]),
+            ("Dexter Original Sin", 1, "-6,8-9", 9, 10, [7, 10]),
+            ("Doctor Odyssey", 1, "-4,6-18", 18, 18, [5]),
+            ("Dope Thief", 1, "-2,4-8", 8, 8, [3]),
+            ("Down Cemetery Road", 1, "-3,5-8", 8, 8, [4]),
+            ("Gangs of London", 3, "2-8", 8, 8, [1]),
         ):
             with self.subTest(title=title, season=season):
                 scope = Path(f"{title} S{season:02} [{marker}of_w0]")
