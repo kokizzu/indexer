@@ -577,7 +577,8 @@ NAMED_TOTALS = {
 }
 
 
-def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_folders, *, on_gaps=None):
+def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_folders, *,
+             on_gaps=None, duplicate_peer=None):
     season = re.findall(r"(?i)\bS(\d{1,3})\b", title)
     prefix = re.split(r"(?i)\bS\d{1,3}\b", title.split("[", 1)[0])[0].strip()
     named = NAMED_TOTALS.get(norm(prefix)) if not season else None
@@ -602,7 +603,10 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
         if scope not in folders:
             return "deferred", "Scope not found in title snapshot; refresh index before gap review"
         others = season_overlaps(scope, number, overlap_keys, folders)
-        if others:
+        if duplicate_peer is not None:
+            if others != {str(duplicate_peer)}:
+                return "review", "Expected exactly the reviewed staging peer"
+        elif others:
             return "review", f"Possible season overlap ({len(others)}); verify editions: {min(others)}"
     seen = set()
     for file in files:
@@ -707,7 +711,7 @@ def subtitles(scope, files):
     return "completed", "Embedded English tracks detected on all videos"
 
 
-def review(scope, lane, *, on_gaps=None, queue_reader=None):
+def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None):
     # A subtitle receipt applies only to the selected leaf, never its parent season.
     batch = lane == "english-subtitles" and re.search(
         r"\[\d+Ew(?:\d+|X|E)\]", scope.parent.name)
@@ -735,7 +739,8 @@ def review(scope, lane, *, on_gaps=None, queue_reader=None):
             return "review", "No recognized videos; preserve existing inventory"
         files.sort()
         if lane == "episode-coverage":
-            result = episodes(scope.name, files, queue_reader or live_queue, scope, on_gaps=on_gaps)
+            result = episodes(scope.name, files, queue_reader or live_queue, scope,
+                              on_gaps=on_gaps, duplicate_peer=duplicate_peer)
         elif lane == "english-subtitles":
             result = subtitles(scope, files)
             if skipped_extras:

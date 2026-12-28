@@ -194,6 +194,47 @@ def wait_for_owner(client, digest, *, started=False):
     return []
 
 
+def duplicate_evidence(scope, peer, pins):
+    """A misplaced Western staging subset can veto a gap, never supply a missing episode."""
+    title, season = review.split_title(scope)
+    _, ranges, totals = review.season_identity(title, season)
+    if (scope.parent != sorter.ANIME_STAGING or peer.parent != sorter.ws_root_for(None)
+            or not season or review.split_title(peer) != (title, season)
+            or len(totals) != 1 or ranges or "MEDIA_BATCH_INDEX" in os.environ):
+        raise ValueError("Expected the same unambiguous cartoon season in both staging roots")
+    total = next(iter(totals))
+    years = set()
+    evidence = {}
+    for folder in (scope, peer):
+        marker = re.fullmatch(re.escape(title) + rf" S{season:02}(?: (\d{{4}}))? "
+                              rf"\[[-,0-9]+of(?:_|{total}E)w\d+\](?:=(?:raw|check))*", folder.name)
+        path = pins.resolve(folder)
+        if not marker or path.resolve(strict=True) != folder:
+            raise ValueError("Unexpected staging label or alias")
+        if marker[1]:
+            years.add(marker[1])
+        before = path.stat()
+        videos = []
+        for item in sorted(path.iterdir()):
+            stat = item.lstat()
+            if item.is_symlink() or not item.is_file() or stat.st_dev != before.st_dev:
+                raise ValueError("Unverified staging member")
+            if item.suffix.lower() in {".srt", ".ass", ".vtt"}:
+                continue
+            number = review.member_number(item.stem, season, {review.norm(title)}, [])
+            if (item.suffix.lower() not in {".mkv", ".mp4"} or not stat.st_size or not number
+                    or number > total or not re.search(rf"(?i)\bS{season:02}E\d+", item.stem)):
+                raise ValueError("Ambiguous staging episode")
+            videos.append((number, item.name, stat.st_size))
+        if not videos or before.st_mtime_ns != path.stat().st_mtime_ns:
+            raise ValueError("Empty or changing staging folder")
+        evidence[str(folder)] = videos
+    owned = {row[0] for row in evidence[str(scope)]}
+    if len(years) > 1 or not {row[0] for row in evidence[str(peer)]} <= owned:
+        raise ValueError("Peer is not a duplicate subset")
+    return evidence
+
+
 def recover(scope, job, target, approved=None):
     if scope.parent not in (sorter.ANIME_STAGING, sorter.EASTERN_STAGING, sorter.ws_root_for(None)):
         raise ValueError("Expected an existing staging season")
@@ -233,8 +274,12 @@ def recover(scope, job, target, approved=None):
             result["candidate"] = select(rows, queue, season, target, aliases, ranges)
 
     writing = approved is not None
-    with PinnedPaths([scope], write=writing) as pins:
+    peer = Path(os.environ["MEDIA_RECOVERY_PEER"]) if os.getenv("MEDIA_RECOVERY_PEER") else None
+    with PinnedPaths([scope, peer] if peer else [scope], write=writing) as pins:
         kwargs = {"queue_reader": other_owners} if resume else {}
+        if peer:
+            result["staging_members"] = duplicate_evidence(scope, peer, pins)
+            kwargs["duplicate_peer"] = peer
         state, reason = review.review(scope, "episode-coverage", on_gaps=match, **kwargs)
         result.update(state=state, reason=reason)
         candidate = result.get("candidate")
@@ -261,6 +306,8 @@ def recover(scope, job, target, approved=None):
                 raise ValueError("Batch acquired a qB owner during review")
             options = {"stopped": "true", "contentLayout": "NoSubfolder",
                        "filePriorities": ",".join(map(str, batch["priorities"]))}
+        if peer and duplicate_evidence(scope, peer, pins) != result["staging_members"]:
+            raise ValueError("Staging coverage changed before submission")
         pins.recheck()
         preflight([scope], True)
         try:

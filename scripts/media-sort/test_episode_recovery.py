@@ -15,6 +15,60 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_explicit_duplicate_peer_does_not_hide_unrelated_gap(self):
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(recovery, "PinnedPaths") as guard, \
+                patch.object(recovery.review, "PinnedPaths") as reader, \
+                patch.object(recovery.sorter, "manual_alias_rows", return_value=[]), \
+                patch.object(recovery.review, "live_queue", return_value=[]), \
+                patch.object(recovery.search, "STATE_DIR", Path(root)), \
+                patch.object(recovery.sorter, "ANIME_STAGING", Path(root)), \
+                patch.object(recovery.sorter, "ws_root_for", return_value=Path(root) / "west"), \
+                patch.object(recovery.sorter, "QbtClient") as client:
+            for pin in (guard, reader):
+                pin.return_value.__enter__.return_value.resolve.side_effect = lambda p: p
+            scope = Path(root) / "Grimsburg S03 2026 [10of13Ew0]=raw=check"
+            peer = Path(root) / "west" / "Grimsburg S03 [2of_w0]"
+            scope.mkdir()
+            peer.mkdir(parents=True)
+            for n in range(1, 12):
+                (scope / f"Grimsburg.S03E{n:02}.720p.mkv").write_bytes(b"abc")
+            (peer / "Grimsburg.S03E01.1080p.mkv").write_bytes(b"xyz")
+            (Path(root) / "1.json").write_text(json.dumps({"results": [release("Grimsburg S03E12 480p")]}))
+            folders = [scope, peer]
+            def children(root):
+                return [dict(path=str(p), is_dir=1) for p in folders if p.parent == root]
+
+            with patch.object(recovery.sorter, "load_library_index", return_value=True), \
+                    patch.object(recovery.sorter, "indexed_children", side_effect=children):
+                def plan():
+                    return recovery.recover(scope, 1, 12)
+
+                self.assertNotIn("selection", plan())
+                with patch.dict(recovery.os.environ, MEDIA_RECOVERY_PEER=str(peer)):
+                    approved = plan()["selection"]
+                    folders.append(Path(root) / "Grimsburg S03 [12Ew0]")
+                    self.assertNotIn("selection", plan())
+                    folders.pop()
+                    for name in ("Grimsburg S03 2025 [2of_w0]", "Grimsburg S03 [1of12Ew0]",
+                                 "Grimsburg S03 [1of_w0]=unc", "Grimsburg S02 [1of_w0]"):
+                        other = peer.parent / name
+                        other.mkdir()
+                        (other / "Grimsburg.S03E01.mkv").write_bytes(b"abc")
+                        with patch.dict(recovery.os.environ, MEDIA_RECOVERY_PEER=str(other)):
+                            with self.assertRaises(ValueError):
+                                plan()
+                    for name in ("Grimsburg.S03E12.mkv.!qB", "other.mkv", "Grimsburg.S03E01-E12.mkv"):
+                        extra = peer / name
+                        extra.write_bytes(b"xyz")
+                        with self.assertRaises(ValueError):
+                            plan()
+                        extra.unlink()
+                    (peer / "Grimsburg.S03E12.1080p.mkv").write_bytes(b"xyz")
+                    with self.assertRaises(ValueError):
+                        recovery.recover(scope, 1, 12, approved)
+                    client.return_value.request.assert_not_called()
+
     def test_partial_batch_detach_preserves_disabled_and_shared_files(self):
         from unittest.mock import Mock
         digest = "a" * 40
