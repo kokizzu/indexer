@@ -147,6 +147,41 @@ class UnresolvedMediaOpsReportTests(unittest.TestCase):
                 with sqlite3.connect(path) as db:
                     db.execute("UPDATE file_receipt_identities SET size=20")
 
+    def test_scoped_pass_hints_leave_state_and_active_rows_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "progress.sqlite"
+            self.make_database(path)
+            with sqlite3.connect(path) as db:
+                db.executescript("""
+                    UPDATE media_ops_runs SET queue_name='integrity-check';
+                    CREATE TABLE file_receipt_identities(path, size, sha256);
+                    CREATE TABLE receipts(hash, size, result);
+                    INSERT INTO file_receipt_identities VALUES
+                        ('/library/pending',30,'a'),('/library/pending',31,'b');
+                """)
+                db.execute("INSERT INTO receipts VALUES ('a',30,?)", (json.dumps({
+                    "sha256": "a", "size": 30, "decode_exit": 0,
+                    "probe": {"streams": [{"codec_type": "video"}]},
+                }),))
+            for expected in ("pass-needs-identity", "no-pass", "ambiguous"):
+                before = digest(path)
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), str(path)], text=True, capture_output=True,
+                    env=dict(os.environ, MEDIA_REVIEW_INTEGRITY_RUN="live-run",
+                             MEDIA_REVIEW_TITLES="/library/", MEDIA_REVIEW_RECEIPTS=str(path)),
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                active, pending = json.loads(result.stdout)["items"]
+                self.assertNotIn("historical_decode", active)
+                self.assertEqual(pending["state"], "pending")
+                self.assertEqual(pending["historical_decode"], expected)
+                self.assertEqual(digest(path), before)
+                with sqlite3.connect(path) as db:
+                    if expected == "pass-needs-identity":
+                        db.execute("UPDATE receipts SET result='{}'")
+                    else:
+                        db.execute("UPDATE file_receipt_identities SET size=30")
+
     def test_failed_integrity_only_in_selected_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "progress.sqlite"

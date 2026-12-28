@@ -91,16 +91,36 @@ def diagnostic_hint(blob: bytes, size: int, digest: str) -> str:
     return "other"
 
 
-def annotate_failures(database: Path, items: list[dict]) -> None:
+def historical_decode(db: sqlite3.Connection, hashes: list, size: int) -> str:
+    from media_integrity_gate import valid_cached_receipt
+
+    if len(hashes) > 1:
+        return "ambiguous"
+    if hashes:
+        digest = hashes[0][0]
+        row = db.execute("SELECT result FROM receipts WHERE hash=? AND size=?", (digest, size)).fetchone()
+        try:
+            if row and valid_cached_receipt(row[0], digest, size):
+                return "pass-needs-identity"
+        except AttributeError:  # Malformed JSON structure, not a usable receipt.
+            pass
+    return "no-pass"
+
+
+def annotate_receipts(database: Path, items: list[dict], *, pending: bool) -> None:
     """Historical hints only: never issue a playback verdict from path and size."""
     with sqlite3.connect(database.resolve(strict=True).as_uri() + "?mode=ro", uri=True) as db:
         db.execute("BEGIN")
         for item in items:
+            if pending and item["state"] != "pending":
+                continue
             hashes = db.execute("""
                 SELECT DISTINCT sha256 FROM file_receipt_identities
                 WHERE path=? AND size=? LIMIT 2
             """, (item["source_path"], item["size_bytes"])).fetchall()
-            if len(hashes) > 1:
+            if pending:
+                item["historical_decode"] = historical_decode(db, hashes, item["size_bytes"])
+            elif len(hashes) > 1:
                 item["historical_diagnostics"] = ["ambiguous"]
             elif hashes:
                 item["historical_diagnostics"] = [
@@ -149,11 +169,11 @@ def main(argv: list[str]) -> int:
         if filename is not None and (run or titles or state):
             raise ValueError("filename history cannot be combined with integrity filters")
         receipts = os.getenv("MEDIA_REVIEW_RECEIPTS")
-        if receipts is not None and state != "failed":
-            raise ValueError("receipt hints require MEDIA_REVIEW_STATE=failed")
+        if receipts is not None and state != "failed" and not titles.strip():
+            raise ValueError("receipt hints require MEDIA_REVIEW_STATE=failed or scoped titles")
         data = history(Path(argv[0]), filename) if filename is not None else report(Path(argv[0]), run, titles, state)
         if receipts is not None:
-            annotate_failures(Path(receipts), data["items"])
+            annotate_receipts(Path(receipts), data["items"], pending=bool(titles))
         print(json.dumps(data, ensure_ascii=False, indent=2))
     except (OSError, sqlite3.Error, ValueError) as exc:
         print(f"read-only Media Ops report failed: {exc}", file=sys.stderr)

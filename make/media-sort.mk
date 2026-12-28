@@ -496,7 +496,8 @@ media-western-transfer-plan media-western-transfer-copy media-western-transfer-r
 # return all matching path states (including verified) for that integrity run only.
 # For one unresolved state instead of titles, use MEDIA_REVIEW_STATE=failed with the run ID.
 # Optional MEDIA_REVIEW_RECEIPTS=state/media-sort/full_decode/receipts.sqlite adds historical
-# stage/exit hints for failed items without accessing media or starting another decode.
+# stage/exit hints for failed items or historical full passes for pending title matches.
+# No media access: pass-needs-identity still requires a pinned check before reuse.
 media-ops-inventory-review:
 	python3 -B scripts/media-sort/report_unresolved_mediaops.py "$(MEDIA_OPS_DB)"
 
