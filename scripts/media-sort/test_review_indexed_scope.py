@@ -30,15 +30,29 @@ class FollowUpTest(unittest.TestCase):
             video = Path(temp).resolve() / "[Group] Title S01E01.mkv"
             video.touch()
             pins.return_value.__enter__.return_value.resolve.return_value = video
-            data = {"format": {"duration": "1420"}, "streams": [{"codec_type": "video"}]}
+            data = {"format": {"duration": "2016.980"}, "streams": [
+                {"index": 0, "codec_type": "video", "tags": {"DURATION": "00:23:37.020000000"}},
+                {"index": 1, "codec_type": "audio", "duration": "1417.010"},
+                {"index": 2, "codec_type": "subtitle", "tags": {"duration": "00:33:36.980000000"}},
+                {"index": 3, "codec_type": "subtitle"},
+                {"index": 4, "codec_type": "attachment"},
+            ]}
             with patch.object(review, "cached_probe", return_value=data), patch.object(review.subprocess, "run") as run:
                 evidence = review.edition_probe(video)
-                self.assertEqual(evidence["duration"], "1420")
+                self.assertEqual(evidence["duration"], "2016.980")
+                self.assertEqual(evidence["stream_durations"], [
+                    {"index": 0, "type": "video", "seconds": None, "tag": "00:23:37.020000000"},
+                    {"index": 1, "type": "audio", "seconds": "1417.010", "tag": None},
+                    {"index": 2, "type": "subtitle", "seconds": None, "tag": "00:33:36.980000000"},
+                    {"index": 3, "type": "subtitle", "seconds": None, "tag": None},
+                ])
                 self.assertEqual(evidence["source"], "receipt")
                 run.assert_not_called()
             with patch.object(review, "cached_probe", return_value=None), patch.object(review.subprocess, "run") as run:
                 run.return_value.stdout = review.json.dumps(data)
-                self.assertEqual(review.edition_probe(video)["source"], "ffprobe")
+                fresh = review.edition_probe(video)
+                self.assertEqual(fresh["source"], "ffprobe")
+                self.assertEqual(fresh["stream_durations"], evidence["stream_durations"])
                 self.assertEqual(run.call_args.args[0][0], "ffprobe")
                 self.assertIn("-show_format", run.call_args.args[0])
             self.assertEqual(pins.return_value.__enter__.return_value.recheck.call_count, 2)

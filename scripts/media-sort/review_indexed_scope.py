@@ -811,7 +811,17 @@ def edition_probe(original):
             raise ValueError("Expected regular media file without aliases")
         metadata, cached = probe_metadata(original, file)
         pins.recheck()
+    # A late subtitle cue can extend the container past the video. Keep raw
+    # Matroska timestamps distinct from ffprobe's stream duration in seconds.
+    durations = []
+    for stream in metadata.get("streams", []):
+        if stream.get("codec_type") not in {"video", "audio", "subtitle"}:
+            continue
+        tags = stream.get("tags") or {}
+        durations.append({"index": stream.get("index"), "type": stream["codec_type"],
+                          "seconds": stream.get("duration"), "tag": tags.get("DURATION") or tags.get("duration")})
     return {"path": str(original), "source": "receipt" if cached else "ffprobe",
+            "stream_durations": durations,
             **gate.receipt_stream_summary(metadata)}
 
 
