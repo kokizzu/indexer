@@ -934,6 +934,22 @@ def test_hnime_is_held_from_generic_sorter() -> None:
             MODULE.qbt_episode_duplicate_losers = original_duplicate_losers
 
 
+def test_selection_refreshes_metadata_and_priorities():
+    client = MODULE.QbtClient()
+    digest = "c" * 40
+    video = {"name": "Sacred.Jewel.S01E05.mkv", "index": 0, "priority": 1}
+    extra = {"name": "poster.jpg", "index": 1, "priority": 1}
+    with patch.object(client, "json", side_effect=[[], [video, extra], [video, dict(extra, priority=0)]]), \
+            patch.object(client, "req") as send:
+        assert client.files(digest) == []
+        assert client.files(digest) == [video, extra]
+        send.return_value.read.return_value = b"Ok."
+        client.request("POST", "/api/v2/torrents/filePrio", {"hash": digest, "id": "1", "priority": "0"})
+        assert client.files(digest)[1]["priority"] == 0
+        assert client.files(digest)[1]["priority"] == 0
+        assert (client._files_calls, client._files_cache_hits) == (3, 1)
+
+
 def test_qbt_file_manifest_is_cached_and_invalidated_after_rename_or_delete() -> None:
     client = object.__new__(MODULE.QbtClient)
     client._files_cache = {}
@@ -1397,6 +1413,7 @@ def main() -> None:
     test_previous_as_batch_results_through_full_planner()
     test_mixed_editions_are_not_merge_losers()
     test_qbt_write_requires_pinned_destination()
+    test_selection_refreshes_metadata_and_priorities()
     test_payload_delete_requires_live_mount_and_stable_path()
     test_reviewed_nested_release_extras()
     test_qbt_move_detaches_before_cleanup_sidecars()

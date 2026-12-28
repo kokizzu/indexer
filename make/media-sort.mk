@@ -258,6 +258,10 @@ media-sort-qbt-search-queue:
 	@test -n "$(QBT_SEARCH_DESTINATION)" || { printf '%s\n' 'Set QBT_SEARCH_DESTINATION to an approved library staging path'; exit 2; }
 	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" python3 -u scripts/media-sort/qbt_search_queue.py queue "$(QBT_SEARCH_ID)" "$(QBT_SEARCH_INDEX)" "$(QBT_SEARCH_DESTINATION)"
 
+.PHONY: media-sort-qbt-selection-preview media-sort-qbt-selection-stop
+media-sort-qbt-selection-preview media-sort-qbt-selection-stop:
+	python3 -B scripts/media-sort/stop_selection_wait.py $(@:media-sort-qbt-selection-%=%)
+
 media-sort-qbt-search-queue-selected:
 	@test -n "$(QBT_SEARCH_ID)" || { printf '%s\n' 'Set QBT_SEARCH_ID to the saved qB search ID'; exit 2; }
 	@test -n "$(QBT_SEARCH_INDEX)" || { printf '%s\n' 'Set QBT_SEARCH_INDEX to the reviewed result index'; exit 2; }

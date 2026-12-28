@@ -728,6 +728,8 @@ class QbtClient:
                     response = self.req(endpoint, values).read()
                     pins.recheck()
                     return response.decode("utf-8", errors="replace")
+            if endpoint == "/api/v2/torrents/filePrio":
+                self.invalidate_files(str((values or {}).get("hash") or ""))
             return self.req(endpoint, values or {}).read().decode("utf-8", errors="replace")
         except Exception as exc:  # repository helper exposes urllib errors directly
             raise QbtError(f"qBittorrent {method} {endpoint} failed: {exc}") from exc
@@ -759,7 +761,10 @@ class QbtClient:
         self._files_calls += 1
         result = self.json("/api/v2/torrents/files", {"hash": key})
         files = result if isinstance(result, list) else []
-        self._files_cache[key] = [dict(entry) for entry in files]
+        # Magnets return an empty list before metadata arrives. A selection
+        # worker must poll qB again until it has a usable manifest.
+        if files and all(row.get("name") for row in files):
+            self._files_cache[key] = [dict(entry) for entry in files]
         return [dict(entry) for entry in files]
 
     def set_location(self, torrent_hash: str, location: Path) -> None:
