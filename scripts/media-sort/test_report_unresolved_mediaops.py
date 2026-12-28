@@ -23,6 +23,22 @@ def digest(path: Path) -> str:
 
 
 class UnresolvedMediaOpsReportTests(unittest.TestCase):
+    def test_scoped_arrival_failure_excludes_unrelated_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "progress.sqlite"
+            self.make_database(path)
+            with sqlite3.connect(path) as db:
+                db.execute("UPDATE media_ops_runs SET task='arrival-decode', "
+                           "queue_name='arrival-check-volume' WHERE id='old-run'")
+            before = digest(path)
+            for filters in ({"MEDIA_REVIEW_STATE": "failed"}, {"MEDIA_REVIEW_TITLES": "offline"}):
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), str(path)], text=True, capture_output=True,
+                    check=True, env=dict(os.environ, MEDIA_REVIEW_INTEGRITY_RUN="old-run", **filters),
+                )
+                self.assertEqual([i["item_id"] for i in json.loads(result.stdout)["items"]], ["failed-1"])
+            self.assertEqual(digest(path), before)
+
     def test_history_matches_exact_filename_on_both_sides(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "progress.sqlite"

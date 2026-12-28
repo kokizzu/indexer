@@ -17,18 +17,20 @@ UNRESOLVED_STATES = ("pending", "running", "held", "failed")
 
 
 def report(database_path: Path, run: str = "", titles: str = "", state: str = "") -> dict[str, object]:
+    decode_scope = ("i.run_id=? AND (r.queue_name='integrity-check' OR "
+                    "(r.task='arrival-decode' AND r.queue_name GLOB 'arrival-check-*'))")
     condition = "i.state IN (?, ?, ?, ?)"
     params = UNRESOLVED_STATES
     if state:
         if not run.strip() or titles or state not in UNRESOLVED_STATES:
             raise ValueError("provide one unresolved state and an integrity run without title fragments")
-        condition = "i.run_id=? AND r.queue_name='integrity-check' AND i.state=?"
+        condition = decode_scope + " AND i.state=?"
         params = (run, state)
     elif run or titles:
         terms = tuple(term.strip() for term in titles.split("|") if term.strip())
         if not run.strip() or not 1 <= len(terms) <= 32:
             raise ValueError("provide an integrity run and 1-32 pipe-separated title fragments")
-        condition = "i.run_id=? AND r.queue_name='integrity-check' AND (" + " OR ".join(
+        condition = decode_scope + " AND (" + " OR ".join(
             "instr(lower(i.source_path), lower(?)) > 0" for _ in terms
         ) + ")"
         params = (run, *terms)
