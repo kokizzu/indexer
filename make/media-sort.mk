@@ -179,6 +179,14 @@ media-sort-sorter-apply:
 media-sort-sorter-verify:
 	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -u scripts/media-sort/sort_finished_qbt_current.py verify
 
+.PHONY: media-sort-batch-evidence media-sort-batch-evidence-test
+# Read-only media comparison; retains reviewed proof and torrent recovery data in sorter SQLite.
+media-sort-batch-evidence:
+	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -B scripts/media-sort/batch_evidence.py "$$QBT_SORT_HASH"
+
+media-sort-batch-evidence-test:
+	python3 -B scripts/media-sort/test_batch_evidence.py
+
 media-sort-sorter-apply-selected:
 	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -u scripts/media-sort/sort_finished_qbt_current.py apply-selected
 

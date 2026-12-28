@@ -6234,7 +6234,7 @@ def apply_qbt_batch_mixed(
 
 
 def apply_qbt_batch_duplicate(
-    client: QbtClient, row: dict[str, str], info: dict[str, Any]
+    client: QbtClient, row: dict[str, str], info: dict[str, Any], pins: PinnedPaths | None = None
 ) -> list[dict[str, Any]]:
     torrent_hash = row["hash"]
     destination_dir = Path(row["destination_dir"])
@@ -6317,6 +6317,12 @@ def apply_qbt_batch_duplicate(
         ):
             raise ValueError(f"planned keeper directory cannot be safely renamed: {rename_from}")
 
+    stamp = os.environ.get("QBT_BATCH_REVIEW")
+    if stamp or has_state(STATE_DIR / (torrent_hash + ".evidence-v1")):
+        if not stamp or pins is None:
+            raise ValueError("reviewed batch requires QBT_BATCH_REVIEW and mounted paths")
+        from batch_evidence import require_review
+        require_review(client, row, keeper_receipts, stamp, pins)
     client.delete(torrent_hash, True)
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
@@ -6522,7 +6528,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                 row["action"] == "delete_qbt_duplicate"
                 and row.get("batch_keeper_plan") not in (None, "", "[]")
             ):
-                receipts = apply_qbt_batch_duplicate(client, row, info)
+                receipts = apply_qbt_batch_duplicate(client, row, info, pins)
                 result["member_receipts"] = json.dumps(receipts, separators=(",", ":"))
                 result["result"] = "deleted_qbt_batch_duplicate"
                 result["detail"] = (
