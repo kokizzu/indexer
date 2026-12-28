@@ -6,6 +6,10 @@ MEDIA_INTEGRITY_ROOT ?= state/media-sort/full_decode
 MEDIA_OPS_URL ?= http://127.0.0.1:18080
 MEDIA_OPS_GOCACHE ?= $(CURDIR)/_tmp/media-ops-build-cache
 MEDIA_MOUNT_VERIFY_ARGS ?=
+MEDIA_REVIEWED_CLEANUP_DIR ?=
+MEDIA_REVIEWED_CLEANUP_PLAN ?= $(MEDIA_SORT_STATE_DIR)/reviewed-directory-cleanup.json
+
+.PHONY: media-sort-directory-cleanup-test
 
 .PHONY: media-sort-migration-plan media-sort-migration-copy media-sort-migration-verify-copy media-sort-migration-retire media-sort-migration-apply media-sort-migration-verify media-sort-migration-test media-sort-integrity-cache-plan media-sort-integrity-cache-copy media-sort-integrity-cache-verify media-sort-integrity-cache-retire media-sort-integrity-cache-test media-sort-integrity-gate-test media-sort-integrity-inspect media-sort-integrity-history media-sort-integrity-hash-check media-sort-integrity-diagnostic media-sort-integrity-verify media-sort-subtitle-inspect media-sort-subtitle-test media-sort-sorter-test media-sort-index-benchmark media-sort-sorter-plan media-sort-sorter-apply media-sort-sorter-apply-selected media-sort-sorter-verify-selected media-sort-sorter-inspect-hash media-sort-sorter-inspect-results media-sort-sorter-inspect-errors media-sort-sorter-inspect-path media-sort-sorter-inspect-title media-sort-sorter-canonicalize media-sort-anime-alias-test media-sort-anime-alias-plan media-sort-anime-alias-verify media-sort-anime-marker-test media-sort-anime-marker-plan media-sort-anime-marker-verify media-sort-anime-marker-apply plan-sort-finished-qbt-current plan-sort-finished-qbt-current-stream apply-sort-finished-qbt-current-selected verify-sort-finished-qbt-current-selected media-ops-test media-ops-tidy media-ops-progress-test media-ops-polling-test media-ops-sort-start media-ops-sort-status media-ops-sort-sync media-ops-record-external-move media-mount-test media-mount-python-test media-mount-verify media-mount-verify-local
 .PHONY: media-sort-qbt-search media-sort-qbt-search-queue media-sort-qbt-search-queue-selected media-sort-qbt-set-location media-sort-qbt-set-category-path media-sort-qbt-detach-completed-keep-files media-sort-qbt-remove-empty-metadata media-sort-qbt-remove-empty-source-dir media-sort-qbt-remove-verified-duplicate media-sort-qbt-remove-identified-duplicate media-sort-qbt-search-release-metadata-limit media-sort-qbt-search-test media-sort-qbt-inspect-collection
@@ -99,6 +103,9 @@ media-sort-subtitle-test:
 
 media-sort-sorter-test: media-sort-integrity-gate-test
 	python3 -B scripts/media-sort/test_sort_finished_qbt_current.py
+
+media-sort-directory-cleanup-test:
+	python3 -B scripts/media-sort/test_sort_finished_qbt_current.py directory-cleanup
 
 media-mount-test:
 	GOCACHE=$(MEDIA_OPS_GOCACHE) go test ./mediamount
@@ -318,6 +325,17 @@ QBT_EMPTY_SOURCE_DIR ?=
 media-sort-qbt-remove-empty-source-dir:
 	@test -n "$(QBT_EMPTY_SOURCE_DIR)" || { printf '%s\n' 'Set QBT_EMPTY_SOURCE_DIR to one exact empty source directory'; exit 2; }
 	python3 -u scripts/media-sort/sort_finished_qbt_current.py remove-empty-dir "$(QBT_EMPTY_SOURCE_DIR)"
+
+.PHONY: media-sort-reviewed-directory-extras-plan media-sort-reviewed-directory-extras-apply media-sort-reviewed-directory-extras-verify
+media-sort-reviewed-directory-extras-plan:
+	@test -n "$(MEDIA_REVIEWED_CLEANUP_DIR)" || { printf '%s\n' 'Set MEDIA_REVIEWED_CLEANUP_DIR to one exact source directory'; exit 2; }
+	python3 -u scripts/media-sort/sort_finished_qbt_current.py plan-directory-extras "$(MEDIA_REVIEWED_CLEANUP_DIR)" "$(MEDIA_REVIEWED_CLEANUP_PLAN)"
+
+media-sort-reviewed-directory-extras-apply:
+	python3 -u scripts/media-sort/sort_finished_qbt_current.py apply-directory-extras "$(MEDIA_REVIEWED_CLEANUP_PLAN)"
+
+media-sort-reviewed-directory-extras-verify:
+	python3 -u scripts/media-sort/sort_finished_qbt_current.py verify-directory-extras "$(MEDIA_REVIEWED_CLEANUP_PLAN)"
 
 media-sort-qbt-remove-verified-duplicate:
 	@test -n "$(QBT_REMOVE_HASH)" || { printf '%s\n' 'Set QBT_REMOVE_HASH to one exact torrent hash'; exit 2; }

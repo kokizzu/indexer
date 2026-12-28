@@ -3866,6 +3866,181 @@ def delete_cleanup_entries(raw: str, client: QbtClient, *,
     return removed
 
 
+def plan_reviewed_directory_extras(root: Path) -> dict[str, Any]:
+    root = Path(root)
+    if not root.is_absolute() or root == Path("/") or root.is_symlink() or not root.is_dir():
+        raise ValueError(f"cleanup root must be an existing absolute media directory: {root}")
+    inventory: list[dict[str, Any]] = []
+    directories = [root]
+    files: list[Path] = []
+    for path in sorted(root.rglob("*"), key=str):
+        if path.is_symlink():
+            raise ValueError(f"cleanup root contains a symlink; preserve for review: {path}")
+        info = path.lstat()
+        if path.is_dir():
+            directories.append(path)
+            inventory.append({
+                "path": str(path), "kind": "directory", "device": info.st_dev, "inode": info.st_ino,
+            })
+        elif path.is_file():
+            files.append(path)
+            inventory.append({
+                "path": str(path), "kind": "file", "size": info.st_size,
+                "mtime_ns": info.st_mtime_ns, "device": info.st_dev, "inode": info.st_ino,
+            })
+        else:
+            raise ValueError(f"cleanup root contains a special file; preserve for review: {path}")
+
+    extras: list[Path] = []
+    for path in files:
+        relative = path.relative_to(root)
+        suffix = path.suffix.casefold()
+        screenshot = (
+            any(part.casefold() == "screens" for part in relative.parts[:-1])
+            and re.fullmatch(r"screen\d{4}\.(?:jpg|jpeg|png)", path.name, re.IGNORECASE) is not None
+        )
+        torrent_marker = (
+            suffix == ".txt"
+            and path.stat().st_size < 1024
+            and re.fullmatch(r"Torrent Downloaded From\s+.+\.txt", path.name, re.IGNORECASE) is not None
+        )
+        if ((suffix == ".nfo" and path.stat().st_size <= 65536)
+                or torrent_marker
+                or screenshot):
+            extras.append(path)
+
+    extra_set = {str(path) for path in extras}
+    removable_dirs: list[Path] = []
+    removable_set: set[str] = set()
+    for directory in sorted(directories, key=lambda path: (-len(path.parts), str(path))):
+        descendants = [entry for entry in inventory if path_under(Path(str(entry["path"])), directory)]
+        all_files_reviewed = all(
+            entry["kind"] != "file" or str(entry["path"]) in extra_set
+            for entry in descendants
+        )
+        all_child_dirs_removable = all(
+            entry["kind"] != "directory" or entry["path"] == str(directory)
+            or entry["path"] in removable_set
+            for entry in descendants
+        )
+        if all_files_reviewed and all_child_dirs_removable:
+            removable_dirs.append(directory)
+            removable_set.add(str(directory))
+
+    return {
+        "schema": 1,
+        "root": str(root),
+        "inventory": inventory,
+        "cleanup_entries": cleanup_snapshot(extras),
+        "remove_dirs": [str(path) for path in removable_dirs],
+        "state": "planned",
+        "removed_files": [],
+        "removed_dirs": [],
+    }
+
+
+def append_directory_auxiliary_cleanup(row: dict[str, str], roots: Iterable[Path]) -> None:
+    extras: list[Path] = []
+    for root in sorted(set(Path(path) for path in roots), key=str):
+        snapshot = plan_reviewed_directory_extras(root)
+        extras.extend(Path(str(entry["path"])) for entry in cleanup_entries(snapshot["cleanup_entries"]))
+    append_cleanup_snapshot(row, extras)
+
+
+def reviewed_directory_cleanup_plan_path(path: Path) -> Path:
+    result = Path(path)
+    return result if result.is_absolute() else REPO / result
+
+
+def load_reviewed_directory_cleanup_plan(path: Path) -> dict[str, Any]:
+    plan_path = reviewed_directory_cleanup_plan_path(path)
+    payload = read_state_payload(plan_path)
+    if payload is None:
+        raise FileNotFoundError(f"missing reviewed directory cleanup checkpoint: {plan_path}")
+    value = json.loads(payload.decode("utf-8"))
+    if not isinstance(value, dict) or value.get("schema") != 1:
+        raise ValueError(f"invalid reviewed directory cleanup checkpoint: {plan_path.name}")
+    return value
+
+
+def save_reviewed_directory_cleanup_plan(path: Path, plan: dict[str, Any]) -> None:
+    plan_path = reviewed_directory_cleanup_plan_path(path)
+    write_state_payload(plan_path, json.dumps(plan, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+def reviewed_directory_cleanup_inventory_matches(plan: dict[str, Any]) -> bool:
+    root = Path(str(plan["root"]))
+    if root.is_symlink():
+        return False
+    expected = [dict(entry) for entry in plan.get("inventory", [])]
+    removed = set(plan.get("removed_files", [])) | set(plan.get("removed_dirs", []))
+    expected = [entry for entry in expected if entry.get("path") not in removed]
+    if not root.exists():
+        return not expected
+    current = plan_reviewed_directory_extras(root)["inventory"]
+    return current == expected
+
+
+def apply_reviewed_directory_extras(path: Path, client: QbtClient) -> dict[str, Any]:
+    plan = load_reviewed_directory_cleanup_plan(path)
+    if plan.get("state") in {"applied", "verified"}:
+        return plan
+    root = Path(str(plan["root"]))
+    with PinnedPaths([root], write=True) as pins:
+        pins.resolve(root)
+        owners = [info for info in client.info() if qbt_owns_path(info, root)]
+        if owners:
+            names = ", ".join(str(info.get("hash") or info.get("name") or "unknown") for info in owners)
+            raise ValueError(f"cleanup root remains qB-owned; preserving files: {names}")
+        if not reviewed_directory_cleanup_inventory_matches(plan):
+            raise ValueError(f"cleanup directory changed after preview; preserving it: {root}")
+
+        for entry in cleanup_entries(plan.get("cleanup_entries", "[]")):
+            target = Path(str(entry["path"]))
+            if str(target) in plan["removed_files"]:
+                if target.exists():
+                    raise ValueError(f"previously removed cleanup file reappeared: {target}")
+                continue
+            delete_cleanup_entries(json.dumps([entry], separators=(",", ":")), client)
+            plan["removed_files"].append(str(target))
+            plan["state"] = "applying"
+            save_reviewed_directory_cleanup_plan(path, plan)
+            pins.recheck()
+
+        for directory_text in plan.get("remove_dirs", []):
+            directory = Path(str(directory_text))
+            if directory_text in plan["removed_dirs"]:
+                if directory.exists():
+                    raise ValueError(f"previously removed cleanup directory reappeared: {directory}")
+                continue
+            remove_empty_source_directory(directory, current_qbt_paths(client), qbt_media_paths([]))
+            plan["removed_dirs"].append(directory_text)
+            plan["state"] = "applying"
+            save_reviewed_directory_cleanup_plan(path, plan)
+            pins.recheck()
+
+        plan["state"] = "applied"
+        save_reviewed_directory_cleanup_plan(path, plan)
+        pins.recheck()
+    return plan
+
+
+def verify_reviewed_directory_extras(path: Path, client: QbtClient) -> dict[str, Any]:
+    plan = load_reviewed_directory_cleanup_plan(path)
+    if plan.get("state") not in {"applied", "verified"}:
+        raise ValueError(f"reviewed cleanup has not been applied: {plan.get('state')}")
+    root = Path(str(plan["root"]))
+    if any(Path(str(entry["path"])).exists() for entry in cleanup_entries(plan.get("cleanup_entries", "[]"))):
+        raise ValueError(f"reviewed cleanup files remain under: {root}")
+    if any(Path(directory).exists() for directory in plan.get("remove_dirs", [])):
+        raise ValueError(f"reviewed empty source directories remain under: {root}")
+    if any(qbt_owns_path(info, root) for info in client.info()):
+        raise ValueError(f"qB acquired ownership of the reviewed cleanup root: {root}")
+    plan["state"] = "verified"
+    save_reviewed_directory_cleanup_plan(path, plan)
+    return plan
+
+
 def defer_marker(old: Path, target: Path, *, nested_episode: int | None = None,
                  verified_total: int | None = None) -> bool:
     """Leave reviewed pending integrity paths stable for a single-season append."""
@@ -4655,6 +4830,7 @@ def build_plan(
                         "qB batch already resides in its matched season folder; verify every member, "
                         "then remove the qB record with deleteFiles=false"
                     )
+                    append_directory_auxiliary_cleanup(row, [destination_dir])
                     rows.append(row)
                     continue
                 # qB owns the source season directory; its native location change
@@ -4669,6 +4845,7 @@ def build_plan(
                     row["merge_sources"] = ";".join(
                         str(path) for path in existing_dirs if path != destination_dir
                     )
+                    append_directory_auxiliary_cleanup(row, existing_dirs)
                     if rule.key == "robot_girls_z_s01_grouped_batch":
                         legacy_roots = [
                             path for path in existing_dirs
@@ -5031,6 +5208,12 @@ def build_plan(
             if row.get("status") != "apply":
                 row["action"] = "move_remove_qbt"
                 row["status"] = "apply"
+            if row.get("action") == "move_remove_qbt":
+                auxiliary_dirs = [
+                    path for path in (destination_dir, rename_from, *merge_sources)
+                    if path is not None and path.is_dir()
+                ]
+                append_directory_auxiliary_cleanup(row, auxiliary_dirs)
             if rule.kind in {
                 "anime_movie_existing", "western_movie_existing", "eastern_movie_existing",
             }:
@@ -7448,6 +7631,46 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 4 and argv[1] == "plan-directory-extras":
+        try:
+            root = Path(argv[2])
+            preflight_media_paths([root], False)
+            client = QbtClient()
+            if any(qbt_owns_path(info, root) for info in client.info()):
+                raise ValueError(f"cleanup root remains qB-owned; preserving it: {root}")
+            plan = plan_reviewed_directory_extras(root)
+            save_reviewed_directory_cleanup_plan(Path(argv[3]), plan)
+            print(json.dumps(plan, ensure_ascii=False, indent=2))
+            return 0
+        except (QbtError, OSError, ValueError) as exc:
+            print(f"directory cleanup plan refused: {exc}", file=sys.stderr)
+            return 1
+    if len(argv) == 3 and argv[1] == "apply-directory-extras":
+        try:
+            plan = load_reviewed_directory_cleanup_plan(Path(argv[2]))
+            preflight_media_paths([Path(str(plan["root"]))], True)
+            result = apply_reviewed_directory_extras(Path(argv[2]), QbtClient())
+            print(json.dumps({
+                "state": result["state"], "root": result["root"],
+                "removed_files": result["removed_files"], "removed_dirs": result["removed_dirs"],
+            }, ensure_ascii=False, indent=2))
+            return 0
+        except (QbtError, OSError, ValueError) as exc:
+            print(f"directory cleanup apply refused: {exc}", file=sys.stderr)
+            return 1
+    if len(argv) == 3 and argv[1] == "verify-directory-extras":
+        try:
+            plan = load_reviewed_directory_cleanup_plan(Path(argv[2]))
+            preflight_media_paths([Path(str(plan["root"]))], False)
+            result = verify_reviewed_directory_extras(Path(argv[2]), QbtClient())
+            print(json.dumps({
+                "state": result["state"], "root": result["root"],
+                "removed_files": result["removed_files"], "removed_dirs": result["removed_dirs"],
+            }, ensure_ascii=False, indent=2))
+            return 0
+        except (QbtError, OSError, ValueError) as exc:
+            print(f"directory cleanup verification failed: {exc}", file=sys.stderr)
+            return 1
     if len(argv) == 2 and argv[1] == "inspect-plan-summary":
         print(json.dumps(summarize_plan(PLAN), ensure_ascii=False, indent=2))
         return 0

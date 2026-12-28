@@ -345,6 +345,170 @@ def test_reviewed_nested_release_extras():
             assert MODULE.qbt_auxiliary_cleanup(info, Client(), nested_video=video) == reviewed[1:]
 
 
+def test_reviewed_directory_merge_extras_are_frozen_and_scoped() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp) / "Urzila S01 [2-6of_w0]"
+        screens = root / "Screens"
+        screens.mkdir(parents=True)
+        paths = [
+            root / "Urzila.S01E05.720p.HEVC.x265-MeGusta.nfo",
+            root / "Torrent Downloaded From UIndex.txt",
+            screens / "screen0001.jpg",
+            screens / "screen0002.jpg",
+            screens / "screen0003.jpg",
+            screens / "cover.jpg",
+            root / "Urzila.S01E05.mkv",
+            root / "Urzila.S01E05.en.srt",
+            root / "keep-this.md",
+            root / "keep-this.txt",
+        ]
+        for path in paths:
+            path.write_bytes(path.name.encode())
+
+        plan = MODULE.plan_reviewed_directory_extras(root)
+        assert {entry["path"] for entry in json.loads(plan["cleanup_entries"])} == {
+            str(paths[0]), str(paths[1]), str(paths[2]), str(paths[3]), str(paths[4]),
+        }
+        assert plan["remove_dirs"] == []
+        assert {entry["path"] for entry in plan["inventory"]} == {str(path) for path in paths} | {str(screens)}
+
+        for path in paths[5:9]:
+            path.unlink()
+        plan = MODULE.plan_reviewed_directory_extras(root)
+        assert plan["remove_dirs"] == [str(screens)]
+
+
+def test_planner_appends_only_recognized_directory_extras() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp) / "Series S01 [2-6of_w0]"
+        screens = root / "Screens"
+        screens.mkdir(parents=True)
+        extras = [
+            root / "Series.S01E05.nfo",
+            root / "Torrent Downloaded From UIndex.txt",
+            screens / "screen0001.jpg",
+        ]
+        preserved = [root / "notes.txt", root / "Series.S01E05.mkv", screens / "cover.jpg"]
+        for path in [*extras, *preserved]:
+            path.write_bytes(path.name.encode())
+        row = {"cleanup_extras": "[]"}
+        MODULE.append_directory_auxiliary_cleanup(row, [root])
+        assert {entry["path"] for entry in MODULE.cleanup_entries(row["cleanup_extras"])} == {
+            str(path) for path in extras
+        }
+
+
+def test_directory_cleanup_regressions() -> None:
+    test_planner_appends_only_recognized_directory_extras()
+    test_reviewed_directory_merge_extras_are_frozen_and_scoped()
+    test_reviewed_directory_extras_apply_and_verify_exact_snapshot()
+    test_reviewed_directory_extras_refuse_changed_or_qbt_owned_source()
+    print("PASS reviewed directory merge cleanup and exact frozen selection")
+
+
+def test_reviewed_directory_extras_apply_and_verify_exact_snapshot() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        root = base / "Urzila S01 [2-6of_w0]"
+        screens = root / "Screens"
+        screens.mkdir(parents=True)
+        extras = [
+            root / "Urzila.S01E05.720p.HEVC.x265-MeGusta.nfo",
+            root / "Torrent Downloaded From UIndex.txt",
+            screens / "screen0001.jpg",
+            screens / "screen0002.jpg",
+            screens / "screen0003.jpg",
+        ]
+        for path in extras:
+            path.write_bytes(path.name.encode())
+        plan_path = base / "reviewed-directory-cleanup.json"
+
+        class Pins:
+            def __init__(self, _paths, write=False):
+                assert write is True
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+            def resolve(self, path):
+                return Path(path)
+
+            def recheck(self):
+                return None
+
+        class Client:
+            def info(self):
+                return []
+
+        plan = MODULE.plan_reviewed_directory_extras(root)
+        MODULE.save_reviewed_directory_cleanup_plan(plan_path, plan)
+        with patch.object(MODULE, "PinnedPaths", Pins), patch.object(MODULE, "qbt_media_paths", lambda _infos: [base]):
+            applied = MODULE.apply_reviewed_directory_extras(plan_path, Client())
+            verified = MODULE.verify_reviewed_directory_extras(plan_path, Client())
+        assert applied["state"] == "applied"
+        assert verified["state"] == "verified"
+        assert not root.exists()
+        assert all(not path.exists() for path in extras)
+
+
+def test_reviewed_directory_extras_refuse_changed_or_qbt_owned_source() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        root = base / "source"
+        root.mkdir()
+        extra = root / "torrent downloaded from tracker.txt"
+        extra.write_text("tracker", encoding="utf-8")
+        plan_path = base / "reviewed-directory-cleanup.json"
+        plan = MODULE.plan_reviewed_directory_extras(root)
+        MODULE.save_reviewed_directory_cleanup_plan(plan_path, plan)
+        extra.write_text("changed tracker", encoding="utf-8")
+
+        class Pins:
+            def __init__(self, _paths, write=False):
+                assert write is True
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+            def resolve(self, path):
+                return Path(path)
+
+            def recheck(self):
+                return None
+
+        class Client:
+            def info(self):
+                return []
+
+        with patch.object(MODULE, "PinnedPaths", Pins):
+            try:
+                MODULE.apply_reviewed_directory_extras(plan_path, Client())
+            except ValueError as exc:
+                assert "changed after preview" in str(exc)
+            else:
+                raise AssertionError("changed cleanup source was applied")
+        assert extra.read_text(encoding="utf-8") == "changed tracker"
+
+        class OwningClient:
+            def info(self):
+                return [{"content_path": str(extra)}]
+
+        with patch.object(MODULE, "PinnedPaths", Pins):
+            try:
+                MODULE.apply_reviewed_directory_extras(plan_path, OwningClient())
+            except ValueError as exc:
+                assert "qB-owned" in str(exc)
+            else:
+                raise AssertionError("qB-owned cleanup source was applied")
+        assert extra.exists()
+
+
 def test_qbt_move_detaches_before_cleanup_sidecars() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -1679,6 +1843,9 @@ def main() -> None:
     test_selection_refreshes_metadata_and_priorities()
     test_payload_delete_requires_live_mount_and_stable_path()
     test_reviewed_nested_release_extras()
+    test_reviewed_directory_merge_extras_are_frozen_and_scoped()
+    test_reviewed_directory_extras_apply_and_verify_exact_snapshot()
+    test_reviewed_directory_extras_refuse_changed_or_qbt_owned_source()
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
     test_western_download_alias_duplicate()
@@ -5216,6 +5383,15 @@ def main() -> None:
         (alias_dir / "Final.Table.S01E06.mkv").write_bytes(b"smaller ep6")
         source = old_dir / "Final.Table.S01E05.1080p.mkv"
         source.write_bytes(b"qbt episode five")
+        extras_dir = old_dir / "Screens"
+        extras_dir.mkdir()
+        extras = [
+            old_dir / "Final.Table.S01E05.1080p.nfo",
+            old_dir / "Torrent Downloaded From UIndex.txt",
+            extras_dir / "screen0001.jpg",
+        ]
+        for extra in extras:
+            extra.write_bytes(extra.name.encode())
         entry = {"name": source.name, "size": source.stat().st_size, "priority": 1}
         original_roots = (MODULE.EASTERN_STAGING, MODULE.EASTERN_FINAL)
         original_rule_for = MODULE.rule_for
@@ -5269,6 +5445,9 @@ def main() -> None:
             assert planned[0]["status"] == "apply", planned[0]["reason"]
             assert planned[0]["action"] == "move_remove_qbt"
             assert str(old_dir) in planned[0]["merge_sources"].split(";")
+            assert {entry["path"] for entry in MODULE.cleanup_entries(planned[0]["cleanup_extras"])} == {
+                str(path) for path in extras
+            }
             applied = MODULE.apply_rows(qbt, planned)
             assert applied[0]["result"] == "moved_and_qbt_removed", applied[0]["detail"]
             assert qbt.removed and len(qbt.move_calls) == 1
@@ -5278,6 +5457,8 @@ def main() -> None:
             assert (destination_dir / source.name).read_bytes() == b"qbt episode five"
             assert len(list(destination_dir.glob("*.mkv"))) == 11
             assert not old_dir.exists() and not alias_dir.exists()
+            assert all(not path.exists() for path in extras)
+            assert not extras_dir.exists()
             assert MODULE.verify_rows(qbt, planned, applied) == 0
         finally:
             MODULE.verify_media_integrity = original_integrity
@@ -6088,4 +6269,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["directory-cleanup"]:
+        test_directory_cleanup_regressions()
+    else:
+        main()
