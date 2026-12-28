@@ -9,6 +9,10 @@ from review_indexed_scope import episodes, member_number
 class InventoryTest(unittest.TestCase):
     def test_overlap_coverage_does_not_depend_on_starting_alias(self):
         for name, alias, season, total in (
+            ("Flaming Dodgeball Girl Danko", "Honoo no Toukyuujo Dodge Danko", 1, 12),
+            ("Nigetsuri", "Always a Catch", 1, 12),
+            ("Reiwa no Dara-san", "Dara-san of the Reiwa Era", 1, 13),
+            ("Tetsunabe no Jan!", "Iron Wok Jan", 1, 12),
             ("Oni no Hanayome", "The Ogres Bride", 1, 12),
             ("Futsutsuka na Akujo dewa Gozaimasu ga", "Though I Am An Inept Villainess", 1, 11),
             ("Tbate", "The Beginning After the End", 2, 12),

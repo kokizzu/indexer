@@ -501,6 +501,14 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29066
+    (1, 12, {"flamingdodgeballgirldanko", "honoonotoukyuujododgedanko", "honoonotoukyuujyododgedanko"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28837
+    (1, 12, {"nigetsuri", "alwaysacatch", "nigashitasakanawaookikattagatsuriagetasakanagaookisugitaken"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29080
+    (1, 13, {"reiwanodarasan", "darasanofthereiwaera"}),
+    # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29071
+    (1, 12, {"tetsunabenojan", "ironwokjan"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29072
     (1, 12, {"oninohanayome", "theogresbride"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29128
