@@ -632,6 +632,7 @@ SEASON_TOTALS = {
     ("grimsburg", 3): 13,  # https://thetvdb.com/series/grimsburg/seasons/official/3
     ("bking", 1): 18,  # https://www.tvmaze.com/shows/90635/bking
     ("bladesoftheguardians", 2): 8,  # https://www.youtube.com/watch?v=KWkRc-scN8g
+    ("darkmachinetheanimation", 1): 11,  # https://thetvdb.com/series/dark-machine-the-animation/seasons/official/1
     ("terrorman", 1): 8,  # https://thetvdb.com/series/tereomaen/seasons/official/1
     ("imacelebritygetmeoutofhere", 26): 22,
     ("kryptosavestheday", 1): 4,  # https://dcanimated.com/krypto-saves-the-day/

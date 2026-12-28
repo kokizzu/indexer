@@ -279,6 +279,16 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(result["coverage"]["unseen"], [])
         self.assertEqual(result["coverage"]["repeated"], [1, 12])
 
+    def test_dark_machine_ends_at_eleven_even_with_unknown_marker(self):
+        folder = Path("Dark Machine: the Animation S01 2026 [11of_w0]=check")
+        files = [folder / f"[SubsPlease] Dark Machine - The Animation - {n:02} (480p).mkv"
+                 for n in range(1, 12)]
+        files[8] = folder / "[ASW] Dark Machine - The Animation - 09 [1080p HEVC][8731998E].mkv"
+        full = inspect_season(folder, files, [], [], [], 0)
+        self.assertEqual(full["total"], 11)
+        self.assertEqual(full["state"], "covered")
+        self.assertEqual(inspect_season(folder, files[:-1], [], [], [], 0)["missing"], [11])
+
     def test_yuusanchi_double_episodes_count_both_in_library_and_queue(self):
         folder = Path("Yuusanchi! from Yuuhachi, Welcome to Yu-hachi's House! S01 2026 [16of_w0]")
 
