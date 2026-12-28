@@ -740,6 +740,28 @@ def test_revision_limit_uses_smallest_release():
 
 
 def test_exact_plan_keeps_other_owner_paths():
+    with tempfile.TemporaryDirectory() as folder:
+        staging = Path(folder) / "_ws2sort"
+        season = staging / "The Altruists S01 2026 [-5,7-8of8Ew0]=check"
+        release = season / "Release"
+        release.mkdir(parents=True)
+        source = release / "The Altruists S01E06 The Duck.mkv"
+        source.touch()
+        for ep in (1, 2, 3, 4, 5, 7, 8):
+            (season / f"The.Altruists.S01E{ep:02}.mkv").touch()
+        rule = MODULE.Rule("generic_live_action_episode", "live_action_episode",
+                           staging, "The Altruists", ("The Altruists",), 1, 6)
+        final = Path(folder) / "_ws"
+        with patch.object(MODULE, "WESTERN_FINAL", final), patch.object(
+            MODULE, "matching_dirs", side_effect=lambda root, *_: [season] if root == staging else [],
+        ):
+            target = final / "The Altruists S01 2026 [8Ew0]=check"
+            assert MODULE.destination_for(rule, source)[0] == target
+            with patch.dict(os.environ, {"QBT_DEFER_MARKER_DIRS": json.dumps([str(season)])}):
+                planned = MODULE.destination_for(rule, source)
+                assert planned[:3] == (season, season, None), planned
+                assert MODULE.destination_for(rule, staging / source.name)[0] == target
+
     old = Path("/staging/Hotel Inhumans S02 2026 [12of_w0]=check")
     new = old.with_name("Hotel Inhumans S02 2026 [13of_w0]=check")
     assert not MODULE.defer_marker(old, new)

@@ -3727,11 +3727,20 @@ def delete_cleanup_entries(raw: str, client: QbtClient, *,
     return removed
 
 
-def defer_marker(old: Path, target: Path) -> bool:
+def defer_marker(old: Path, target: Path, *, nested_episode: int | None = None) -> bool:
     """Leave reviewed pending integrity paths stable for a single-season append."""
     reviewed = json.loads(os.getenv("QBT_DEFER_MARKER_DIRS", "[]"))
-    if not isinstance(reviewed, list) or str(old) not in reviewed or target.parent != old.parent:
+    if not isinstance(reviewed, list) or str(old) not in reviewed:
         return False
+    if target.parent != old.parent:
+        # Flatten the last nested gap without relocating active integrity paths.
+        total, watch, suffix = folder_marker_metadata(old.name)
+        return (
+            nested_episode is not None and total is not None and 1 <= nested_episode <= total
+            and old.parent == WESTERN_FINAL.parent / "_ws2sort"
+            and target == WESTERN_FINAL / f"{folder_base(old.name)} [{total}E{watch}]{suffix}"
+            and parse_marker(old.name) == set(range(1, total + 1)) - {nested_episode}
+        )
     pattern = r"\[[-,\d]+of_(w\w+)\]"
     before = re.subn(pattern, r"[\1]", old.name)
     after = re.subn(pattern, r"[\1]", target.name)
@@ -3947,7 +3956,13 @@ def destination_for(
         year_suffix = f" {year}"
     marker = format_episode_marker(all_eps, watch_state=watch_state, total=total)
     target = target_root / f"{display} S{rule.season:02d}{year_suffix} {marker}{suffix}"
-    if old and not merge_sources and old != target and defer_marker(old, target):
+    if old and not merge_sources and old != target and defer_marker(
+        old, target,
+        nested_episode=rule.episode if (
+            western_complete and source is not None and source.parent.parent == old
+            and not additional_episodes
+        ) else None,
+    ):
         print(f"DEFER_MARKER {old} => {target}", file=sys.stderr, flush=True)
         target = old
     if (
