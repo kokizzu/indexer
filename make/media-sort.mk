@@ -572,7 +572,7 @@ media-ops-delete-queue:
 	MEDIA_OPS_MANAGE_ACTION=delete MEDIA_OPS_MANAGE_SOURCE="$(MEDIA_OPS_SOURCE)" MEDIA_OPS_URL="$(MEDIA_OPS_URL)" go run main.go cli manage remote-queue
 
 .PHONY: media-ops-arrivals-plan media-ops-arrivals-start media-ops-arrivals-resume media-ops-arrivals-worker
-# MEDIA_ARRIVALS is a JSON array of exact indexed paths in one title folder.
+# MEDIA_ARRIVALS is a JSON array of exact indexed paths on one verified mount.
 # Start with MEDIA_ARRIVAL_TOKEN from plan; resume a queued/interrupted MEDIA_ARRIVAL_RUN only.
 media-ops-arrivals-plan:
 	go run ./cmd/arrival-check plan
@@ -585,7 +585,7 @@ media-ops-arrivals-resume:
 
 .PHONY: media-ops-arrivals-log
 media-ops-arrivals-log:
-	journalctl --user -u indexer-arrival-check.service -n 30 --no-pager
+	journalctl --user -u 'indexer-arrival-check*.service' -n 30 --no-pager
 
 media-ops-arrivals-worker:
 	go run ./cmd/arrival-check worker

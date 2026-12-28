@@ -12,7 +12,7 @@ func TestRecoverArrivalClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	for _, id := range []string{"arrival-check", "integrity-check"} {
+	for _, id := range []string{"arrival-check", "arrival-check-abcdef1234567890", "integrity-check"} {
 		if _, _, err := s.EnqueueRunWithItemsUnique(Run{ID: id, QueueName: id, Task: "arrival-decode"}, []PlanItem{{ID: "one", State: "pending"}, {ID: "two", State: "pending"}}); err != nil {
 			t.Fatal(err)
 		}
@@ -25,11 +25,11 @@ func TestRecoverArrivalClaim(t *testing.T) {
 		if err := s.UpdateItem(id, "two", "verified", "", ""); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.RecoverArrivalClaim(id); err != nil {
+		if err := s.RecoverArrivalClaim(id, id); err != nil {
 			t.Fatal(err)
 		}
 		snap, err := s.SnapshotForRun(id)
-		if err != nil || snap.Run.Verified != 1 || (id == "arrival-check" && snap.Run.Pending != 1) || (id == "integrity-check" && snap.Run.Running != 1) {
+		if err != nil || snap.Run.Verified != 1 || (id != "integrity-check" && snap.Run.Pending != 1) || (id == "integrity-check" && snap.Run.Running != 1) {
 			t.Fatalf("bad recovery %+v %v", snap.Run, err)
 		}
 	}

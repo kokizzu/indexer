@@ -5,7 +5,6 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"regexp"
 
 	"indexer/conf"
 	"indexer/domain"
@@ -46,11 +45,12 @@ func main() {
 		id = key
 		log.Printf("queued %s (%d files)", id, len(items))
 	case "resume", "worker":
-		if !regexp.MustCompile("^arrival-check-[0-9a-f]{64}$").MatchString(id) {
-			log.Fatal("invalid arrival run")
-		}
 	default:
 		log.Fatal("unknown action")
+	}
+	lane, err := domain.ArrivalLane(id)
+	if err != nil {
+		log.Fatal(err)
 	}
 	if os.Args[1] == "worker" {
 		if err := domain.RunArrivals(cfg, id); err != nil {
@@ -62,7 +62,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	cmd := exec.Command("systemd-run", "--user", "--collect", "--unit=indexer-arrival-check", "--working-directory="+dir,
+	cmd := exec.Command("systemd-run", "--user", "--collect", "--unit=indexer-"+lane, "--working-directory="+dir,
 		"--property=Requisite=indexer.service", "--property=After=indexer.service", "--property=PartOf=indexer.service",
 		"--setenv=MEDIA_ARRIVAL_RUN="+id, "/usr/bin/make", "-s", "media-ops-arrivals-worker")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr

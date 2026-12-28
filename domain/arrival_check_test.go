@@ -1,12 +1,44 @@
 package domain
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"indexer/conf"
 	"indexer/model"
 )
+
+func TestArrivalVolumeLanes(t *testing.T) {
+	legacy := "arrival-check-" + strings.Repeat("a", 64)
+	if lane, err := ArrivalLane(legacy); err != nil || lane != arrivalQueue {
+		t.Fatalf("legacy lane %q %v", lane, err)
+	}
+	a, b := arrivalLane("/mnt/a"), arrivalLane("/mnt/b")
+	if a == b {
+		t.Fatal("unrelated volumes sharing one lane")
+	}
+	if lane, err := ArrivalLane(a + "-" + strings.Repeat("b", 64)); err != nil || lane != a {
+		t.Fatalf("volume lane %q %v", lane, err)
+	}
+	if _, err := ArrivalLane(legacy + "-extra"); err == nil {
+		t.Fatal("invalid id accepted")
+	}
+	lock, err := lockArrivalLane("", a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if duplicate, err := lockArrivalLane("", a); err == nil {
+		duplicate.Close()
+		t.Fatal("duplicate allowed")
+	}
+	other, err := lockArrivalLane("", b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.Close()
+}
 
 func TestArrivalWorkerExclusive(t *testing.T) {
 	db := t.TempDir() + "/progress.sqlite"

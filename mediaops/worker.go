@@ -41,7 +41,7 @@ AND i.item_id=? AND i.state IN ('pending','running')))`, id).Scan(&active)
 
 // RecoverArrivalClaim requires the exclusive arrival worker lock. Never reset
 // another queue, or completed/held items from an earlier attempt.
-func (s *Store) RecoverArrivalClaim(id string) error {
+func (s *Store) RecoverArrivalClaim(lane, id string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -49,7 +49,8 @@ func (s *Store) RecoverArrivalClaim(id string) error {
 	defer tx.Rollback()
 	now := time.Now().UTC().Format(timeLayout)
 	result, err := tx.Exec(`UPDATE media_ops_runs SET status='interrupted', phase='interrupted',
-updated_at=? WHERE id=? AND task='arrival-decode' AND queue_name='arrival-check' AND status='running'`, now, id)
+updated_at=? WHERE id=? AND task='arrival-decode' AND queue_name=? AND
+(queue_name='arrival-check' OR queue_name GLOB 'arrival-check-*') AND status='running'`, now, id, lane)
 	if err != nil {
 		return err
 	}
