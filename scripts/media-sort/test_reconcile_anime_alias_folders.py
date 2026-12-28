@@ -251,6 +251,29 @@ def main() -> None:
         assert marker_plan["destination"].endswith("Sample S01 2026 [3Ew0]=check")
         assert marker_plan["focus"]["episode"] == 3
 
+        from unittest.mock import patch
+        import media_integrity_gate as gate
+
+        cached = Path(marker_plan["focus"]["path"])
+        digest = MODULE.file_hash(cached)
+        profile = "test-profile"
+        with patch.object(gate, "ROOT", root), patch.object(gate, "decode_profile", return_value=profile):
+            with sqlite3.connect(root / "receipts.sqlite") as db:
+                gate.ensure_receipt_schema(db)
+                size = cached.stat().st_size
+                receipt = dict(sha256=digest, size=size, decode_profile=profile, decode_exit=0,
+                               probe={"streams": [{"codec_type": "video"}]})
+                db.execute("INSERT INTO receipts VALUES (?,?,?)", (digest, size, json.dumps(receipt)))
+                gate.remember_file_identity(db, cached, cached.stat(), digest)
+            with patch.object(MODULE, "file_hash", wraps=MODULE.file_hash) as reads:
+                assert MODULE.build_marker_plan(marker_folder, 1, 3, 3, []) == marker_plan
+                assert reads.call_count == 2 and all(call.args[0] != cached for call in reads.call_args_list)
+                stamp = cached.stat().st_mtime_ns + 2_000_000_000
+                os.utime(cached, ns=(stamp, stamp))
+                reads.reset_mock()
+                MODULE.build_marker_plan(marker_folder, 1, 3, 3, [])
+                assert reads.call_count == 3
+
         marker_with_extras = root / "Sample Extras S01 2026 [3of_w0]=check"
         for episode in range(1, 4):
             write(marker_with_extras / f"[ASW] Sample Extras - {episode:02d} [1080p].mkv", 200 + episode)

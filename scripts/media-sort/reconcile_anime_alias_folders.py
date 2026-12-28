@@ -17,6 +17,7 @@ REPO = SCRIPT_DIR.parents[1]
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 import sort_finished_qbt_current as sorter
+import media_integrity_gate as gate
 from media_integrity_gate import verify as verify_media_integrity
 from media_mount_guard import PinnedPaths
 
@@ -131,7 +132,8 @@ def qbt_owns_path(
     return False
 
 
-def snapshot(path: Path, episode: int | None, group: str, include_hash: bool = False) -> dict[str, Any]:
+def snapshot(path: Path, episode: int | None, group: str, include_hash: bool = False,
+             *, keeper_profile: str | None = None) -> dict[str, Any]:
     stat = path.stat()
     result = {
         "path": str(path),
@@ -141,7 +143,10 @@ def snapshot(path: Path, episode: int | None, group: str, include_hash: bool = F
         "group": group,
     }
     if include_hash:
-        result["sha256"] = file_hash(path)
+        digest = gate.cached_digest_for_identity(path, stat, keeper_profile) if keeper_profile else None
+        result["sha256"] = digest or file_hash(path)
+        if gate.stat_identity(path, stat) != gate.stat_identity(path, path.stat()):
+            raise ValueError(f"file changed while recording snapshot: {path}")
     return result
 
 
@@ -596,9 +601,12 @@ def build_marker_plan(
         raise ValueError(f"focus episode {focus_episode} is not present: {sorted(by_episode)}")
     keepers = []
     losers = []
+    # Only reuse exact playback receipts for keepers. Deletion candidates still get fresh hashes.
+    profile = gate.decode_profile()
     for episode, candidates in sorted(by_episode.items()):
         keeper, losing_paths = choose_keeper(candidates, "", allow_singleton=True)
-        keepers.append(snapshot(keeper, episode, sorter.group_of(keeper.name), include_hash=True))
+        keepers.append(snapshot(keeper, episode, sorter.group_of(keeper.name), include_hash=True,
+                                keeper_profile=profile))
         losers.extend(
             snapshot(path, episode, sorter.group_of(path.name), include_hash=True)
             for path in losing_paths
