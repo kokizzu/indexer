@@ -15,7 +15,8 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 //go:embed schema.sql
@@ -1003,6 +1004,18 @@ updated_at=? WHERE run_id=? AND item_id=?`, state, reason, reason, itemError, st
 }
 
 func (s *Store) UpdateItemProgress(runID, itemID, activity string, mediaSeconds, speedX float64) error {
+	err := s.writeItemProgress(runID, itemID, activity, mediaSeconds, speedX)
+	// A transient writer lock must not cancel a long decode. The next sample
+	// supersedes this one; claims, final receipts and state changes stay strict.
+	var dbErr *sqlite.Error
+	if err != nil && strings.HasPrefix(activity, "FULL DECODE PROGRESS ") &&
+		errors.As(err, &dbErr) && dbErr.Code()&0xff == sqlite3.SQLITE_BUSY {
+		return nil
+	}
+	return err
+}
+
+func (s *Store) writeItemProgress(runID, itemID, activity string, mediaSeconds, speedX float64) error {
 	now := time.Now().UTC().Format(timeLayout)
 	result, err := s.db.Exec(`UPDATE media_ops_items SET activity=?, media_seconds=?, speed_x=?, updated_at=?
 WHERE run_id=? AND item_id=? AND state='running'`, activity, mediaSeconds, speedX, now, runID, itemID)

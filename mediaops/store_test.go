@@ -123,6 +123,50 @@ func TestRecoverDefaultLaneFromOwningRun(t *testing.T) {
 	}
 }
 
+func TestDecodeSampleDuringWriterContention(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "progress.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.UpsertPlan(Run{ID: "live", QueueName: "arrival-check", Task: "arrival-decode", Status: "running"},
+		[]PlanItem{{ID: "one", State: "running", Title: "Episode 13"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec("PRAGMA busy_timeout=0"); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Exec("BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateItemProgress("live", "one", "waiting for decode slot", 0, 0); err == nil {
+		t.Fatal("lost mandatory start progress")
+	}
+	if err := store.UpdateItemProgress("live", "one", "FULL DECODE PROGRESS 13% time=708s speed=5.47x", 708, 5.47); err != nil {
+		t.Fatalf("transient progress contention would cancel the decoder: %v", err)
+	}
+	if _, err := writer.Exec("ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	const next = "FULL DECODE PROGRESS 14% time=750s speed=5.5x"
+	if err := store.UpdateItemProgress("live", "one", next, 750, 5.5); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := store.SnapshotForRun("live")
+	if err != nil || len(snap.Items) != 1 || snap.Items[0].Activity != next {
+		t.Fatalf("progress did not recover: %+v %v", snap.Items, err)
+	}
+	if err := store.UpdateItemProgress("live", "absent", next, 750, 5.5); err == nil {
+		t.Fatal("a lost claim must still fail")
+	}
+}
+
 func TestLiveMoveSpeedExpiresAndDoesNotReplaceLastMove(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "state.sqlite"))
 	if err != nil {
