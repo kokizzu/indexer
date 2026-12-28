@@ -708,10 +708,12 @@ class QbtClient:
                     joiner = "&" if "?" in url else "?"
                     url += joiner + urlencode({key: str(value) for key, value in values.items()})
                 return self.req(url).read().decode("utf-8", errors="replace")
-            if endpoint.split("?", 1)[0] == "/api/v2/torrents/add":
-                folder = Path(str((values or {}).get("savepath") or ""))
+            target_key = {"/api/v2/torrents/add": "savepath",
+                          "/api/v2/torrents/setLocation": "location"}.get(endpoint.split("?", 1)[0])
+            if target_key:
+                folder = Path(str((values or {}).get(target_key) or ""))
                 if not folder.is_absolute() or ".." in folder.parts:
-                    raise ValueError("qB add requires an absolute savepath")
+                    raise ValueError(f"qB requires an absolute {target_key}")
                 # The daemon needs the original path, not this process's /proc fd.
                 with PinnedPaths([folder], write=True) as pins:
                     pins.resolve(folder)

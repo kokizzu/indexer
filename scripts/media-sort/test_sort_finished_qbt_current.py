@@ -253,11 +253,15 @@ def replay_planner_mix(batches, manifests, sources, expected):
           f"stream_median_s={statistics.median(timings[True]):.4f} identical=360")
 
 
-def test_qbt_add_requires_pinned_destination():
+def test_qbt_write_requires_pinned_destination():
+    check_pinned_destination("/api/v2/torrents/add", "savepath")
+    check_pinned_destination("/api/v2/torrents/setLocation", "location")
+
+
+def check_pinned_destination(endpoint, key):
     client = MODULE.QbtClient()
-    endpoint = "/api/v2/torrents/add"
     folder = Path("/media/fixture/season")
-    values = {"savepath": str(folder), "autoTMM": "false"}
+    values = {key: str(folder), "autoTMM": "false"}
     with patch.object(MODULE, "PinnedPaths") as guard, patch.object(client, "req") as send:
         pins = guard.return_value.__enter__.return_value
         pins.recheck.side_effect = RuntimeError("mount changed")
@@ -266,7 +270,7 @@ def test_qbt_add_requires_pinned_destination():
         except MODULE.QbtError as exc:
             assert "mount changed" in str(exc)
         else:
-            raise AssertionError("qB add accepted a changed mount")
+            raise AssertionError(f"{endpoint} accepted a changed mount")
         send.assert_not_called()
         pins.recheck.side_effect = None
         pins.recheck.reset_mock()
@@ -1344,7 +1348,7 @@ def main() -> None:
     test_partial_move_samples_exclude_renames_and_preallocation()
     test_previous_as_batch_results_through_full_planner()
     test_mixed_editions_are_not_merge_losers()
-    test_qbt_add_requires_pinned_destination()
+    test_qbt_write_requires_pinned_destination()
     test_reviewed_nested_release_extras()
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
@@ -3773,6 +3777,7 @@ def main() -> None:
     )
     for destination in (
         "/media/kyz/sshglashtor/_iu/Arisaka 2021 [w0]",
+        "/media/kyz/sshhlashtor/_ws2sort/Leonardo S01 2021",
         "/media/kyz/sshglashtor/_wSequels/Spider-Man Trilogy [w0]",
         "/media/kyz/sshglashtor/_w2026/Example 2026 [w0]",
     ):
@@ -3782,6 +3787,7 @@ def main() -> None:
         )
     for destination, expected in (
         ("/media/kyz/sshflashtor/_iu/Arisaka 2021 [w0]", "Indonesian"),
+        ("/media/kyz/sshflashtor/_ws2sort/Leonardo S01 2021", "Western series"),
         ("/media/kyz/sshhlashtor/_wSequels/Spider-Man Trilogy [w0]", "Western movie"),
         ("/media/kyz/sshhlashtor/_w2026/Example 2026 [w0]", "Western movie"),
     ):
@@ -3793,7 +3799,7 @@ def main() -> None:
         except ValueError as exc:
             assert expected in str(exc), (destination, exc)
         else:
-            raise AssertionError(f"unsafe canonical movie destination was accepted: {destination}")
+            raise AssertionError(f"unsafe library destination was accepted: {destination}")
     try:
         MODULE.validate_qbt_destination(
             "/api/v2/torrents/setLocation",

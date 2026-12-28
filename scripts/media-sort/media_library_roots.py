@@ -3,6 +3,7 @@ from pathlib import Path
 import re
 
 WESTERN_SERIES_ROOT = Path('/media/kyz/sshhlashtor/_ws')
+WESTERN_STAGING_ROOT = WESTERN_SERIES_ROOT.parent / '_ws2sort'
 WESTERN_MOVIE_ROOT = Path('/media/kyz/sshglashtor')
 WESTERN_SEQUELS_ROOT = WESTERN_MOVIE_ROOT / '_wSequels'
 EASTERN_SERIES_ROOT = Path('/media/kyz/sshglashtor/_es')
@@ -14,8 +15,9 @@ def validate_destination(value):
     path = Path(value)
     for index, part in enumerate(path.parts):
         current = Path(*path.parts[:index + 1])
-        if part.lower() == '_ws' and Path(*path.parts[:index + 1]) != WESTERN_SERIES_ROOT:
-            raise ValueError('Western series must use ' + str(WESTERN_SERIES_ROOT) + '; refused destination ' + str(path))
+        western = {'_ws': WESTERN_SERIES_ROOT, '_ws2sort': WESTERN_STAGING_ROOT}.get(part.lower())
+        if western and current != western:
+            raise ValueError('Western series must use ' + str(western) + '; refused destination ' + str(path))
         expected={'_es':EASTERN_SERIES_ROOT,'_es2sort':EASTERN_STAGING_ROOT,'_em':EASTERN_MOVIE_ROOT}.get(part.lower())
         if expected and Path(*path.parts[:index + 1])!=expected:
             kind = 'Eastern movie' if part.lower() == '_em' else 'Eastern series'
