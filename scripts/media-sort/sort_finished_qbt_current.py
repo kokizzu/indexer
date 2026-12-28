@@ -5184,6 +5184,37 @@ def read_rows(path: Path) -> list[dict[str, str]]:
     return rows
 
 
+PLAN_SUMMARY_FIELDS = (
+    "hash",
+    "qbt_name",
+    "action",
+    "status",
+    "source",
+    "source_size",
+    "destination_dir",
+    "reason",
+)
+
+
+def summarize_plan(path: Path) -> dict[str, Any]:
+    try:
+        rows = read_rows(path)
+    except FileNotFoundError:
+        rows = []
+    counts: dict[str, int] = {}
+    for row in rows:
+        key = f"{row.get('action') or 'unset'}/{row.get('status') or 'unset'}"
+        counts[key] = counts.get(key, 0) + 1
+    return {
+        "total": len(rows),
+        "counts": dict(sorted(counts.items())),
+        "rows": [
+            {field: str(row.get(field) or "") for field in PLAN_SUMMARY_FIELDS}
+            for row in rows
+        ],
+    }
+
+
 def result_rows_for_hash(path: Path, torrent_hash: str) -> list[dict[str, str]]:
     try:
         rows = read_rows(path)
@@ -7351,6 +7382,9 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[1] == "inspect-plan-summary":
+        print(json.dumps(summarize_plan(PLAN), ensure_ascii=False, indent=2))
+        return 0
     if len(argv) == 2 and argv[1] == "inspect-errors":
         print(json.dumps(failed_result_rows(RESULTS), ensure_ascii=False, indent=2))
         return 0
@@ -7473,7 +7507,7 @@ def main(argv: list[str]) -> int:
         "flatten-mixed-selected",
     }:
         print(
-            "usage: sort_finished_qbt_current.py plan|plan-stream|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|inspect-hash HASH|inspect-path ABSOLUTE_PATH|remove-empty-dir ABSOLUTE_PATH|inspect-title TITLE|inspect-plan HASH|inspect-results HASH|inspect-errors",
+            "usage: sort_finished_qbt_current.py plan|plan-stream|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|inspect-hash HASH|inspect-path ABSOLUTE_PATH|remove-empty-dir ABSOLUTE_PATH|inspect-title TITLE|inspect-plan HASH|inspect-plan-summary|inspect-results HASH|inspect-errors",
             file=sys.stderr,
         )
         return 2

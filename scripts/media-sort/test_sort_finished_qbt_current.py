@@ -1605,6 +1605,23 @@ def main() -> None:
                 patch.object(sys, "stdout", preview), patch.object(MODULE, "QbtClient", side_effect=AssertionError):
             assert MODULE.main(["sorter", "inspect-plan", "A" * 40]) == 0
             assert json.loads(preview.getvalue()) == rows
+            summary_rows = [
+                {"hash": "a" * 40, "qbt_name": "Example ready", "action": "move_remove_qbt",
+                 "status": "ready", "source": "/source/a.mkv", "source_size": "100",
+                 "destination_dir": "/library/Example", "reason": "safe"},
+                {"hash": "b" * 40, "qbt_name": "Example review", "action": "review",
+                 "status": "review", "source": "/source/b.mkv", "source_size": "200",
+                 "destination_dir": "", "reason": "needs evidence"},
+            ]
+            MODULE.write_rows(plan, summary_rows)
+            preview.seek(0)
+            preview.truncate(0)
+            assert MODULE.main(["sorter", "inspect-plan-summary"]) == 0
+            assert json.loads(preview.getvalue()) == {
+                "total": 2,
+                "counts": {"move_remove_qbt/ready": 1, "review/review": 1},
+                "rows": summary_rows,
+            }
         assert MODULE.result_rows_for_hash(results, "a" * 40) == [result_rows[0]]
         assert MODULE.result_rows_for_hash(results, "c" * 40) == []
         failed_rows = [
