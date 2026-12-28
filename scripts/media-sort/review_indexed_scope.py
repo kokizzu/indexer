@@ -722,6 +722,7 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    **sorter.EXACT_WESTERN_TOTALS,
     ("falsememory", 1): 7,  # https://www.bilibili.com/bangumi/media/md23774118
     ("batwheels", 4): 9,  # https://www.hbomax.com/show/452d85bb-bb46-4f16-bc58-26e5391d200d/s4
     ("getjiro", 1): 10,  # https://www.tvmaze.com/shows/77795/get-jiro/episodeguide
@@ -753,7 +754,6 @@ SEASON_TOTALS = {
     ("ijackwright", 2): 6,  # https://www.britbox.com/us/season/I_Jack_Wright_S2_10370808
     ("badmonkey", 1): 10,  # https://www.rottentomatoes.com/tv/bad_monkey/s01
     ("blacklightning", 3): 16,  # https://www.rottentomatoes.com/tv/black_lightning/s03
-    ("boots", 1): 8,  # https://www.rottentomatoes.com/tv/boots/s01
     ("cobrakai", 5): 10,  # https://www.rottentomatoes.com/tv/cobra_kai/s05
     ("criminalrecord", 1): 8,  # https://www.rottentomatoes.com/tv/criminal_record/s01
     ("criminalrecord", 2): 8,  # https://www.rottentomatoes.com/tv/criminal_record/s02
@@ -773,8 +773,6 @@ SEASON_TOTALS = {
     ("bluelights", 2): 6,
     ("bluelights", 3): 6,
     ("bluelights", 4): 6,
-    ("boarders", 2): 6,  # https://www.thebottleyard.com/boarders-returns-with-second-series-made-in-bristol/
-    ("boarders", 3): 6,  # https://www.thebottleyard.com/first-look-boarders-series-three/
     ("belair", 3): 10,  # https://www.peacocktv.com/watch-online/tv/bel-air/5827147521039228112/seasons/3
     ("mastercheftheprofessionals", 19): 21,  # https://www.bbc.co.uk/programmes/m0035mg9
     ("themarvellousminiatureworkshop", 2): 10,  # https://www.bbc.co.uk/programmes/m0033hnv

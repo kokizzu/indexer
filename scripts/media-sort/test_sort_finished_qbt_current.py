@@ -831,6 +831,30 @@ def test_revision_limit_uses_smallest_release():
     assert MODULE.release_version("Show S10E01.mkv") == 1
 
 
+def test_nested_western_gap_uses_audited_total():
+    with tempfile.TemporaryDirectory() as folder:
+        final = Path(folder) / "_ws"
+        staging = final.parent / "_ws2sort"
+        season = staging / "Boots S01 [-3,5-8of_w0]"
+        release = season / "www.UIndex.org - Boots.S01E04.720p.HEVC.x265-MeGusta"
+        release.mkdir(parents=True)
+        source = release / "Boots.S01E04.720p.HEVC.x265-MeGusta.mkv"
+        source.touch()
+        for ep in (1, 2, 3, 5, 6, 7, 8):
+            (season / f"Boots.S01E{ep:02}.mkv").touch()
+        with patch.object(MODULE, "WESTERN_FINAL", final), patch.object(
+            MODULE, "matching_dirs", side_effect=lambda root, *_: [season] if root == staging else [],
+        ):
+            rule = MODULE.rule_for(None, {"name": source.stem}, source)
+            assert MODULE.destination_for(rule, source)[0] == final / "Boots S01 [8Ew0]"
+            with patch.dict(os.environ, {"QBT_DEFER_MARKER_DIRS": json.dumps([str(season)])}):
+                assert MODULE.destination_for(rule, source)[0] == season
+            for name, expected in (("Boarders S02E01", 6), ("Boarders S03E01", 6),
+                                   ("Boarders S01E01", None), ("New Boots S01E04", None)):
+                other = MODULE.rule_for(None, {"name": name}, staging / (name + ".mkv"))
+                assert other.total == expected, other
+
+
 def test_exact_plan_keeps_other_owner_paths():
     with tempfile.TemporaryDirectory() as folder:
         staging = Path(folder) / "_ws2sort"
@@ -1430,6 +1454,7 @@ def main() -> None:
     test_qbt_episode_duplicate_losers_keeps_omake_shorts_separate()
     test_complete_short_judas_titles()
     test_revision_limit_uses_smallest_release()
+    test_nested_western_gap_uses_audited_total()
     test_exact_plan_keeps_other_owner_paths()
     test_hnime_is_held_from_generic_sorter()
     test_qbt_file_manifest_is_cached_and_invalidated_after_rename_or_delete()

@@ -106,6 +106,11 @@ KNOWN_COMPLETED_FILM_ROUTES = (
         ("The Secret of NIMH", "Secret of NIMH"),
     ),
 )
+EXACT_WESTERN_TOTALS = {
+    ("boots", 1): 8,  # https://www.rottentomatoes.com/tv/boots/s01
+    ("boarders", 2): 6,  # https://www.thebottleyard.com/boarders-returns-with-second-series-made-in-bristol/
+    ("boarders", 3): 6,  # https://www.thebottleyard.com/first-look-boarders-series-three/
+}
 KNOWN_WESTERN_SEASON_TOTALS = (
     (("supermanandlois", "supermanlois"), 1, 15),
 )
@@ -2644,6 +2649,7 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
             aliases,
             season,
             episode,
+            total=None if eastern else EXACT_WESTERN_TOTALS.get((norm(title), season)),
         )
     contextual = contextual_staging_rule(info, source, name)
     if contextual is not None:
@@ -3790,7 +3796,8 @@ def delete_cleanup_entries(raw: str, client: QbtClient, *,
     return removed
 
 
-def defer_marker(old: Path, target: Path, *, nested_episode: int | None = None) -> bool:
+def defer_marker(old: Path, target: Path, *, nested_episode: int | None = None,
+                 verified_total: int | None = None) -> bool:
     """Leave reviewed pending integrity paths stable for a single-season append."""
     reviewed = json.loads(os.getenv("QBT_DEFER_MARKER_DIRS", "[]"))
     if not isinstance(reviewed, list) or str(old) not in reviewed:
@@ -3798,6 +3805,8 @@ def defer_marker(old: Path, target: Path, *, nested_episode: int | None = None) 
     if target.parent != old.parent:
         # Flatten the last nested gap without relocating active integrity paths.
         total, watch, suffix = folder_marker_metadata(old.name)
+        if total is None:
+            total = verified_total
         return (
             nested_episode is not None and total is not None and 1 <= nested_episode <= total
             and old.parent == WESTERN_FINAL.parent / "_ws2sort"
@@ -4027,6 +4036,7 @@ def destination_for(
     target = target_root / f"{display} S{rule.season:02d}{year_suffix} {marker}{suffix}"
     if old and not merge_sources and old != target and defer_marker(
         old, target,
+        verified_total=rule.total,
         nested_episode=rule.episode if (
             western_complete and source is not None and source.parent.parent == old
             and not additional_episodes
