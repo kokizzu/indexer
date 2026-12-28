@@ -103,11 +103,16 @@ def qbt_owns_path(
     content = Path(str(info.get("content_path") or ""))
     if not content.is_absolute():
         return False
-    if target.resolve() == content.resolve() or sorter.path_under(content, target):
+    resolved_target = target.resolve()
+    resolved_content = content.resolve()
+    if resolved_content.is_relative_to(resolved_target):
         return True
+    # Only a shared ancestor can own this file through a contained member.
+    if not resolved_target.is_relative_to(resolved_content):
+        return False
     if "files" not in info:
         if qbt_client is None:
-            return sorter.qbt_owns_path(info, target)
+            return True
         info["files"] = qbt_client.files(str(info.get("hash") or ""))
     for item in info["files"]:
         try:

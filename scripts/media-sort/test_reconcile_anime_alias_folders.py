@@ -559,6 +559,20 @@ def main() -> None:
         }
         assert MODULE.qbt_owns_path(exact_qbt, unrelated_episode)
 
+        class ManifestClient:
+            def files(self, torrent_hash):
+                assert torrent_hash == "shared", "disjoint torrent manifest requested"
+                return [{"name": unrelated_episode.name, "priority": 1}]
+
+        client = ManifestClient()
+        disjoint = {"hash": "other", "content_path": str(shared_root)}
+        assert not MODULE.qbt_owns_path(disjoint, unrelated_episode, client)
+        alias = root / "season-link"
+        alias.symlink_to(partial_marker, target_is_directory=True)
+        shared = {"hash": "shared", "content_path": str(alias)}
+        assert MODULE.qbt_owns_path(shared, unrelated_episode, client)
+        assert not MODULE.qbt_owns_path(shared, partial_marker / "other.mkv", client)
+
         restart_root = root / "restart"
         restart_single = restart_root / "_as-new" / "Mahou Shoujo Ikusei Keikaku restart, Magical Girl Raising Project restart S01 2026 [12of_w0]=check"
         restart_single_final_root = restart_root / "_as"
