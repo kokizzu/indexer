@@ -47,6 +47,15 @@ def main() -> None:
         assert revision["cue_count"] == result["cue_count"]
         assert revision["subtitle_bytes"] == result["subtitle_bytes"]
         assert revision["srt_sha256"] != result["srt_sha256"]
+        assert revision["cue_text_sha256"] != result["cue_text_sha256"]
+        shifted = english.replace(b"00:00:", b"00:04:").replace(b"the story", b"the\nstory")
+        moved = MODULE.evidence(media, 10, 2, shifted.replace(b"\n", b"\r\n"))
+        assert moved["srt_sha256"] != result["srt_sha256"]
+        assert moved["cue_text_sha256"] == result["cue_text_sha256"]
+        for malformed in (b"", b"not SRT", english + b"\n\ntrailing text", english.replace(b"story", b"\xff")):
+            assert MODULE.evidence(media, 10, 2, malformed)["cue_text_sha256"] is None
+        numbered = english.replace(b"the story", b"the story\n123")
+        assert MODULE.evidence(media, 10, 2, numbered)["cue_text_sha256"] != result["cue_text_sha256"]
 
         french = (
             "1\n00:00:01,000 --> 00:00:02,000\n"
@@ -88,6 +97,7 @@ def main() -> None:
         assert all("english_signal" not in t for t in tracks)
         assert MODULE.stream_indices("3,7") == [3, 7]
         assert tracks[1]["srt_sha256"] == hashlib.sha256(english).hexdigest()
+        assert tracks[1]["cue_text_sha256"] == moved["cue_text_sha256"]
         assert "story and you" not in str(tracks)
         with patch.object(MODULE.subprocess, "run", return_value=SimpleNamespace(returncode=1, stderr=b"")):
             try:

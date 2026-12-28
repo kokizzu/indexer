@@ -49,6 +49,22 @@ def inspect_embedded_subtitle(
     return evidence(display_path or path, path.stat().st_size, stream_index, result.stdout)
 
 
+def cue_text_digest(text: str) -> str | None:
+    """Ordered SRT cue text only, not evidence of timing, cut or audio equivalence."""
+    if not text.strip() or "\ufffd" in text:
+        return None
+    digest = hashlib.sha256()
+    for block in re.split(r"\n[ \t]*\n+", text.replace("\r\n", "\n").strip()):
+        parts = block.split("\n", 2)
+        if len(parts) != 3 or not parts[0].isdecimal() or not TIMESTAMP.fullmatch(parts[1]):
+            return None
+        body = " ".join(parts[2].split())
+        if not body or TIMESTAMP.search(body):
+            return None
+        digest.update(body.encode("utf-8") + b"\n")
+    return digest.hexdigest()
+
+
 def evidence(path: Path, size: int, stream_index: int, data: bytes):
     text = data.decode("utf-8-sig", errors="replace")
     return {
@@ -58,6 +74,7 @@ def evidence(path: Path, size: int, stream_index: int, data: bytes):
         "subtitle_bytes": len(data),
         # Compare the rendered SRT, not the original styling or video edition.
         "srt_sha256": hashlib.sha256(data).hexdigest(),
+        "cue_text_sha256": cue_text_digest(text),
         "cue_count": len(TIMESTAMP.findall(text)),
         "english_signal": verify_english_srt_text(text),
     }
