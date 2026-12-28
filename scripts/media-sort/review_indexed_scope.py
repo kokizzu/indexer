@@ -47,11 +47,14 @@ def title_keys(title):
 HIGURASHI_GOU = {"higurashinonakukoroni2020", "higurashinonakukoronigou"}
 LOCKDOWN_TITLES = {"lockdownzonelevelx", "kankinkuikilevelx", "監禁区域レベルx"}
 NIGEWAKA_TITLES = {"nigejouzunowakagimi", "theelusivesamurai", "nigewaka"}
+OTHER_WAY_TITLES = frozenset(map(norm, sorter.OTHER_WAY_TITLES))
 
 
 def season_identity(title, season):
     # Use exact names, not the sorter's substring hints: a spin-off can share the prefix.
     aliases = title_keys(title)
+    if aliases & OTHER_WAY_TITLES:
+        aliases.update(OTHER_WAY_TITLES)
     if season == 1 and aliases & LOCKDOWN_TITLES:
         aliases.update(LOCKDOWN_TITLES)
     totals = set()

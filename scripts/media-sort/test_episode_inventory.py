@@ -7,6 +7,14 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_other_way_matches_ascii_release_in_accented_folder(self):
+        scope = Path("90 Day Fiancé: The Other Way S08 2026 [10of_w0]=check")
+        files = [scope / f"90.Day.Fiance.The.Other.Way.S08E{n:02}.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv"
+                 for n in (11, 13)]
+        row = inspect_season(scope, files, [], [], [], 0)
+        self.assertEqual(row.get("owned"), [11, 13], row)
+        self.assertIn(12, row["missing"])
+
     def test_nested_first_season_alias_is_evidence_only(self):
         scope = Path("Recommendations from Iwamoto-Senpai S01 [3-10of_w0]")
         alias = "Iwamoto-senpai no Suisen"
