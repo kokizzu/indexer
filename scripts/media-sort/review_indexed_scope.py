@@ -534,6 +534,7 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("bigbrotherus", 27): 39,  # https://www.paramountplus.com/shows/video/uPSqe5Ujg3Y0edKwMCixG_meHdXgMIT6/
     ("thealtruists", 1): 8,  # https://www.netflix.com/tudum/articles/the-altruists-cast-release-date-news
     ("thegildedage", 4): 8,  # https://press.wbd.com/us/media-release/hbo-releases-official-trailer-season-four-original-drama-series-gilded-age-debuting
     ("lilkev", 2): 10,  # https://www.paramountplus.com/sneak-peak/lil-kev-season-2-everything-you-need-to-know/

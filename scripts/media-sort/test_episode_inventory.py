@@ -24,6 +24,13 @@ class InventoryTest(unittest.TestCase):
                               lambda keys: [stage, final] if "agathaallalong" in keys else [final])
             self.assertIn("overlap", result[1])
 
+    def test_big_brother_us_s27_interior_gap(self):
+        scope = Path("Big Brother US S27 [-35,37-39of39Ew0]=check")
+        files = [scope / f"Big.Brother.US.S27E{n:02}.720p.HEVC.x265-MeGusta.mkv"
+                 for n in range(1, 40) if n != 36]
+        row = inspect_season(scope, files, [], [], [], 0)
+        self.assertEqual((row["known"], row["missing"]), (39, [36]))
+
     def test_western_episode_six_gaps(self):
         for title, season in (("The Altruists", 1), ("The Gilded Age", 4)):
             scope = Path(f"{title} S{season:02} 2026 [-5,7-8of8Ew0]=check")
