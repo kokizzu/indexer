@@ -447,6 +447,27 @@ def test_qbt_duplicate_delete_waits_for_async_removal() -> None:
             MODULE.time.sleep = original_sleep
 
 
+def test_ludwig_special_keeps_regular_coverage() -> None:
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        old = root / "Ludwig S02 [4of_w0]"
+        old.mkdir()
+        for episode in range(1, 5):
+            (old / f"Ludwig.S02E{episode:02}.720p.mkv").touch()
+        special = root / "Ludwig.S02E00.Christmas.Special.2026.720p.HEVC.x265-MeGusta.mkv"
+        special.touch()
+        with patch.object(MODULE, "matching_dirs", return_value=[old]):
+            rule = MODULE.Rule("generic_live_action_episode", "live_action_episode",
+                               root, "Ludwig", ("Ludwig",), 2, 0)
+            target, _, rename_from, _, _ = MODULE.destination_for(rule, special)
+            assert target == old and rename_from is None, target
+            rule = MODULE.Rule("generic_live_action_episode", "live_action_episode",
+                               root, "Ludwig", ("Ludwig",), 2, 5)
+            assert MODULE.destination_for(rule, additional_episodes={0})[0].name == "Ludwig S02 [5of_w0]"
+            with patch.object(MODULE, "episode_set", return_value={0, 1, 2, 3, 4}):
+                assert MODULE.destination_for(rule)[0].name == "Ludwig S02 [5of_w0]"
+
+
 def test_ludwig_untagged_keeper() -> None:
     with tempfile.TemporaryDirectory() as folder:
         paths = [Path(folder) / f"Ludwig.S02E00.Christmas.Special.2026.{p}p.HEVC.x265-MeGusta[EZTVx.to].mkv"
@@ -1182,6 +1203,7 @@ def main() -> None:
     test_qbt_move_detaches_before_cleanup_sidecars()
     test_qbt_duplicate_delete_waits_for_async_removal()
     test_ludwig_untagged_keeper()
+    test_ludwig_special_keeps_regular_coverage()
     test_animal_oddballs_untagged_default()
     test_gift_forced_default_is_not_dialogue()
     test_gift_season_year_not_repeated()

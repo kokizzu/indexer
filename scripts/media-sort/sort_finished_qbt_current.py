@@ -3866,6 +3866,9 @@ def destination_for(
         episode_set(old, rule.season, rule.aliases) if old else set()
     )
     all_eps = existing_eps | {rule.episode} | (additional_episodes or set())
+    # Live-action E00 specials belong with the season but do not extend its regular range.
+    if rule.kind == "live_action_episode" and 0 in all_eps and len(all_eps) > 1:
+        all_eps.discard(0)
     completed_final_duplicate = (
         rule.kind == "anime_episode"
         and old is not None
