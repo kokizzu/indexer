@@ -7,6 +7,28 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_yozakura_complete_second_season_and_seasonless_first(self):
+        scope = Path("Yozakura-san Chi no Daisakusen, Mission Yozakura Family S02 2026 [24of_w0]=check")
+        peer = Path("Mission Yozakura Family, Yozakura-san Chi no Daisakusen [27Ew0]")
+        first = [peer / f"S01E{n:02}-Mission.mkv" for n in range(1, 28)]
+        second = [scope / f"Mission.Yozakura.Family.S02E{n:02}.1080p.mkv" for n in range(1, 25)]
+
+        def inspect():
+            return inspect_season(scope, second, [], [peer], [], 0, video_reader=lambda _: first)
+
+        result = inspect()
+        self.assertEqual(result["state"], "covered")
+        self.assertEqual(result["known"], 24)
+        self.assertEqual(result["owned"], list(range(1, 25)))
+        first.append(peer / "S02E01-Other.mkv")
+        self.assertEqual(inspect()["state"], "overlap")
+        first.pop()
+        second.pop()
+        self.assertEqual(inspect()["state"], "overlap")
+        second.append(scope / "Mission.Yozakura.Family.S02E24.mkv")
+        first.pop()
+        self.assertEqual(inspect()["state"], "overlap")
+
     def test_tokyo_revengers_prior_batch_does_not_fill_fourth_season(self):
         scope = Path("Tokyo Revengers S04 [13of_w0]=check")
         peer = Path("Tokyo Revengers [20-24of_w0]")

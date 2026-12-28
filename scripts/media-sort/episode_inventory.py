@@ -378,6 +378,20 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
     lookup = rows if isinstance(rows, dict) else alias_index(rows, season)
     expand_aliases(aliases, lookup)
     others = season_overlaps(scope, season, aliases | trailing_aliases(scope), folders)
+    # https://www.mission-yozakura-family.com/bddvd/2ndbox02.html
+    # Report only: a fully tagged S01 set is not evidence of an S02 overlap.
+    # Never relax the recovery veto for missing episodes or mixed folders.
+    if (season == 2 and norm(title) == "yozakurasanchinodaisakusenmissionyozakurafamily"
+            and len(others) == 1 and totals <= {24}
+            and all(f.parent == scope and re.search(r"(?i)\bS02E\d{2}\.", f.name) for f in files)
+            and sorted(member_number(f.stem, season, aliases, ranges) or 0 for f in files) == list(range(1, 25))):
+        peer = Path(next(iter(others)))
+        if split_title(peer) == ("Mission Yozakura Family, Yozakura-san Chi no Daisakusen", None):
+            first = video_reader(peer) or []
+            if (all(f.parent == peer for f in first)
+                    and sorted(f.stem.split("-", 1)[0] for f in first) == [f"S01E{n:02}" for n in range(1, 28)]):
+                others.clear()
+                totals = {24}
     if season == 3 and norm(title.split(",")[0]) == "kusuriyanohitorigoto":
         for peer in season_overlaps(scope, 1, aliases, folders):
             path = Path(peer)
