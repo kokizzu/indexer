@@ -461,6 +461,8 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://animecorner.me/db/anime/aoki-denshou-welsh-Shedar
+    (1, 12, {"welshandshedar", "welshshedar", "aokidenshouwelshandshedar", "aokidenshouwelshshedar"}),
     # https://www.tvmaze.com/shows/90249/100-days-of-deception
     (1, 16, {"100daysofdeception", "100daysoflies"}),
     # https://www.tvmaze.com/shows/88082/where-the-mask-ends (30-episode streaming order)

@@ -15,6 +15,17 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_welsh_and_shedar_aliases_share_gap_and_queue_coverage(self):
+        aliases, ranges, totals = recovery.review.season_identity(
+            "Aoki Denshou Welsh and Shedar, Welsh and Shedar", 1)
+        self.assertEqual(totals, {12})
+        rows = [release("Welsh and Shedar S01E08 1080p YT WEB-DL DUAL")]
+        self.assertIsNotNone(select(rows, [], 1, 8, aliases, ranges))
+        for title in ("Welsh & Shedar", "Aoki Denshou Welsh & Shedar"):
+            owner = dict(name=f"[Group] {title} - S01E08 [720p]", hash="b" * 40)
+            self.assertIsNone(select(rows, [owner], 1, 8, aliases, ranges))
+        self.assertFalse(recovery.review.season_identity("Welsh and Shedar", 2)[2])
+
     def test_christmas_markets_dated_episode(self):
         aliases, ranges, totals = recovery.review.season_identity("Europe's Secret Christmas Markets", 1)
         self.assertEqual(totals, {2})
