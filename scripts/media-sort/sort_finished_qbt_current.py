@@ -7154,7 +7154,16 @@ def remove_western_alias_duplicate(client, pins, row, info, source: Path, keeper
     digest = row["hash"]
     size = int(row["source_size"])
     keep_size = int(row["cleanup_size"])
-    if (source.parent != WESTERN_DOWNLOAD_ALIAS or keeper.parent.parent != stage
+    keeper_in_scope = keeper.parent.parent == stage
+    if keeper.parent.parent == ANIME_STAGING:
+        rule = rule_for(None, info, source)
+        keeper_in_scope = bool(
+            rule and rule.kind == "anime_episode" and rule.root == ANIME_STAGING
+            and rule.season and (rule.season, rule.episode) == parse_season_episode(keeper.name)
+            and re.fullmatch(re.escape(rule.display) + rf" S{rule.season:02} \[[-,\d]+of(?:_|\d+E)w\d+\](?:=check)?",
+                             keeper.parent.name)
+        )
+    if (source.parent != WESTERN_DOWNLOAD_ALIAS or not keeper_in_scope
             or not re.fullmatch(r".+\.S\d+E\d+\.(?:.+\.)?1080p\.HEVC\.x265-MeGusta\[EZTVx\.to\]\.mkv", source.name)
             or keeper.name != source.name.replace(".1080p.", ".720p.")
             or not 0 < keep_size < size or row.get("merge_plan") or row.get("merge_sources")

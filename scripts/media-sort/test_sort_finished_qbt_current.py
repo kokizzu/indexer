@@ -915,6 +915,22 @@ def test_western_download_alias_duplicate() -> None:
             assert result["result"] == "deleted_qbt_and_file", result
             assert client.detached and not source.exists() and keeper.read_bytes() == b"keep"
 
+            source = alias / "Miraculous.Tales.Of.Ladybug.and.Cat.Noir.S06E23.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv"
+            source.write_bytes(b"larger")
+            client = Client()
+            with patch.object(MODULE, "ANIME_STAGING", root / "_as-new"):
+                for label in ("Other S06", "Miraculous Tales of Ladybug and Cat Noir S05",
+                              "Miraculous Tales of Ladybug and Cat Noir S06"):
+                    keeper = MODULE.ANIME_STAGING / (label + " [23-23of26Ew0]=check") / source.name.replace("1080p", "720p")
+                    keeper.parent.mkdir(parents=True)
+                    keeper.write_bytes(b"keep")
+                    row.update(source=str(source), cleanup_path=str(keeper))
+                    result = MODULE.apply_rows(client, [row], pins=pins)[0]
+                    if label != "Miraculous Tales of Ladybug and Cat Noir S06":
+                        assert result["result"] == "error" and not client.detached and source.exists()
+                assert result["result"] == "deleted_qbt_and_file", result
+                assert not source.exists() and keeper.read_bytes() == b"keep"
+
 
 def test_qbt_duplicate_delete_waits_for_async_removal() -> None:
     with tempfile.TemporaryDirectory() as temp:
