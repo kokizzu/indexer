@@ -279,6 +279,40 @@ class RecoveryTest(unittest.TestCase):
         self.assertIsNone(select(rows, [dict(name=name, hash="d"*40)], 2, 7, aliases, []))
         self.assertIsNone(select(rows, [], 1, 7, aliases, []))
 
+    def test_batch_year_must_match_staging_year(self):
+        aliases = {"billsincluded"}
+        scope = Path("/library/Bill's Included S01 2026 [6-6of6Ew0]=check")
+        rows = [dict(path="TV/Bills Included 2026 S01E06 The Replacement.mkv", length=800)]
+        keys = recovery.batch_aliases(scope, 1, aliases)
+        self.assertEqual(recovery.batch_priorities(rows, 1, keys, [], {6}), [1])
+        self.assertEqual(aliases, {"billsincluded"})
+        for year in ("2025", ""):
+            other = Path(str(scope).replace("2026", year))
+            with self.assertRaises(ValueError):
+                recovery.batch_priorities(rows, 1, recovery.batch_aliases(other, 1, aliases), [], {6})
+
+    def test_unlabelled_pack_requires_english_on_each_selected_episode(self):
+        from unittest.mock import Mock
+        client = Mock()
+        client.info.return_value = []
+        row = release("Bills Included 2026 S01 1080p WEB-DL HEVC x265 BONE")
+        files = [dict(path=f"Season/Bills.Included.S01E0{ep}.1080p.ENG.mkv", length=800)
+                 for ep in (1, 2, 6)]
+        def preview():
+            client.request.return_value = json.dumps({"infohash_v1": "a"*40, "info": {"files": files}})
+            return recovery.batch_preview(client, row, 1, {"billsincluded"}, [], {1, 2})
+        files[2]["path"] = "Season/Bills.Included.S01E06.mkv"
+        self.assertEqual(preview()["priorities"], [1, 1, 0])
+        for suffix in ("MULTi.mkv", "mkv", "DUAL.mkv"):
+            files[1]["path"] = "English/Bills.Included.S01E02." + suffix
+            with self.assertRaisesRegex(ValueError, "English"):
+                preview()
+        client.info.return_value = [{"hash": "a"*40}]
+        client.request.reset_mock()
+        with self.assertRaises(ValueError):
+            preview()
+        client.request.assert_not_called()
+
     def test_subsplease_batch_hint_requires_matching_members(self):
         from unittest.mock import Mock
         client = Mock()

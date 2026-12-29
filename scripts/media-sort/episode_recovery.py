@@ -237,6 +237,14 @@ def run_followup():
     print(json.dumps({"state": state, "reason": reason}))
 
 
+def batch_aliases(scope, season, aliases):
+    # Some releases move the exact staging year before the season token.
+    label = re.fullmatch(rf"(.+) S{season:02} ((?:19|20)\d\d) ", scope.name.partition("[")[0])
+    if label and review.norm(label[1]) in aliases:
+        return aliases | {review.norm(label[1]) + label[2]}
+    return aliases
+
+
 def batch_priorities(files, season, aliases, ranges, targets):
     priorities = []
     found = set()
@@ -262,15 +270,22 @@ def batch_preview(client, row, season, aliases, ranges, targets, resume=""):
     # English-release hint only. Still check actual subtitle tracks after download.
     group = "[SubsPlease] "
     group_hint = row["fileName"].startswith(group)
+    labelled = group_hint or search.ENGLISH_MARKERS.search(row["fileName"])
     if (search.plugin_error(row["fileName"]) or len(digest) != 40
             or len(parse_qs(urlparse(url).query).get("xt", [])) != 1
-            or int(row["nbSeeders"]) < 1 or not (group_hint or search.ENGLISH_MARKERS.search(row["fileName"]))
+            or int(row["nbSeeders"]) < 1 or (not labelled and UNSAFE.search(row["fileName"]))
             or (resume and resume != digest) or (not resume and client.info(digest))):
         raise ValueError("Expected unowned seeded English batch")
     def checked_priorities(files):
         if group_hint and any(not Path(f["path"]).name.startswith(group) for f in files):
             raise ValueError("Batch release group differs from member names")
-        return batch_priorities(files, season, aliases, ranges, targets)
+        priorities = batch_priorities(files, season, aliases, ranges, targets)
+        # An unlabelled pack needs explicit language evidence on every wanted file.
+        if not labelled:
+            for member, wanted in zip(files, priorities, strict=True):
+                if wanted and not re.search(r"(?i)\beng(?:lish)?(?:[ ._-]?subs?)?\b", Path(member["path"]).stem):
+                    raise ValueError("Selected batch member lacks an explicit English marker")
+        return priorities
 
     if resume:
         files = [dict(path=f["name"], length=f["size"]) for f in client.files(digest)]
@@ -396,6 +411,7 @@ def recover(scope, job, target, approved=None):
             targets = {int(n) for n in os.environ["MEDIA_BATCH_EPISODES"].split(",")}
             if not 0 <= index < len(rows) or target not in targets or not targets <= gaps:
                 raise ValueError("Batch selection must match current gaps")
+            aliases = batch_aliases(scope, season, aliases)
             coverage = review.queue_coverage(queue, season, aliases, ranges, targets, time.time())
             if coverage["state"] != "checked" or coverage["queued"]:
                 raise ValueError("Existing or ambiguous owner")
