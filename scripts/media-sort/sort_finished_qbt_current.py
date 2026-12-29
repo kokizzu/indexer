@@ -5206,7 +5206,6 @@ def build_plan(
                 row["merge_plan"] = "|".join(merge_items)
                 row["merge_count"] = str(merge_count)
                 row["merge_bytes"] = str(merge_bytes)
-                append_cleanup_snapshot(row, merge_losers)
                 if conflicts:
                     row["reason"] = "review required: " + "; ".join(conflicts[:8])
                     rows.append(row)
@@ -5219,6 +5218,7 @@ def build_plan(
                     row["reason"] = "review required: qB manages the selected primary directory"
                     rows.append(row)
                     continue
+                append_cleanup_snapshot(row, merge_losers)
 
             if (
                 not episode_batch
@@ -5961,6 +5961,12 @@ def build_merge_plan(
     primary_dir: Path,
 ) -> tuple[list[str], list[str], int, int, list[Path]]:
     """Plan exact file-level consolidation for duplicate season directories."""
+    # One owned source vetoes the whole merge. Do not scan its siblings or
+    # hash cleanup candidates for a plan that cannot be applied.
+    owned = [f"qB-managed:{folder}" for folder in merge_sources
+             if any(path_under(managed, folder) for managed in managed_paths)]
+    if owned:
+        return [], owned, 0, 0, []
     items: list[str] = []
     conflicts: list[str] = []
     total_bytes = 0
@@ -5987,9 +5993,6 @@ def build_merge_plan(
             duplicate_losers.update(losers)
 
     for source_dir in merge_sources:
-        if any(path_under(managed, source_dir) for managed in managed_paths):
-            conflicts.append(f"qB-managed:{source_dir}")
-            continue
         source_files = iter_library_files(source_dir)
         matching_videos = [
             path for path in source_files

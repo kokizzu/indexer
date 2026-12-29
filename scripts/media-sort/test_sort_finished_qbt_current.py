@@ -4966,6 +4966,11 @@ def main() -> None:
         assert any(item.startswith(f"move=>{correct}=>") for item in items)
         assert not any(item.startswith(f"move=>{duplicate}=>") for item in items)
         assert duplicate_losers == [duplicate]
+        # A sibling qB owner vetoes the entire merge before costly NAS reads.
+        with patch.object(MODULE, "iter_videos", side_effect=AssertionError("scanned blocked merge")):
+            assert MODULE.build_merge_plan([mixed], target, [correct], rule, primary) == (
+                [], [f"qB-managed:{mixed}"], 0, 0, [],
+            )
         _, _, _, _, qbt_managed_losers = MODULE.build_merge_plan(
             [mixed], target, [duplicate], rule, primary,
         )
