@@ -99,7 +99,10 @@ media-sort-subtitle-frames:
 media-sort-subtitle-frames-test:
 	python3 -B scripts/media-sort/test_inspect_subtitle_frames.py
 
-.PHONY: media-sort-subtitle-timing
+.PHONY: media-sort-subtitle-timing media-sort-subtitle-recover-plan media-sort-subtitle-recover-apply
+
+media-sort-subtitle-recover-plan media-sort-subtitle-recover-apply:
+	MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -B scripts/media-sort/subtitle_timing.py $(@:media-sort-subtitle-recover-%=%)
 # Compare MEDIA_SUBTITLE_FILE and MEDIA_AUDIT_FILE at shared video timestamps.
 media-sort-subtitle-timing:
 	python3 -B scripts/media-sort/subtitle_timing.py

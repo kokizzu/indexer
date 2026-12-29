@@ -1,14 +1,18 @@
-"""Read-only picture timing evidence for a subtitle donor and a playable copy."""
+"""Compare episode timing and optionally recover one reviewed English SRT."""
 
 from contextlib import ExitStack
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
+import re
 import statistics
 import subprocess
+import sys
 
-from media_integrity_gate import stat_identity
+from inspect_embedded_subtitle import check_reviewed_track, inspect_tracks
+from media_integrity_gate import inspect_cached_receipt, stat_identity
 from media_mount_guard import PinnedPaths
 from review_indexed_scope import probe_metadata
 
@@ -87,5 +91,65 @@ def inspect(paths):
                              for t, score in zip(timestamps, samples)])
 
 
+def destination(donor, keeper):
+    episode = re.compile(r"^(.+?[. _-]S\d{2}E\d{2,3})(?=\.|$)", re.I)
+    a, b = [episode.match(p.stem) for p in (donor, keeper)]
+    if (donor.parent != keeper.parent or donor.suffix.lower() != ".mkv" or not a or not b
+            or a[1].casefold() != b[1].casefold()):
+        raise ValueError("expected sibling releases of the same episode")
+    for p in keeper.parent.iterdir():
+        if (p.name.casefold().startswith(keeper.stem.casefold() + ".")
+                and p.suffix.lower() in {".srt", ".ass", ".ssa", ".vtt", ".sub", ".sup", ".mks"}):
+            raise ValueError("subtitle already present")
+    return keeper.with_suffix(".eng.srt")
+
+
+def publish(path, data, digest):
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("subtitle bytes changed")
+    with path.open("xb") as out:
+        out.write(data)
+        out.flush()
+        os.fsync(out.fileno())
+    if path.read_bytes() != data:
+        raise ValueError("subtitle verification failed; preserve for review")
+
+
+def recover(paths, timing, review, apply):
+    donor, keeper = paths
+    if not timing["sampled_alignment"] or abs(timing["keeper_delay_ms"]) > 40:
+        raise ValueError("subtitle timing requires manual review")
+    with PinnedPaths(paths, write=apply) as pins:
+        source, target = map(pins.resolve, paths)
+        dest = destination(source, target)
+        receipt = inspect_cached_receipt(keeper)
+        if receipt["full_decode"] != "pass" or receipt["subtitle_streams"] != []:
+            raise ValueError("expected a verified keeper with no embedded subtitles")
+        rendered = {}
+        track, = inspect_tracks(source, [review[0]], pass_fds=tuple(pins.fds.values()),
+                                display_path=donor, rendered=rendered)
+        check_reviewed_track(review, track, float(receipt["duration"]))
+        plan = dict(timing=timing, track=track, keeper_sha256=receipt["sha256"],
+                    destination=str(keeper.with_name(dest.name)))
+        token = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
+        pins.recheck()
+        for key, path in zip(("donor", "keeper"), paths):
+            if timing[key] != stat_identity(path, pins.resolve(path).lstat()):
+                raise ValueError("episode changed since timing check")
+        if apply:
+            if os.environ.get("MEDIA_SUBTITLE_TOKEN") != token:
+                raise ValueError("reviewed plan missing or changed")
+            publish(destination(source, target), rendered[review[0]], review[1])
+            pins.recheck()
+        return dict(plan, token=token, installed=apply)
+
+
 if __name__ == "__main__":
-    print(json.dumps(inspect([Path(os.environ[key]) for key in ("MEDIA_SUBTITLE_FILE", "MEDIA_AUDIT_FILE")])))
+    paths = [Path(os.environ[key]) for key in ("MEDIA_SUBTITLE_FILE", "MEDIA_AUDIT_FILE")]
+    result = inspect(paths)
+    if sys.argv[1:]:
+        if sys.argv[1:] not in (["plan"], ["apply"]):
+            raise ValueError("expected plan or apply")
+        review = [int(os.environ["MEDIA_SUBTITLE_STREAM"]), os.environ["MEDIA_SUBTITLE_SHA256"]]
+        result = recover(paths, result, review, sys.argv[1] == "apply")
+    print(json.dumps(result))

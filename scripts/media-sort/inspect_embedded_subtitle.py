@@ -111,12 +111,17 @@ def stream_indices(value: str) -> list[int]:
     return indices
 
 
-def inspect_tracks(path: Path, indices: list[int], *, pass_fds: tuple[int, ...], display_path: Path):
+def inspect_tracks(path: Path, indices: list[int], *, pass_fds: tuple[int, ...], display_path: Path,
+                   rendered: dict[int, bytes] | None = None):
     if path.is_symlink() or not path.is_absolute() or not path.is_file():
         raise ValueError("expected an absolute regular file")
     before = path.stat()
     limit = 2 * 1024 * 1024
-    command = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-i", str(path)]
+    command = ["ffmpeg", "-v", "error", "-xerror", "-nostdin"]
+    if rendered is not None:
+        # A donor may have damaged audio. Only read its selected text stream.
+        command.extend(["-protocol_whitelist", "file", "-an", "-probesize", "32768", "-analyzeduration", "1"])
+    command.extend(["-i", str(path)])
     # Independent anonymous outputs avoid pipe backpressure and sidecars.
     with ExitStack() as stack:
         outputs = {}
@@ -139,6 +144,8 @@ def inspect_tracks(path: Path, indices: list[int], *, pass_fds: tuple[int, ...],
             if len(data) >= limit:
                 raise ValueError(f"subtitle {index} reached extraction limit")
             track = evidence(display_path, before.st_size, index, data)
+            if rendered is not None:
+                rendered[index] = data
             # The single-stream common-word test also matches other languages.
             # Report a ranking hint only, never an automatic edition decision.
             track.pop("english_signal")
