@@ -99,8 +99,14 @@ media-sort-subtitle-frames:
 media-sort-subtitle-frames-test:
 	python3 -B scripts/media-sort/test_inspect_subtitle_frames.py
 
+.PHONY: media-sort-subtitle-timing
+# Compare MEDIA_SUBTITLE_FILE and MEDIA_AUDIT_FILE at shared video timestamps.
+media-sort-subtitle-timing:
+	python3 -B scripts/media-sort/subtitle_timing.py
+
 media-sort-subtitle-test:
 	python3 -B scripts/media-sort/test_inspect_embedded_subtitle.py
+	python3 -B scripts/media-sort/test_subtitle_timing.py
 
 media-sort-sorter-test: media-sort-integrity-gate-test
 	python3 -B scripts/media-sort/test_sort_finished_qbt_current.py
