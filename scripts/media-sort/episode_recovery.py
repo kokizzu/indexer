@@ -291,6 +291,14 @@ def batch_preview(client, row, season, aliases, ranges, targets, resume=""):
         files = [dict(path=f["name"], length=f["size"]) for f in client.files(digest)]
         priorities = checked_priorities(files)
         return dict(hash=digest, files=files, priorities=priorities, resume=True)
+    files = fetch_members(client, url, digest)
+    priorities = checked_priorities(files)
+    if any(len(Path(f["path"]).parts) != 2 for f in files):
+        raise ValueError("Only flat season batches are supported")
+    return dict(hash=digest, files=files, priorities=priorities)
+
+
+def fetch_members(client, url, digest):
     deadline = time.monotonic() + 45
     while True:
         data = json.loads(client.request("POST", "/api/v2/torrents/fetchMetadata", {"source": url}))
@@ -301,11 +309,36 @@ def batch_preview(client, row, season, aliases, ranges, targets, resume=""):
         if time.monotonic() >= deadline:
             raise ValueError("Metadata not available yet; no transfer added")
         time.sleep(3)
-    files = data["info"]["files"]
-    priorities = checked_priorities(files)
-    if any(len(Path(f["path"]).parts) != 2 for f in files):
-        raise ValueError("Only flat season batches are supported")
-    return dict(hash=digest, files=files, priorities=priorities)
+    return data["info"]["files"]
+
+
+def inspect_manifest(job, index):
+    """Read names and sizes only. Never infer episode identity or return a selection."""
+    rows = saved_results(job)
+    if not 0 <= index < len(rows):
+        raise ValueError("Expected an existing search result")
+    row = rows[index]
+    url = row["fileUrl"]
+    digest = search._magnet_info_hash(url)
+    if (len(digest) != 40 or len(parse_qs(urlparse(url).query).get("xt", [])) != 1
+            or int(row["nbSeeders"]) < 1 or UNSAFE.search(row["fileName"])
+            or search.plugin_error(row["fileName"])):
+        raise ValueError("Expected a seeded season magnet")
+    client = sorter.QbtClient()
+    if client.info(digest):
+        raise ValueError("Already owned; use the existing qB manifest")
+    files = fetch_members(client, url, digest)
+    if not isinstance(files, list) or not 1 <= len(files) <= 500:
+        raise ValueError("Expected a bounded season manifest")
+    members = []
+    for f in files:
+        name = f["path"]
+        path = Path(name)
+        if (path.is_absolute() or ".." in path.parts or not name.isprintable()
+                or path.suffix.lower() not in sorter.VIDEO_EXTENSIONS or int(f["length"]) <= 0):
+            raise ValueError("Unsafe or non-video member; no transfer added")
+        members.append(dict(path=name, length=int(f["length"])))
+    return dict(search=job, index=index, hash=digest, files=members)
 
 
 def verify_batch_selection(batch, actual):
@@ -382,13 +415,17 @@ def duplicate_evidence(scope, peer, pins):
     return evidence
 
 
-def recover(scope, job, target, approved=None):
-    if scope.parent not in (sorter.ANIME_STAGING, sorter.EASTERN_STAGING, sorter.ws_root_for(None)):
-        raise ValueError("Expected an existing staging season")
+def saved_results(job):
     path = search.STATE_DIR / f"{job}.json"
     if path.is_symlink() or not 0 <= time.time() - path.stat().st_mtime <= 3600:
         raise ValueError("Refresh stale search evidence")
-    rows = json.loads(path.read_text())["results"]
+    return json.loads(path.read_text())["results"]
+
+
+def recover(scope, job, target, approved=None):
+    if scope.parent not in (sorter.ANIME_STAGING, sorter.EASTERN_STAGING, sorter.ws_root_for(None)):
+        raise ValueError("Expected an existing staging season")
+    rows = saved_results(job)
     result = dict(scope=str(scope), search=job, episode=target)
     # qB keeps fetched metadata in the API session used to request it.
     batch_client = sorter.QbtClient() if "MEDIA_BATCH_INDEX" in os.environ else None
@@ -562,6 +599,8 @@ def detach_batch(client, scope, digest, pins, approved=None):
 
 
 def main(mode):
+    if mode == "manifest":
+        return inspect_manifest(int(os.environ["QBT_SEARCH_ID"]), int(os.environ["MEDIA_BATCH_INDEX"]))
     if mode in ("detach-plan", "detach-apply"):
         scope = Path(os.environ["MEDIA_REVIEW_SCOPE"])
         if scope.parent not in (sorter.ANIME_STAGING, sorter.EASTERN_STAGING, sorter.ws_root_for(None)):

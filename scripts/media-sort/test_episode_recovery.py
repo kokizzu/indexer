@@ -17,6 +17,35 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_manifest_inspection_never_submits_mixed_order_pack(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(recovery.search, "STATE_DIR", Path(tmp)), \
+                patch.dict(recovery.os.environ, QBT_SEARCH_ID="42", MEDIA_BATCH_INDEX="0"), \
+                patch.object(recovery.sorter, "QbtClient") as factory:
+            client = factory.return_value
+            client.info.return_value = []
+            row = release("Miraculous S06 1080p")
+            (Path(tmp) / "42.json").write_text(json.dumps({"results": [row]}))
+            files = [{"path": "S06/06 - Climatiqueen.mkv", "length": 110},
+                     {"path": "S06/22 - Lady Chaos.mkv", "length": 90}]
+            def respond():
+                client.request.return_value = json.dumps({"infohash_v1": "a"*40, "info": {"files": files}})
+            respond()
+            result = recovery.main("manifest")
+            self.assertEqual(result["files"], files)
+            self.assertNotIn("selection", result)
+            client.request.assert_called_once_with("POST", "/api/v2/torrents/fetchMetadata",
+                                                   {"source": row["fileUrl"]})
+            client.request.return_value = json.dumps({"infohash_v1": "b"*40})
+            with self.assertRaisesRegex(ValueError, "hash mismatch"):
+                recovery.main("manifest")
+            files[1]["path"] = "S06/setup.zip"
+            respond()
+            with self.assertRaisesRegex(ValueError, "non-video"):
+                recovery.main("manifest")
+            client.info.return_value = [{"hash": "a"*40}]
+            with self.assertRaisesRegex(ValueError, "owned"):
+                recovery.main("manifest")
+
     def test_lockdown_bilingual_singles_and_existing_owner(self):
         aliases = recovery.review.LOCKDOWN_TITLES
         prefix = "[FckDubs] Lockdown Zone: Level X ( Kankin Kuiki Level X ) - "
