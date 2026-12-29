@@ -24,15 +24,29 @@ func TestDirectVideoFirstArrival(t *testing.T) {
 	parent := model.FileEntry{Path: scope, IsDir: 1}
 	video := model.FileEntry{Path: scope + "/[EMBER] Ninja Kamui - 09.mkv", Size: 384237973, Fingerprint: "abc"}
 	scan := []model.FileEntry{parent, video}
-	if !firstAnimeArrival(scope, nil, scan, video) {
+	if !firstStagingArrival(scope, nil, scan, video) {
 		t.Fatal("single reviewed arrival rejected")
 	}
-	if firstAnimeArrival(scope, scan[1:], scan, video) {
+	if firstStagingArrival(scope, scan[1:], scan, video) {
 		t.Fatal("orphaned index accepted")
 	}
 	for _, bad := range [][]model.FileEntry{nil, {video}, {parent, video, video}, {parent, parent}, {video, video}} {
-		if firstAnimeArrival(scope, nil, bad, video) {
+		if firstStagingArrival(scope, nil, bad, video) {
 			t.Fatal("ambiguous scan accepted")
+		}
+	}
+}
+
+func TestDirectVideoWesternArrival(t *testing.T) {
+	for _, root := range []string{"_ws2sort", "_ws", "Downloads"} {
+		scope := "/library/" + root + "/Head Girl S01 [5-5of_w0]"
+		video := model.FileEntry{Path: scope + "/Head.Girl.S01E05.720p.HEVC.x265-MeGusta[EZTVx.to].mkv", Size: 135322594, Fingerprint: "abc"}
+		scan := []model.FileEntry{{Path: scope, IsDir: 1}, video}
+		if firstStagingArrival(scope, nil, scan, video) != (root == "_ws2sort") {
+			t.Fatalf("unexpected first arrival decision for %s", scope)
+		}
+		if firstStagingArrival(scope, scan[1:], scan, video) || firstStagingArrival(scope, nil, append(scan, video), video) {
+			t.Fatalf("accepted incomplete index or extra member for %s", scope)
 		}
 	}
 }
