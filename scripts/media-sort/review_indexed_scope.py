@@ -820,6 +820,7 @@ INSTALLMENT_ALIASES = (
 
 SEASON_TOTALS = {
     **sorter.EXACT_WESTERN_TOTALS,
+    ("the1percentclub", 4): 15,  # https://www.tvmaze.com/seasons/180438/the-1-club-season-4/episodeguide
     ("presidentcurtis", 1): sorter.PRESIDENT_CURTIS_S01_TOTAL,
     ("falsememory", 1): 7,  # https://www.bilibili.com/bangumi/media/md23774118
     ("batwheels", 4): 9,  # https://www.hbomax.com/show/452d85bb-bb46-4f16-bc58-26e5391d200d/s4

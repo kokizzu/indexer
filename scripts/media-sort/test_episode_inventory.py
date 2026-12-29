@@ -416,6 +416,7 @@ class InventoryTest(unittest.TestCase):
         row = inspect_season(scope, files, queue, [], [], 0)
         self.assertEqual(row["state"], "candidate")
         self.assertEqual(row["missing"], [1, 3, 4, 5, 6, 10, 12])
+        self.assertEqual(row["known"], 15)
         queue.append({"name": "The 1 Percent Club S04E01"})
         self.assertEqual(inspect_season(scope, files, queue, [], [], 0)["queued"], [1])
         queue.append({"name": "The 1 Percent Club AU S04E04 + UK S04E04"})
