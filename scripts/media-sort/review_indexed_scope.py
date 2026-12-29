@@ -1,6 +1,7 @@
 """Check a single indexed title without decoding, mutating files or adding torrents."""
 from collections import defaultdict
 from contextlib import redirect_stdout
+import hashlib
 from io import StringIO
 import json
 import math
@@ -969,7 +970,33 @@ def video_packet_end(file):
     return end
 
 
-def edition_probe(original, *, video_timing=False):
+def av_payload_hashes(file, streams):
+    """Hash encoded packets only, not timestamps, codec headers or subtitle tracks."""
+    tracks = [(s["index"], s["codec_type"][0]) for s in streams
+              if s.get("codec_type") in ("video", "audio")]
+    if not tracks or len({index for index, _ in tracks}) != len(tracks):
+        raise ValueError("Missing or ambiguous media tracks")
+    maps = [arg for index, _ in tracks for arg in ("-map", f"0:{index}")]
+    with file.open("rb") as stream:
+        fd = stream.fileno()
+        result = subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+             "-i", f"/proc/self/fd/{fd}", *maps, "-c", "copy", "-f", "streamhash",
+             "-hash", "sha256", "pipe:1"],
+            pass_fds=(fd,), capture_output=True, check=True, timeout=180, text=True)
+    rows = result.stdout.splitlines()
+    if result.stderr or len(rows) != len(tracks):
+        raise ValueError("Incomplete media payload hashes")
+    hashes = {}
+    for position, (index, kind) in enumerate(tracks):
+        match = re.fullmatch(rf"{position},{kind},SHA256=([0-9a-f]{{64}})", rows[position])
+        if not match or match[1] == hashlib.sha256(b"").hexdigest():
+            raise ValueError("Invalid or empty media payload")
+        hashes[str(index)] = match[1]
+    return hashes
+
+
+def edition_probe(original, *, video_timing=False, payloads=False):
     """Collect comparison evidence only; never issue a playback or cut verdict."""
     if not original.is_absolute() or ".." in original.parts:
         raise ValueError("Expected absolute media file")
@@ -977,12 +1004,15 @@ def edition_probe(original, *, video_timing=False):
         file = pins.resolve(original)
         if file.resolve(strict=True) != original or not file.is_file():
             raise ValueError("Expected regular media file without aliases")
-        if video_timing:
+        if video_timing or payloads:
             before = file.stat()
         metadata, cached = probe_metadata(original, file)
         timing = {}
         if video_timing:
             timing["video_packet_end"] = video_packet_end(file)
+        if payloads:
+            timing["av_payload_sha256"] = av_payload_hashes(file, metadata["streams"])
+        if video_timing or payloads:
             if gate.stat_identity(original, before) != gate.stat_identity(original, file.stat()):
                 raise ValueError("File changed during packet inspection")
         pins.recheck()
@@ -1070,6 +1100,7 @@ def run_followup(on_gaps=None):
 if __name__ == "__main__":
     if sys.argv[1:] == ["edition-probe"]:
         print(json.dumps(edition_probe(Path(os.environ["MEDIA_AUDIT_FILE"]),
-                                       video_timing=os.getenv("MEDIA_VIDEO_TIMING") == "1")))
+                                       video_timing=os.getenv("MEDIA_VIDEO_TIMING") == "1",
+                                       payloads=os.getenv("MEDIA_AV_PAYLOADS") == "1")))
     else:
         run_followup()

@@ -7,6 +7,33 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_payload_evidence_requires_all_tracks_and_unchanged_file(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(review, "PinnedPaths") as pins:
+            video = Path(temp).resolve() / "Blue Box S02E04.mkv"
+            video.touch()
+            pins.return_value.__enter__.return_value.resolve.return_value = video
+            streams = [{"index": i, "codec_type": kind}
+                       for i, kind in enumerate(("video", "audio", "subtitle", "audio"))]
+            with patch.object(review, "cached_probe", return_value={"streams": streams}), \
+                    patch.object(review.subprocess, "run") as run:
+                run.return_value.stderr = ""
+                rows = [f"{i},{kind},SHA256={'abc'[i] * 64}\n" for i, kind in enumerate("vaa")]
+                run.return_value.stdout = "".join(rows)
+                result = review.edition_probe(video, payloads=True)
+                self.assertEqual(result["av_payload_sha256"], {"0": "a"*64, "1": "b"*64, "3": "c"*64})
+                cmd = run.call_args.args[0]
+                self.assertEqual(cmd[cmd.index("-c") + 1], "copy")
+                self.assertEqual([cmd[i+1] for i, opt in enumerate(cmd) if opt == "-map"],
+                                 ["0:0", "0:1", "0:3"])
+                for bad in (rows[:2], rows[::-1], rows + rows, ["invalid"]):
+                    run.return_value.stdout = "".join(bad)
+                    with self.assertRaises(ValueError):
+                        review.edition_probe(video, payloads=True)
+                run.return_value.stdout = "".join(rows)
+                run.side_effect = lambda *a, **kw: (video.write_bytes(b"changed"), run.return_value)[1]
+                with self.assertRaisesRegex(ValueError, "changed"):
+                    review.edition_probe(video, payloads=True)
+
     def test_airing_gap_recovery_does_not_infer_final_count(self):
         title = "90 Day Fiancé: The Other Way S08 2026 [10of_w0]=check"
         def check(numbers, queued=()):
