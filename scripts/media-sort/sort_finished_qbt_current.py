@@ -581,7 +581,17 @@ def parse_season_episode(name: str) -> tuple[int, int] | None:
     return None
 
 
+# Exact dual-audio payloads whose numbering differs from the torrent name.
+WELSH_SHEDAR_PAYLOADS = {
+    "WELSH _ SHEDAR _ Ep. 8 _ Kitty Broth": 8,
+    "WELSH _ SHEDAR _ Ep. 9 _ Applesauce": 9,
+}
+
+
 def parse_compact_episode(name: str, aliases: Iterable[str], season: int | None = None) -> int | None:
+    if season == 1 and name.startswith("WELSH _ SHEDAR _ Ep. "):
+        if any(norm(alias) == "welshshedar" for alias in aliases):
+            return WELSH_SHEDAR_PAYLOADS.get(Path(name).stem)
     match = re.search(r"\s-\s0*(\d{1,4})(?:v\d+)?(?=\s*(?:\(|\[|$))", name, flags=re.IGNORECASE)
     if not match:
         return None

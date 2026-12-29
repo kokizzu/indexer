@@ -210,10 +210,8 @@ def check_segment_order(title, season, files, totals):
 def member_number(stem, season, aliases, ranges):
     # These dual-audio releases use different numbering in the torrent and payload.
     if season == 1 and "welshshedar" in aliases:
-        payload = {"WELSH _ SHEDAR _ Ep. 8 _ Kitty Broth": 8,
-                   "WELSH _ SHEDAR _ Ep. 9 _ Applesauce": 9}
-        if stem in payload:
-            return payload[stem]
+        if stem in sorter.WELSH_SHEDAR_PAYLOADS:
+            return sorter.WELSH_SHEDAR_PAYLOADS[stem]
     stem = re.sub(r"^\[[^]]+\]\s*", "", stem)
     # A collision suffix identifies a copy, not an additional episode.
     stem = re.sub(r"(?i)(?<=\])\.dup-[0-9a-f]{12}$", "", stem)

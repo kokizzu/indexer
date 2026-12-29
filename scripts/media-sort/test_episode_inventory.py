@@ -613,6 +613,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(inspect_season(folder, [special], [], [], [], 0)["state"], "identity-review")
 
     def test_welsh_shedar_mixed_payload_names(self):
+        import sort_finished_qbt_current as sorter
         folder = Path("Aoki Denshou Welsh and Shedar, Welsh and Shedar S01 2026 [7of_w0]")
         files = [folder / f"Welsh.and.Shedar.S01E{n:02}.1080p.AMZN.mkv" for n in (*range(1, 8), 10)]
         files.extend(folder / name for name in (
@@ -622,6 +623,11 @@ class InventoryTest(unittest.TestCase):
         ))
         row = inspect_season(folder, files, [], [], [], 0)
         self.assertEqual(row.get("missing"), [12], row)
+        with patch.object(sorter, "iter_videos", return_value=files):
+            for ep in (8, 9):
+                self.assertEqual(sorter.episode_files(folder, 1, ep, ["Welsh & Shedar"]), [files[ep]])
+                self.assertFalse(sorter.episode_files(folder, 2, ep, ["Welsh & Shedar"]))
+                self.assertFalse(sorter.episode_files(folder, 1, ep, ["Other"]))
         for extra in ("WELSH _ SHEDAR _ Ep. 12 _ Trailer", "WELSH _ SHEDAR _ Ep. 8-9 _ Both"):
             self.assertIsNone(member_number(extra, 1, {"welshshedar"}, []))
         for season, aliases in ((2, {"welshshedar"}), (1, {"other"})):
