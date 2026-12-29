@@ -1837,6 +1837,30 @@ def test_miraculous_megusta_is_animation_in_western_staging():
     assert not mismatch or mismatch.key != rule.key
 
 
+def test_miraculous_s06_mixed_orders_keep_separate_stories():
+    title = "Miraculous Tales Of Ladybug and Cat Noir S06E16 720p HEVC x265-MeGusta"
+    source = Path("Downloads/_ws2sort") / (title.replace(" ", ".") + ".mkv")
+    rule = MODULE.rule_for(None, {"name": title}, source)
+    folder = MODULE.ANIME_STAGING / (rule.display + " S06 [1-1,3-4,6-7,9-14,17,20-26of26Ew0]=check")
+    def matches(root, *args, **kwargs):
+        return [folder] if root == folder.parent else []
+    with patch.object(MODULE, "matching_dirs", side_effect=matches), patch.object(
+        MODULE, "episode_set", return_value={1, 16, 23}
+    ), patch.object(MODULE, "library_video_count", return_value=26):
+        result = MODULE.destination_for(rule, source)
+        assert result == (folder, folder, None, {1, 16, 23}, []), result
+        assert MODULE.destination_for(rule, source, additional_episodes={15, 18}) == result
+    assert not MODULE.same_story_release(source, folder / "Miraculous.S06E16.Vampigami-TBK.mkv")
+    assert MODULE.same_story_release(source, source.with_name(source.name.replace("720p", "1080p")))
+    stale = dict(MODULE.row_base({"hash": "a"*40, "name": title}, source),
+                 status="apply", action="delete_qbt_duplicate", delete_files="true")
+    client = Mock()
+    with patch.object(MODULE, "review_holds", return_value={}):
+        result = MODULE.apply_rows(client, [stale])[0]
+    assert "story" in result["detail"], result
+    client.delete.assert_not_called()
+
+
 def test_short_cartoon_title_finds_existing_western_staging():
     title = "Kiff S02E01 Kiff Has to Sneeze 1080p HULU WEB-DL"
     hints = MODULE.library_title_hints([{"name": title}, {"name": "AOTU WORLD REBORN S01E07"}])
@@ -2416,6 +2440,7 @@ def main() -> None:
     test_high_korea_eastern_staging()
     test_husband_2026_eastern_routing_avoids_parallel_season()
     test_miraculous_megusta_is_animation_in_western_staging()
+    test_miraculous_s06_mixed_orders_keep_separate_stories()
     test_short_cartoon_title_finds_existing_western_staging()
     label = "AOTU World Reborn, AOTU Shijie Reborn"
     for title in ("AOTU WORLD REBORN", "Aotu Shijie Reborn", label):

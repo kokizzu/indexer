@@ -3821,6 +3821,18 @@ def plan_qbt_batch_keepers(
     return keepers, sorted(existing_losers, key=lambda path: str(path).casefold()), qbt_losers
 
 
+def mixed_story_order(rule: Rule) -> bool:
+    # MeGusta S06E15/E18 match TBK E08/E23; numbers cannot prove duplicates.
+    return rule.key == "miraculous" and rule.season == 6
+
+
+def same_story_release(source: Path, other: Path) -> bool:
+    # Restrict automatic comparisons to resolution variants of the same release.
+    def key(path: Path) -> str:
+        return re.sub(r"(?<=\.)(720|1080)p(?=\.)", "resolution", path.name.casefold())
+    return group_of(source.name) == "MeGusta" and key(source) == key(other)
+
+
 def qbt_episode_duplicate_losers(
     candidates: list[tuple[dict[str, Any], Path]], client: QbtClient | None = None
 ) -> dict[str, Path]:
@@ -3842,6 +3854,7 @@ def qbt_episode_duplicate_losers(
         rule = rule_for(client, info, source)
         if (
             rule is None
+            or mixed_story_order(rule)
             or rule.kind not in {"anime_episode", "live_action_episode"}
             or rule.season is None
             or rule.episode is None
@@ -4485,6 +4498,11 @@ def destination_for(
     existing_eps = all_existing_eps or (
         episode_set(old, rule.season, rule.aliases) if old else set()
     )
+    if mixed_story_order(rule):
+        if merge_sources:
+            raise ValueError("verify story identities before merging mixed episode orders")
+        if old:
+            return old, old, None, existing_eps, []
     all_eps = existing_eps | {rule.episode} | (additional_episodes or set())
     # Live-action E00 specials belong with the season but do not extend its regular range.
     if rule.kind == "live_action_episode" and 0 in all_eps and len(all_eps) > 1:
@@ -5115,6 +5133,8 @@ def build_plan(
             if (
                 multi_video_episode
             ):
+                if mixed_story_order(rule):
+                    raise ValueError("verify story identities before merging a mixed-order batch")
                 provisional = qbt_batch_manifest(client, info, destination_dir)
                 episode_values = [
                     episode_key_for_rule(Path(str(member["name"])), rule)
@@ -5417,6 +5437,8 @@ def build_plan(
                     )
                     if path != source
                 ]
+                if mixed_story_order(rule):
+                    existing = [path for path in existing if same_story_release(source, path)]
                 source_group = group_of(source.name)
                 winner, winner_path, losers = choose_episode_keeper(
                     source_group,
@@ -7275,6 +7297,18 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
             hold = review_holds().get(torrent_hash.lower())
             if hold:
                 raise ValueError("review required: " + hold)
+            if source and source.name.lower().startswith("miraculous"):
+                rule = rule_for(client, {"name": source.stem}, source)
+                same_release = (
+                    row.get("action") == "delete_qbt_duplicate"
+                    and same_story_release(source, Path(row.get("cleanup_path", "")))
+                )
+                if rule and mixed_story_order(rule) and (
+                    not same_release and (row.get("action") != "move_remove_qbt" or row.get("cleanup_path"))
+                    or row.get("rename_from") or row.get("merge_sources") or row.get("merge_plan")
+                    or row.get("cleanup_extras") not in (None, "", "[]")
+                ):
+                    raise ValueError("review required: mixed episode orders need story verification")
             mount_paths = row_media_paths([row])
             if MEDIA_MOUNT_PREFLIGHT_ACTIVE and mount_paths:
                 preflight_media_paths(mount_paths, True)
