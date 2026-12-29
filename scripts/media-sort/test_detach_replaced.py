@@ -1,11 +1,32 @@
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from detach_replaced import detach, validate_pair
 
 
 class ReplacedTests(unittest.TestCase):
+    def test_retirement_is_exact_and_requires_idle_files(self):
+        from detach_replaced import retire
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp, patch("detach_replaced.consumers", return_value=[]) as owners:
+            paths = [Path(tmp) / name for name in ("bad.mkv", "good.avi", "good.eng.srt")]
+            for path in paths:
+                path.write_bytes(b"fixture")
+            check = Mock()
+            token = retire(paths, paths[0], {"files": list(map(str, paths))}, check)
+            with self.assertRaises(ValueError):
+                retire(paths, paths[0], {"changed": True}, check, token)
+            owners.return_value = ["outstanding claim"]
+            with self.assertRaises(ValueError):
+                retire(paths, paths[0], {"files": list(map(str, paths))}, check, token)
+            owners.return_value = []
+            with paths[0].open("rb"), self.assertRaises(ValueError):
+                retire(paths, paths[0], {"files": list(map(str, paths))}, check, token)
+            self.assertTrue(all(path.exists() for path in paths))
+            retire(paths, paths[0], {"files": list(map(str, paths))}, check, token)
+            self.assertEqual([path.exists() for path in paths], [False, True, True])
+
     def test_only_same_episode_with_audio_failure_and_aligned_pass(self):
         source = Path("/stage/Series.S08E12.720p.mkv")
         keeper = Path("/stage/Series.S08E12.XviD.avi")
