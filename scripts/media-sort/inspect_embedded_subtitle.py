@@ -148,6 +148,28 @@ def inspect_tracks(path: Path, indices: list[int], *, pass_fds: tuple[int, ...],
         return tracks
 
 
+def check_reviewed_track(review: list, track: dict, duration: float) -> None:
+    # The explicit SRT digest is the approval. Language hints alone cannot approve a track.
+    if (review != [track["stream_index"], track["srt_sha256"]] or not track["cue_text_sha256"]
+            or track["cue_count"] < 100 or not 0 < duration
+            or not duration * 0.8 <= track["last_cue_start_s"] <= duration + 5
+            or track["english_word_ratio"] < 0.25 or len(track["thirds"]) != 3
+            or any(part["english_pairs"] < 5 for part in track["thirds"])):
+        raise ValueError("reviewed English track changed or lacks full dialogue coverage")
+
+
+def reviewed_english(path: Path, review: list, probe: dict) -> dict:
+    if (not isinstance(review, list) or len(review) != 2 or type(review[0]) is not int
+            or review[0] < 0 or not re.fullmatch("[0-9a-f]{64}", str(review[1]))):
+        raise ValueError("expected [subtitle stream index, reviewed SRT SHA256]")
+    with PinnedPaths([path]) as pinned:
+        track, = inspect_tracks(pinned.resolve(path), [review[0]],
+                                pass_fds=tuple(pinned.fds.values()), display_path=path)
+        pinned.recheck()
+    check_reviewed_track(review, track, float(probe["format"]["duration"]))
+    return track
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("media", type=Path)

@@ -15,6 +15,20 @@ import inspect_embedded_subtitle as MODULE
 
 
 def main() -> None:
+    track = dict(srt_sha256="b" * 64, cue_text_sha256="c" * 64, stream_index=2,
+                 thirds=[{"english_pairs": n} for n in (18, 14, 17)], cue_count=316,
+                 last_cue_start_s=1451, english_word_ratio=0.43)
+    review = [2, "b" * 64]
+    MODULE.check_reviewed_track(review, track, 1460)
+    for changed in (dict(stream_index=3), dict(srt_sha256="a" * 64), dict(cue_text_sha256=None),
+                    dict(english_word_ratio=0.02), dict(last_cue_start_s=78),
+                    dict(thirds=[{"english_pairs": n} for n in (18, 0, 0)])):
+        try:
+            MODULE.check_reviewed_track(review, {**track, **changed}, 1460)
+        except ValueError:
+            continue
+        raise AssertionError(changed)
+
     with tempfile.TemporaryDirectory() as temp:
         media = Path(temp) / "sample.mkv"
         media.write_bytes(b"media fixture")

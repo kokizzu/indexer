@@ -704,6 +704,10 @@ def current_marker_matches(plan: dict[str, Any], pinned: PinnedPaths | None = No
 def verify_marker() -> None:
     plan = json.loads(MARKER_PLAN.read_text(encoding="utf-8"))
     current_marker_matches(plan)
+    reviews = json.loads(os.environ.get("MEDIA_SORT_MARKER_EN_TRACKS", "{}"))
+    if not isinstance(reviews, dict):
+        raise ValueError("expected reviewed English tracks keyed by keeper SHA256")
+    softsubs = {}
     receipts_db = Path(os.environ.get("MEDIA_INTEGRITY_ROOT", "state/media-sort/full_decode"))
     if not receipts_db.is_absolute():
         receipts_db = REPO / receipts_db
@@ -748,6 +752,11 @@ def verify_marker() -> None:
             subs = [stream for stream in receipt["probe"].get("streams", []) if stream.get("codec_type") == "subtitle"]
             english = [stream for stream in subs if str(stream.get("tags", {}).get("language", "")).lower() in {"eng", "en"}
                        or "english" in str(stream.get("tags", {}).get("title", "")).lower()]
+            if not english and digest in reviews:
+                from inspect_embedded_subtitle import reviewed_english
+                track = reviewed_english(focus_path, reviews.pop(digest), receipt["probe"])
+                softsubs[keeper["path"]] = {"sha256": digest, **track}
+                english = [track]
             if not english:
                 if not plan.get("allow_missing_english_subtitles"):
                     if hardsub_sample is None or release_label(focus_path) != hardsub_sample["release_label"]:
@@ -782,6 +791,9 @@ def verify_marker() -> None:
                 raise ValueError(f"qB ownership appeared during marker verification: {path}")
             verified_extras[extra["path"]] = digest
             print(f"MARKER EXTRA VERIFIED\t{path}\t{extra['size']} bytes", flush=True)
+    if reviews:
+        raise ValueError("unmatched English track approvals")
+    plan["verified_softsubs"] = softsubs
     plan["verified_keepers"] = verified
     plan["verified_hardsubs"] = verified_hardsubs
     plan["verified_extras"] = verified_extras
@@ -806,6 +818,9 @@ def apply_marker() -> None:
     verified_hardsubs = plan.get("verified_hardsubs", {})
     if any(verified.get(path) != receipt.get("sha256") for path, receipt in verified_hardsubs.items()):
         raise ValueError("hard-sub verification receipt changed")
+    for path, track in plan.get("verified_softsubs", {}).items():
+        if path not in verified or verified[path] != track["sha256"] or path != track["path"]:
+            raise ValueError("soft-sub verification receipt changed")
     if plan.get("missing_english_subtitles") and not sorter.re.search(
         r"(?:^|=)raw(?:=|$)", Path(plan["destination"]).name, flags=sorter.re.I
     ):
