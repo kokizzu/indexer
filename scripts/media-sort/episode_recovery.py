@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
+import subprocess
 import sys
 import time
 from urllib.parse import parse_qs, urlparse

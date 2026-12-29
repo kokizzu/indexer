@@ -17,6 +17,18 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_followup_guard_failure_is_deferred(self):
+        output = io.StringIO()
+        job = {"Scope": "/unmounted/title", "Lane": "english-subtitles"}
+        with patch.dict(recovery.os.environ, MEDIA_REVIEW_STDIN="1"), \
+                patch("sys.stdin", io.StringIO(json.dumps(job))), \
+                patch.object(recovery.review, "review", side_effect=RuntimeError("offline")), \
+                redirect_stdout(output):
+            recovery.run_followup()
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["state"], "deferred")
+        self.assertIn("mount", result["reason"])
+
     def test_archive_owner_needs_review_unless_episode_has_another_owner(self):
         name = "Smartypants S03E15 Change Your Expectations 1080p HEVC x265-MeGusta"
         archive = dict(name=name, hash="a" * 40, progress=1, content_path="/in/movie.ZIP")
