@@ -171,6 +171,14 @@ MEDIA_SORT_MARKER_HARDSUB_SAMPLE_PATH ?=
 MEDIA_SORT_MARKER_HARDSUB_SAMPLE_SECONDS ?=
 MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_PATH ?=
 MEDIA_SORT_ALIAS_HARDSUB_SAMPLE_SECONDS ?=
+.PHONY: media-sort-split-season-plan media-sort-split-season-test
+# Complete disjoint seasons only; reuse anime-alias-verify/apply with the same private state.
+media-sort-split-season-plan:
+	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -B scripts/media-sort/split_season.py
+
+media-sort-split-season-test:
+	python3 -B scripts/media-sort/test_split_season.py
+
 media-sort-anime-alias-plan:
 	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py plan
 
