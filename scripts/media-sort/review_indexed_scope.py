@@ -882,6 +882,9 @@ NAMED_TOTALS = {
 }
 
 
+KNOWN_COVERAGE = "Local numbering covers known season total "
+
+
 def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_folders, *,
              on_gaps=None, duplicate_peer=None):
     season = re.findall(r"(?i)\bS(\d{1,3})\b", title)
@@ -963,7 +966,7 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
     if not total and not known:
         return "review", "Contiguous so far; authoritative total unknown"
     if known:
-        return "completed", f"Local numbering covers known season total {known}"
+        return "completed", f"{KNOWN_COVERAGE}{known}"
     return "completed", "Local numbering covers recorded total; not a release-count verification"
 
 
@@ -1101,8 +1104,8 @@ def subtitles(scope, files):
     return "completed", "Embedded English tracks detected on all videos"
 
 
-def image_only_screens(path, device):
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+def image_only_screens(path, device, *, parent_fd=None):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
     try:
         if os.fstat(fd).st_dev != device:
             return False
@@ -1111,6 +1114,31 @@ def image_only_screens(path, device):
                        and Path(entry.name).suffix.lower() in {".jpg", ".jpeg", ".png"}
                        and entry.stat(follow_symlinks=False).st_dev == device
                        for entry in entries)
+    finally:
+        os.close(fd)
+
+
+NESTED_REVIEW = "Nested or non-regular content; check scope"
+
+
+def flattened_extras(wrapper, stems, device):
+    stem = re.sub(r"^www\.UIndex\.org +- +", "", wrapper.name)
+    if stem not in stems:
+        return False
+    fd = os.open(wrapper, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if os.fstat(fd).st_dev != device:
+            return False
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                if entry.stat(follow_symlinks=False).st_dev != device:
+                    return False
+                if entry.name == stem + ".nfo" and entry.is_file(follow_symlinks=False):
+                    continue
+                if (entry.name != "Screens" or not entry.is_dir(follow_symlinks=False)
+                        or not image_only_screens(entry.name, device, parent_fd=fd)):
+                    return False
+        return True
     finally:
         os.close(fd)
 
@@ -1128,11 +1156,15 @@ def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None)
             return "review", "Unexpected scope alias"
         before = path.stat()
         files = []
+        wrappers = []
         skipped_extras = False
         screens = None
         for item in path.iterdir():
             if item.is_symlink() or item.stat().st_dev != before.st_dev:
-                return "review", "Nested or non-regular content; check scope"
+                return "review", NESTED_REVIEW
+            if item.is_dir() and item.name.startswith("www.UIndex.org "):
+                wrappers.append(item)
+                continue
             if lane == "english-subtitles" and item.name == "Screens" and item.is_dir():
                 if not image_only_screens(item, before.st_dev):
                     return "review", "Unexpected content in Screens"
@@ -1142,13 +1174,21 @@ def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None)
                 skipped_extras = True
                 continue
             if not item.is_file():
-                return "review", "Nested or non-regular content; check scope"
+                return "review", NESTED_REVIEW
             if item.suffix.lower() in {".mkv", ".mp4", ".avi", ".m4v", ".webm", ".mov", ".ts", ".wmv"}:
                 files.append(item)
         if not files:
             return "review", "No recognized videos; preserve existing inventory"
         files.sort()
-        if lane == "episode-coverage":
+        stems = {file.stem for file in files}
+        if any(not flattened_extras(w, stems, before.st_dev) for w in wrappers):
+            return "review", NESTED_REVIEW
+        if lane == "episode-coverage" and wrappers:
+            # A flattened batch may confirm coverage, but must not initiate recovery.
+            result = episodes(scope.name, files, scope=scope, duplicate_peer=duplicate_peer)
+            if result[0] != "completed" or not result[1].startswith(KNOWN_COVERAGE):
+                return "review", NESTED_REVIEW
+        elif lane == "episode-coverage":
             result = episodes(scope.name, files, queue_reader or live_queue, scope,
                               on_gaps=on_gaps, duplicate_peer=duplicate_peer)
         elif lane == "english-subtitles":
@@ -1160,6 +1200,8 @@ def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None)
                 result = "review", f"Main videos ({len(files)}): {result[1]}; Extras not checked"
         else:
             raise ValueError("Unknown lane")
+        if any(not flattened_extras(w, stems, before.st_dev) for w in wrappers):
+            return "review", NESTED_REVIEW
         pins.recheck()
         if gate.stat_identity(scope, before) != gate.stat_identity(scope, path.stat()):
             raise ValueError("Directory changed during check")
@@ -1179,7 +1221,7 @@ def refresh_gap(database, scope, token=None):
         recovery = re.fullmatch(
             r"Episode recovery: Unqueued: \d+(?:,\d+)*; qB: none; stalled 7d: none; "
             r"No safe fresh cached source for E\d+(?:,E\d+)*", old)
-        if not recovery and not old.startswith("Unqueued: "):
+        if not recovery and old != NESTED_REVIEW and not old.startswith("Unqueued: "):
             raise ValueError("No eligible gap review")
         with PinnedPaths([scope], write=token is not None) as pins:
             path = pins.resolve(scope)
@@ -1190,6 +1232,8 @@ def refresh_gap(database, scope, token=None):
             if before != gate.stat_identity(scope, path.stat()):
                 raise ValueError("Scope changed during review")
             eligible = state == "completed" if recovery else state == "review" and reason.startswith("Unqueued: ")
+            if old == NESTED_REVIEW:
+                eligible = state == "completed" and reason.startswith(KNOWN_COVERAGE)
             if not eligible or reason == old:
                 if token is not None:
                     raise ValueError("No changed, unambiguous gap report")

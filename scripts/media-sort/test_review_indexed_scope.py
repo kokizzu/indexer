@@ -8,6 +8,43 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_boots_flattened_wrapper_refresh_requires_complete_known_season(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
+            scope = Path(tmp).resolve() / "Boots S01 [-3,5-8of_w0]"
+            stem = "Boots.S01E04.720p.HEVC.x265-MeGusta"
+            wrapper = scope / ("www.UIndex.org    -    " + stem)
+            screens = wrapper / "Screens"
+            screens.mkdir(parents=True)
+            (screens / "screen0001.png").touch()
+            (wrapper / (stem + ".nfo")).touch()
+            for n in range(1, 9):
+                (scope / (stem.replace("E04", f"E{n:02}") + ".mkv")).touch()
+            pins.return_value.__enter__.return_value.resolve.return_value = scope
+            self.enterContext(patch.object(review.sorter, "load_library_index", return_value=True))
+            self.enterContext(patch.object(review.sorter, "indexed_children", side_effect=lambda root:
+                              [{"path": str(scope), "is_dir": 1}] if root == review.sorter.WESTERN_FINAL else []))
+            db = scope.parent / "progress.sqlite"
+            with sqlite3.connect(db) as conn:
+                conn.executescript((Path(__file__).resolve().parents[2] / "mediaops/schema.sql").read_text())
+                conn.execute("INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES "
+                             "(?,'episode-coverage','review','Nested or non-regular content; check scope','old')",
+                             (str(scope),))
+            plan = review.refresh_gap(db, scope)
+            self.assertEqual(plan["state"], "completed")
+            (screens / "hidden.mkv").touch()
+            with self.assertRaises(ValueError):
+                review.refresh_gap(db, scope, plan["token"])
+            (screens / "hidden.mkv").unlink()
+            (wrapper / "extra.jpg").symlink_to(scope)
+            self.assertNotIn("token", review.refresh_gap(db, scope))
+            (wrapper / "extra.jpg").unlink()
+            (scope / (stem.replace("E04", "E05") + ".mkv")).unlink()
+            self.assertEqual(review.review(scope, "episode-coverage", queue_reader=self.fail,
+                                           on_gaps=self.fail)[0], "review")
+            self.assertNotIn("token", review.refresh_gap(db, scope))
+            (scope / (stem.replace("E04", "E05") + ".mkv")).touch()
+            self.assertTrue(review.refresh_gap(db, scope, plan["token"])["applied"])
+
     def test_gift_dated_episodes_and_queue_owner(self):
         title = "Gift, Gipeuteu S01 2026 [1-1,4,8of12Ew0]"
         files = [Path(f"Gift.2026.S01E{ep:02}.720p.HEVC.x265-MeGusta[EZTVx.to].mkv")
