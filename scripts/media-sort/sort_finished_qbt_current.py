@@ -1329,6 +1329,24 @@ def qbt_batch_manifest(
     return manifest
 
 
+LADIES_SPECIALS = "Ladies versus Butlers! Specials [6Ew0]=unc"
+
+
+def reviewed_specials_wrapper(members: list[dict[str, Any]], target: Path) -> bool:
+    if len(members) != 6 or target.name != LADIES_SPECIALS or target.exists() or target.is_symlink():
+        return False
+    inner = Path(members[0]["source"]).parent
+    root = inner.parent
+    if (inner.name != "Specials" or inner.is_symlink() or root.is_symlink()
+            or not root.name.startswith("Ladies versus Butlers! [Season 1 + Specials + Extras] [Uncensored]")
+            or set(root.iterdir()) != {inner}):
+        return False
+    expected = {inner / f"[DiabloTripleA] Ladies versus Butlers! - S00SP{i:02d}.mkv" for i in range(1, 7)}
+    return (set(inner.iterdir()) == expected == {Path(m["source"]) for m in members}
+            and all(not p.is_symlink() and p.is_file() for p in expected)
+            and all(m["name"] == str(Path(m["source"]).relative_to(root.parent)) for m in members))
+
+
 def plain_batch_wrapper(members: list[dict[str, Any]], target: Path) -> bool:
     """One release folder, only selected regular videos, into a new season."""
     if not members or target.exists() or target.is_symlink():
@@ -5040,6 +5058,21 @@ def build_plan(
             continue
         try:
             rule = rule_for(client, info, source)
+            if (source.parent.name == "Specials" and source.parent.parent.parent == ANIME_STAGING
+                    and source.name.startswith("[DiabloTripleA] Ladies versus Butlers! - S00SP")):
+                target = ANIME_FINAL / LADIES_SPECIALS
+                manifest = qbt_batch_manifest(client, info, target)
+                if (not reviewed_specials_wrapper(manifest, target)
+                        or any(path_under(p, source.parent.parent) or path_under(p, target)
+                               for p in row_managed_paths)):
+                    raise ValueError("Specials selection or ownership needs review")
+                for member in manifest:
+                    member["flat_destination"] = str(target / Path(member["name"]).name)
+                row.update(action="move_remove_qbt", status="apply", destination_dir=str(target),
+                           destination=str(target / source.name), batch_members=json.dumps(manifest),
+                           reason="Selected S00SP01-06 only; keep separate from main season")
+                rows.append(row)
+                continue
             if rule is None:
                 row["reason"] = "completed torrent title is outside the current safe routing map"
                 rows.append(row)
@@ -6422,7 +6455,8 @@ def apply_qbt_batch_move(
     if actual != expected:
         raise ValueError("qB batch member layout changed since the plan")
     flatten = any("flat_destination" in member for member in planned)
-    if flatten and (not plain_batch_wrapper(current, destination_dir) or any(
+    specials = flatten and reviewed_specials_wrapper(current, destination_dir)
+    if flatten and (not (specials or plain_batch_wrapper(current, destination_dir)) or any(
         member.get("flat_destination") != str(destination_dir / Path(member["name"]).name)
         for member in planned
     )):
@@ -6503,7 +6537,8 @@ def apply_qbt_batch_move(
     if flatten:
         keepers = [dict(item, origin="qbt", path=item["destination"]) for item in receipts]
         with PinnedPaths([destination_dir], write=True) as pins:
-            flatten_mixed_qbt_keepers(client, destination_dir, keepers, torrent_hash, pins=pins)
+            flatten_mixed_qbt_keepers(client, destination_dir, keepers, torrent_hash, pins=pins,
+                                      nested_specials=specials)
             pins.recheck()
         for receipt, keeper in zip(receipts, keepers):
             receipt["destination"] = keeper["path"]
@@ -6513,7 +6548,7 @@ def apply_qbt_batch_move(
 
 def flatten_mixed_qbt_keepers(
     client: QbtClient, destination_dir: Path, receipts: list[dict[str, Any]], torrent_hash: str,
-    *, pins: PinnedPaths | None = None,
+    *, pins: PinnedPaths | None = None, nested_specials: bool = False,
 ) -> int:
     """Flatten retained qB episode files after qB has relinquished the batch."""
     if qbt_has_hash(client, torrent_hash):
@@ -6527,8 +6562,11 @@ def flatten_mixed_qbt_keepers(
         relative = current.relative_to(destination_dir)
         if len(relative.parts) == 1:
             continue
-        if len(relative.parts) != 2:
+        if len(relative.parts) != (3 if nested_specials else 2) or ".." in relative.parts:
             raise ValueError(f"mixed qB keeper has an unexpected nested path: {current}")
+        if nested_specials and (current.parent.name != "Specials" or current.parent.parent.is_symlink()
+                                or set(current.parent.parent.iterdir()) != {current.parent} or not pins):
+            raise ValueError("Unexpected outer specials wrapper")
         grouped.setdefault(current.parent, []).append(receipt)
 
     for wrapper, members in grouped.items():
@@ -6566,7 +6604,7 @@ def flatten_mixed_qbt_keepers(
         relative = current.relative_to(destination_dir)
         if len(relative.parts) == 1:
             continue
-        if len(relative.parts) != 2:
+        if len(relative.parts) != (3 if nested_specials else 2):
             raise ValueError(f"mixed qB keeper has an unexpected nested path: {current}")
         wrapper = current.parent
         target = destination_dir / current.name
@@ -6611,7 +6649,11 @@ def flatten_mixed_qbt_keepers(
         if wrapper.exists() and not any(wrapper.iterdir()):
             if pins:
                 pins.recheck()
-                (pins.resolve(destination_dir) / wrapper.name).rmdir()
+                empty = pins.resolve(destination_dir) / relative.parent
+                empty.rmdir()
+                if nested_specials:
+                    pins.recheck()
+                    empty.parent.rmdir()
             else:
                 wrapper.rmdir()
         receipt["path"] = str(target)

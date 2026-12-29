@@ -4676,6 +4676,43 @@ def main() -> None:
         assert not MODULE.plain_batch_wrapper(manifest, target)
         extra.unlink()
         assert MODULE.plain_batch_wrapper(manifest, target)
+        release = "Ladies versus Butlers! [Season 1 + Specials + Extras] [Uncensored] [Dual Audio-EngSubs]"
+        specials = save / release / "Specials"
+        specials.mkdir(parents=True)
+        selected = []
+        for i in range(1, 7):
+            sp = specials / f"[DiabloTripleA] Ladies versus Butlers! - S00SP{i:02d}.mkv"
+            sp.write_bytes(bytes([i]))
+            selected.append(dict(name=str(sp.relative_to(save)), source=str(sp), size=1))
+        sp_target = base / "Ladies versus Butlers! Specials [6Ew0]=unc"
+        assert MODULE.reviewed_specials_wrapper(selected, sp_target)
+        assert not MODULE.reviewed_specials_wrapper(selected[:-1], sp_target)
+        assert not MODULE.reviewed_specials_wrapper(selected, target)
+        sp_target.mkdir()
+        assert not MODULE.reviewed_specials_wrapper(selected, sp_target)
+        (specials.parent / "Extras").mkdir()
+        sp_target.rmdir()
+        assert not MODULE.reviewed_specials_wrapper(selected, sp_target)
+        (specials.parent / "Extras").rmdir()
+        sp_target.mkdir()
+        specials.parent.rename(sp_target / release)
+
+        class Detached:
+            def info(self, *args):
+                return []
+
+        class LocalPins:
+            def resolve(self, path):
+                return path
+
+            def recheck(self):
+                pass
+
+        keepers = [dict(origin="qbt", path=str(sp_target / m["name"]), size=1) for m in selected]
+        assert MODULE.flatten_mixed_qbt_keepers(
+            Detached(), sp_target, keepers, "specials", pins=LocalPins(), nested_specials=True,
+        ) == 6
+        assert set(sp_target.iterdir()) == {sp_target / Path(m["name"]).name for m in selected}
         for member in manifest:
             member["flat_destination"] = str(target / Path(member["name"]).name)
 
