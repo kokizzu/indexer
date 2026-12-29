@@ -1828,6 +1828,12 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
     lower = name.lower()
     parsed = parse_season_episode(name)
 
+    # The Judas continuation is labelled Special only in the torrent title.
+    if (re.fullmatch(r"\[Judas\] Wonder Egg Priority - S01E13 \(Special\)(?: \[.*\])?", name, re.I)
+            and source.stem.casefold() == "[judas] wonder egg priority - s01e13"):
+        return Rule("wonder_egg_special", "anime_movie", ANIME_FINAL,
+                    "Wonder Egg Priority Special 2021", ("Wonder Egg Priority Special",), year=2021)
+
     known_film = known_completed_film_rule(name, source)
     if known_film is not None:
         return known_film
@@ -4206,6 +4212,16 @@ def destination_for(
         "anime_movie_existing", "western_movie_existing", "eastern_movie_existing",
     }:
         return rule.root, rule.root, None, set(), []
+
+    if rule.key == "wonder_egg_special":
+        target = rule.root / f"{rule.display} [1Ew0]"
+        for root in (ANIME_FINAL, ANIME_STAGING):
+            for folder in matching_dirs(root, rule.aliases, None):
+                if source is None or folder != source.parent:
+                    raise ValueError(f"existing Wonder Egg Priority special: {folder}")
+        if target.exists():
+            raise ValueError(f"occupied special destination: {target}")
+        return target, target, None, set(), []
 
     if rule.kind == "anime_movie":
         auxiliary_scope = (

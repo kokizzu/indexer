@@ -276,6 +276,42 @@ def test_kanata_batch_stays_in_existing_incomplete_season() -> None:
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
 
 
+def test_wonder_egg_special_is_not_an_extra_regular_episode():
+    with tempfile.TemporaryDirectory() as root:
+        final, staging = Path(root) / "_as", Path(root) / "_as-new"
+        name = "Wonder Egg Priority Special 2021 [1Ew0]"
+        regular = final / "Wonder Egg Priority S01 2021 [12Ew0]"
+        regular.mkdir(parents=True)
+        for ep in range(1, 13):
+            (regular / f"[Judas] Wonder Egg Priority - S01E{ep:02}.mkv").write_bytes(b"regular")
+        source = staging / name / "[Judas] Wonder Egg Priority - S01E13.mkv"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"special")
+        info = dict(name="[Judas] Wonder Egg Priority - S01E13 (Special) [1080p][HEVC x265 10bit][Eng-Subs]",
+                    hash="a"*40, progress=1, amount_left=0, size=7,
+                    content_path=str(source), save_path=str(source.parent))
+
+        class Client:
+            def files(self, digest):
+                return [dict(name=source.name, size=7, priority=1, progress=1)]
+
+        with patch.object(MODULE, "ANIME_FINAL", final), patch.object(MODULE, "ANIME_STAGING", staging), \
+                patch.object(MODULE, "manual_alias_rows", return_value=[]), \
+                patch.object(MODULE, "verify_media_integrity", MODULE.sha256_file), \
+                patch.object(MODULE, "english_subtitle_status", return_value=True):
+            def plan():
+                row, = MODULE.build_plan(Client(), infos_override=[info], managed_paths_by_hash_override={},
+                                         source_by_hash_override={info["hash"]: source}, library_index_ready=True)
+                return row
+
+            row = plan()
+            assert row["status"] == "apply" and row["action"] == "move_remove_qbt", row
+            assert row["destination"] == str(final / name / source.name), row
+            assert not row["rename_from"] and not row.get("cleanup_path"), row
+            (final / "Wonder Egg Priority Special [1EwX]").mkdir()
+            assert plan()["status"] != "apply"
+
+
 def test_black_clover_s02_finale_stays_in_existing_final_season() -> None:
     assert MODULE.global_anime_season_total("Black Clover S02E13", 2) == 13
     episode = MODULE.global_anime_episode("[SubsPlease] Black Clover - 183 (480p).mkv")
@@ -2328,6 +2364,7 @@ def main() -> None:
     test_ludwig_special_keeps_regular_coverage()
     test_animal_oddballs_untagged_default()
     test_gift_forced_default_is_not_dialogue()
+    test_wonder_egg_special_is_not_an_extra_regular_episode()
     test_gift_season_year_not_repeated()
     test_ace_finale_cross_group()
     test_dandivine_batch_uses_existing_title()
