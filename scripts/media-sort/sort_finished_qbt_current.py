@@ -112,7 +112,12 @@ KNOWN_COMPLETED_FILM_ROUTES = (
 # https://thetvdb.com/series/president-curtis/seasons/official/1
 PRESIDENT_CURTIS_S01_TOTAL = 10
 
+# https://fremantle.com/news/5-locks-in-fremantles-wentworth-beyond-bars
+BEYOND_BARS_TITLES = ("Wentworth Prison Beyond Bars", "Wentworth Halfway Home", "Wentworth Beyond Bars")
+BEYOND_BARS_KEYS = frozenset(title.lower().replace(" ", "") for title in BEYOND_BARS_TITLES)
 EXACT_WESTERN_TOTALS = {
+    # https://www.tvguide.co.uk/schedule/81a9542e-d764-5d8e-a986-246fb5907613/wentworth-prison-beyond-bars
+    **{(key, 1): 6 for key in BEYOND_BARS_KEYS},
     ("90dayfiance", 8): 19,  # https://www.justwatch.com/us/tv-show/90-day-fiance/season-8
     ("annapigeon", 1): 10,  # https://pressroom.versantmedia.com/usa/shows/anna-pigeon/press-releases/usa-networks-new-original-drama-series-anna-pigeon-premiere
     ("boots", 1): 8,  # https://www.rottentomatoes.com/tv/boots/s01
@@ -2807,6 +2812,8 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
         if nested_gap:
             title = pack[1]
         aliases = OTHER_WAY_TITLES if not eastern and norm(title) in OTHER_WAY_KEYS else (title,)
+        if not eastern and season == 1 and norm(title) in BEYOND_BARS_KEYS:
+            aliases = BEYOND_BARS_TITLES
         return Rule(
             "nested_western_gap" if nested_gap else "generic_live_action_episode",
             "live_action_episode",

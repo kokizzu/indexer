@@ -7,6 +7,29 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_wentworth_spinoff_release_window_and_alias_ownership(self):
+        import sort_finished_qbt_current as sorter
+        root = sorter.ws_root_for(None)
+        scope = root / "Wentworth Prison Beyond Bars S01 [3of_w0]"
+        files = [scope / f"Wentworth.Prison.Beyond.Bars.S01E{n:02}.mkv" for n in range(1, 4)]
+        now = 1798588800  # 2026-12-30 UTC
+        row = inspect_season(scope, files, [], [scope], [], now)
+        self.assertEqual((row["known"], row["missing"], row.get("release_review")), (6, [4], [5, 6]))
+        name = "Wentworth.Halfway.Home.S01E04.720p.mkv"
+        queue = [dict(name=name, progress=1)]
+        row = inspect_season(scope, files, queue, [scope], [], now)
+        self.assertEqual((row["queued"], row["missing"]), ([4], []))
+        rule = sorter.rule_for(None, {"name": name}, root / name)
+        self.assertIn("Wentworth Prison Beyond Bars", rule.aliases)
+        self.assertEqual(rule.total, 6)
+        with patch("review_indexed_scope.time.time", return_value=now):
+            calls = []
+            episodes(scope.name, files, lambda: [], on_gaps=lambda *a, **kw: calls.append(a[-1]))
+            self.assertEqual(calls, [{4}])
+        row = inspect_season(scope, files, [], [scope], [], now + 14 * 86400)
+        self.assertEqual(row["missing"], [4, 5, 6])
+        self.assertNotIn(("wentworth", 1), sorter.EXACT_WESTERN_TOTALS)
+
     def test_korean_dramas_in_western_staging_with_single_releases(self):
         import sort_finished_qbt_current as sorter
         root = sorter.ws_root_for(None)

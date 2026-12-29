@@ -56,6 +56,16 @@ ORIGINAL_FIANCE_TITLES = frozenset({"90dayfiance", "90dayfiancé"})
 AIRED_THROUGH = {(title, 8): 13 for title in OTHER_WAY_TITLES}
 
 
+def scheduled_holds(aliases, season, now):
+    # https://rewindclan.com/show/wentworth-halfway-home-2026
+    # Only allow recovery after the Australian release day, never infer ownership.
+    if season == 1 and aliases & sorter.BEYOND_BARS_KEYS:
+        today = time.strftime("%Y-%m-%d", time.gmtime(now))
+        return {ep for ep, day in ((4, "2026-12-28"), (5, "2027-01-04"), (6, "2027-01-11"))
+                if today <= day}
+    return set()
+
+
 def season_identity(title, season):
     # Use exact names, not the sorter's substring hints: a spin-off can share the prefix.
     aliases = title_keys(title)
@@ -602,6 +612,7 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    (1, 6, sorter.BEYOND_BARS_KEYS),
     *((1, total, set(map(norm, names))) for names, total in sorter.KOREAN_DRAMAS_2026),
     # Peacock counts Aftersun E28 and the reunion E36 in S08.
     # https://www.peacocktv.com/watch-online/tv/love-island-usa/7128307173688504112
@@ -941,13 +952,15 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
             return "review", f"Missing local episodes {gaps}; verify season aliases before qB recovery"
         if queue_reader is not None:
             queue = queue_reader()
-            coverage = queue_coverage(queue, number, aliases, ranges, set(gaps), time.time())
+            now = time.time()
+            coverage = queue_coverage(queue, number, aliases, ranges, set(gaps), now)
             if coverage["state"] == "queue-review":
                 return "review", "qB batch or numbering ambiguous; verify manifest before gap recovery"
             queued = coverage["queued"]
             hint = ""
             outstanding = (set(gaps) - queued) | coverage["stalled"]
-            eligible = outstanding - releases
+            scheduled = outstanding & scheduled_holds(aliases, number, now)
+            eligible = outstanding - releases - scheduled
             if not known:
                 aired = AIRED_THROUGH.get((norm(prefix), number), 0)
                 first, last = min(seen), max(seen)
@@ -960,7 +973,8 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
             def display(values):
                 return ",".join(map(str, sorted(values)[:40])) + ("..." if len(values) > 40 else "") or "none"
 
-            return "review", (f"Unqueued: {display(set(gaps) - queued)}; qB: {display(queued)}; "
+            schedule = f"scheduled: {display(scheduled)}; " if scheduled else ""
+            return "review", (f"Unqueued: {display(set(gaps) - queued - scheduled)}; {schedule}qB: {display(queued)}; "
                               f"stalled 7d: {display(coverage['stalled'])}; "
                               f"{hint or 'verify library aliases and total'}")
         return "review", "Possible gaps (verify aliases, total and qB): " + ",".join(map(str, gaps[:40]))
@@ -1245,6 +1259,8 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
                                                      reason.startswith("Check hardsubs, sidecars or dialogue ("))
             elif old in (NESTED_REVIEW, UNKNOWN_TOTAL):
                 eligible = state == "completed" and reason.startswith(KNOWN_COVERAGE)
+                if old == UNKNOWN_TOTAL and state == "review" and reason.startswith("Unqueued: "):
+                    eligible = "; scheduled: " in reason
             if not eligible or reason == old:
                 if token is not None:
                     raise ValueError("No changed, unambiguous gap report")

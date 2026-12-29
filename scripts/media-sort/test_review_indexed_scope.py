@@ -8,6 +8,33 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_scheduled_tail_updates_reason_without_promoting(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
+            scope = Path(tmp).resolve() / "Wentworth Prison Beyond Bars S01 [3of_w0]"
+            scope.mkdir()
+            pins.return_value.__enter__.return_value.resolve.return_value = scope
+            self.enterContext(patch.object(review.sorter, "load_library_index", return_value=True))
+            self.enterContext(patch.object(review.sorter, "indexed_children", side_effect=lambda root:
+                              [{"path": str(scope), "is_dir": 1}] if root == review.sorter.WESTERN_FINAL else []))
+            self.enterContext(patch.object(review, "live_queue", return_value=[]))
+            clock = self.enterContext(patch.object(review.time, "time", return_value=1798588800))
+            db = scope.parent / "progress.sqlite"
+            with sqlite3.connect(db) as conn:
+                conn.executescript((Path(__file__).resolve().parents[2] / "mediaops/schema.sql").read_text())
+                conn.execute("INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES "
+                             "(?,'episode-coverage','review',?,'old')", (str(scope), review.UNKNOWN_TOTAL))
+            for ep in range(1, 4):
+                (scope / f"Wentworth.Prison.Beyond.Bars.S01E{ep:02}.mkv").touch()
+            plan = review.refresh_gap(db, scope)
+            self.assertIn("Unqueued: 4; scheduled: 5,6;", plan["reason"])
+            self.assertEqual(plan["state"], "review")
+            clock.return_value += 7 * 86400
+            with self.assertRaises(ValueError):
+                review.refresh_gap(db, scope, plan["token"])
+            new = review.refresh_gap(db, scope)
+            self.assertIn("Unqueued: 4,5; scheduled: 6;", new["reason"])
+            self.assertTrue(review.refresh_gap(db, scope, new["token"])["applied"])
+
     def test_unknown_total_refresh_requires_exact_coverage(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
             scope = Path(tmp).resolve() / "Bookish S02 [6of_w0]"

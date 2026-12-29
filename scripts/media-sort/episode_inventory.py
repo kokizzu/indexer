@@ -14,7 +14,7 @@ from review_indexed_scope import (BLEACH_WAR, BUNNY_GIRL_S2, KIMIAI, NAMED_TOTAL
                                   check_segment_order, expand_aliases, folder_index,
                                   member_number, member_numbers, norm, regular_files, season_identity,
                                   queue_coverage, release_episodes, season_overlaps, single_release, split_title,
-                                  stalled, trailing_aliases)
+                                  scheduled_holds, stalled, trailing_aliases)
 import sort_finished_qbt_current as sorter
 
 
@@ -464,7 +464,7 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
         return dict(coverage, local=dict(known=known, total=total, owned=sorted(seen),
                                         unseen=sorted(gaps), repeated=repeated))
     queued, slow = coverage["queued"], coverage["stalled"]
-    held = gaps & releases
+    held = gaps & (releases | scheduled_holds(aliases, season, now))
     return dict(state="candidate" if gaps - queued - held else "covered" if total and not gaps else "pending",
                 total=total, known=known, owned=sorted(seen), queued=sorted(queued),
                 stalled=sorted(slow - held), missing=sorted(gaps - queued - held), repeated=repeated,
