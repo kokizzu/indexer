@@ -408,6 +408,19 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(check("90 Day Fiance S08E12")["queued"], [12])
         self.assertEqual(check("90 Day Fiance The Other Way + Original S08 Complete")["state"], "queue-review")
 
+    def test_percent_club_original_excludes_only_explicit_au_episodes(self):
+        scope = Path("The 1 Percent Club S04 [2-2,7-9,11,13-15of_w0]")
+        files = [scope / f"The.1.Percent.Club.S04E{n:02}.mkv" for n in (2, 7, 8, 9, 11, 13, 14, 15)]
+        queue = [{"name": "The 1 Percent Club Au S04E01 WEB-DL AAC2 0 H 264-NGP"},
+                 {"name": "The 1 Percent Club AU S04E04 720p HDTV H264-JFF"}]
+        row = inspect_season(scope, files, queue, [], [], 0)
+        self.assertEqual(row["state"], "candidate")
+        self.assertEqual(row["missing"], [1, 3, 4, 5, 6, 10, 12])
+        queue.append({"name": "The 1 Percent Club S04E01"})
+        self.assertEqual(inspect_season(scope, files, queue, [], [], 0)["queued"], [1])
+        queue.append({"name": "The 1 Percent Club AU S04E04 + UK S04E04"})
+        self.assertEqual(inspect_season(scope, files, queue, [], [], 0)["state"], "queue-review")
+
     def test_nested_first_season_alias_is_evidence_only(self):
         scope = Path("Recommendations from Iwamoto-Senpai S01 [3-10of_w0]")
         alias = "Iwamoto-senpai no Suisen"

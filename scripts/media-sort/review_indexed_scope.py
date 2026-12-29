@@ -378,6 +378,10 @@ def queue_coverage(queue, season, aliases, ranges, gaps, now):
         if None in numbers:
             # A numbered spin-off is not an owner of an original-series gap.
             # Keep packs and combined titles subject to the usual review.
+            if aliases == {"the1percentclub"} and re.fullmatch(
+                    r"(?i)The[ ._-]+1[ ._-]+Percent[ ._-]+Club[ ._-]+AU[ ._-]+S\d{2}E\d{2}"
+                    r"(?:[ ._-]+(?:\d{3,4}p|WEB-DL|HDTV|AAC2[ .]?0|H[ .]?264))*(?:-[a-z0-9]+)?", stem):
+                continue
             if aliases == ORIGINAL_FIANCE_TITLES and re.fullmatch(
                     r"(?i)90[ ._-]+Day[ ._-]+Fianc[eé][: ._-]+The[ ._-]+Other[ ._-]+Way"
                     r"[ ._-]+S\d{2}E\d{2}(?:[ ._-]+(?:\d{3,4}p|x264|XviD)[ ._\w-]*)?", stem):
