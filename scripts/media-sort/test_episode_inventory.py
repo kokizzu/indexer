@@ -604,6 +604,21 @@ class InventoryTest(unittest.TestCase):
                 row = inspect_season(scope, files, [], [], [], 0)
                 self.assertEqual((row["known"], row["missing"]), (total, [gap]))
 
+    def test_unscripted_gaps_with_duplicate_encodes(self):
+        for title, season, marker, numbers, total, gaps in [
+            ("100 Cooks", 1, "1,4,6-8", [1, 4, 6, 6, 7, 8], 9, [2, 3, 5, 9]),
+            ("911 Did the Killer Call", 2, "-2,6-8", [1, 2, 6, 7, 8, 8], 8, [3, 4, 5]),
+        ]:
+            with self.subTest(title=title):
+                folder = Path(f"{title} S{season:02} [{marker}of_w0]")
+                stem = title.replace(" ", ".")
+                files = []
+                for i, n in enumerate(numbers):
+                    suffix = "[EZTVx.to]" if n in numbers[:i] else ""
+                    files.append(folder / f"{stem}.S{season:02}E{n:02}.720p.HEVC.x265-MeGusta{suffix}.mkv")
+                row = inspect_season(folder, files, [], [], [], 0)
+                self.assertEqual((row["known"], row["missing"]), (total, gaps))
+
     def test_south_africa_reunion_is_episode_ten(self):
         def inventory(marker):
             folder = Path(f"Love Is Blind: South Africa S01 2026 [{marker}]")

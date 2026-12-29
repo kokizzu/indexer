@@ -778,6 +778,8 @@ SEASON_TOTALS = {
     ("dopethief", 1): 8,  # https://www.rottentomatoes.com/tv/dope_thief/s01
     ("downcemeteryroad", 1): 8,  # https://www.rottentomatoes.com/tv/down_cemetery_road/s01
     ("gangsoflondon", 3): 8,  # https://www.rottentomatoes.com/tv/gangs_of_london/s03
+    ("100cooks", 1): 9,  # https://www.tvmaze.com/shows/91878/100-cooks/episodeguide (combined premiere)
+    ("911didthekillercall", 2): 8,  # https://www.tvmaze.com/shows/86108/911-did-the-killer-call/episodeguide
     ("121212", 1): 8,  # https://images.apple.com/uk/tv-pr/originals/12-12-12/
     ("honey", 1): 6,  # https://www.comedy.co.uk/tv/honey-2026/episodes/1/6/
     ("loveisblindsouthafrica", 1): 10,  # https://thetvdb.com/series/love-is-blind-south-africa/allseasons/official
