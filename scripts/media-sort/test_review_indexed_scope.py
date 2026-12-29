@@ -8,6 +8,43 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_animation_break_refresh_keeps_released_gaps(self):
+        for label, first, total, resume in (
+                ("From Far Away, Kanata kara", 13, 24, "2027-01-03"),
+                ("Spirit Circle", 8, 18, "2027-01-08")):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(review, "PinnedPaths") as pins, \
+                    patch.object(review.sorter, "load_library_index", return_value=True), \
+                    patch.object(review.sorter, "manual_alias_rows", return_value=[]), \
+                    patch.object(review, "live_queue", return_value=[]), \
+                    patch.object(review.time, "time", return_value=1798588800):
+                scope = Path(tmp) / f"{label} S01 2026 [{first-1}of{total}Ew0]"
+                scope.mkdir()
+                pins.return_value.__enter__.return_value.resolve.return_value = scope
+                for ep in range(1, first):
+                    (scope / f"[SubsPlease] {label.split(', ')[-1]} - {ep:02} (480p).mkv").touch()
+                db = scope.parent / "progress.sqlite"
+                tail = ",".join(map(str, range(first, total+1)))
+                old = f"Episode recovery: Unqueued: {tail}; qB: none; stalled 7d: none; " \
+                      "No safe fresh cached source for E" + tail.replace(",", ",E")
+                with sqlite3.connect(db) as conn:
+                    conn.executescript((Path(__file__).resolve().parents[2] / "mediaops/schema.sql").read_text())
+                    conn.execute("INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES "
+                                 "(?,'episode-coverage','review',?,'old')", (str(scope), old))
+                def children(root):
+                    return [dict(path=str(scope), is_dir=1)] if root == review.sorter.ANIME_STAGING else []
+                with patch.object(review.sorter, "indexed_children", side_effect=children):
+                    plan = review.refresh_gap(db, scope)
+                    self.assertEqual(plan["state"], "review")
+                    self.assertIn(f"Unqueued: none; scheduled: {tail};", plan["reason"])
+                    self.assertTrue(review.refresh_gap(db, scope, plan["token"])["applied"])
+                    _, reason = review.episodes(scope.name, sorted(scope.iterdir())[1:], lambda: [])
+                    self.assertIn("Unqueued: 1; scheduled:", reason)
+                aliases = review.title_keys(label)
+                self.assertFalse(review.scheduled_holds(aliases, 2, 1798588800))
+                with patch.object(review.time, "strftime", return_value=resume):
+                    self.assertNotIn(first, review.scheduled_holds(aliases, 1, 1798588800))
+
     def test_scheduled_tail_updates_reason_without_promoting(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
             scope = Path(tmp).resolve() / "Wentworth Prison Beyond Bars S01 [3of_w0]"

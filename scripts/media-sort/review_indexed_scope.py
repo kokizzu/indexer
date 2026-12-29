@@ -60,6 +60,16 @@ AIRED_EPISODES = {("the1percentclubau", 4): {1, 3, 4}}
 
 
 def scheduled_holds(aliases, season, now):
+    # Only the restart is confirmed. Re-evaluate on that date rather than
+    # inventing a weekly release calendar for the remainder of either show.
+    if season == 1:
+        today = time.strftime("%Y-%m-%d", time.gmtime(now))
+        # https://www.crunchyroll.com/news/latest/2026/12/21/from-far-away-anime-second-cour-premiere-date
+        if aliases & {"kanatakara", "fromfaraway"} and today < "2027-01-03":
+            return set(range(13, 25))
+        # https://www.oricon-group.com/news/9610/
+        if "spiritcircle" in aliases and today < "2027-01-08":
+            return set(range(8, 19))
     # https://rewindclan.com/show/wentworth-halfway-home-2026
     # Only allow recovery after the Australian release day, never infer ownership.
     if season == 1 and aliases & sorter.BEYOND_BARS_KEYS:
@@ -1260,7 +1270,7 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
             raise ValueError("No stale nested subtitle review")
         # A failed search also becomes stale when qB owns all remaining gaps.
         recovery = re.fullmatch(
-            r"Episode recovery: Unqueued: \d+(?:,\d+)*; qB: none; stalled 7d: none; "
+            r"Episode recovery: Unqueued: (\d+(?:,\d+)*); qB: none; stalled 7d: none; "
             r"No safe fresh cached source for E\d+(?:,E\d+)*", old)
         ambiguous = old.startswith("Ambiguous title or numbering: ")
         if not (recovery or ambiguous or old in (NESTED_REVIEW, UNKNOWN_TOTAL) or old.startswith("Unqueued: ")):
@@ -1280,8 +1290,10 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
                 # A newly discovered peer is still a hold, not proof of episode coverage.
                 eligible = state == "review" and reason.startswith("Possible season overlap (")
             elif recovery:
+                scheduled = f"Unqueued: none; scheduled: {recovery[1]}; qB: none; stalled 7d: none; "
                 eligible = state == "completed" or (eligible and bool(re.match(
-                    r"Unqueued: none; qB: \d+(?:,\d+)*; stalled 7d: none; ", reason)))
+                    r"Unqueued: none; qB: \d+(?:,\d+)*; stalled 7d: none; ", reason)
+                    or reason.startswith(scheduled)))
             elif old.startswith("Unqueued: ") and state == "completed":
                 eligible = reason.startswith(KNOWN_COVERAGE)
             if lane == "english-subtitles":
