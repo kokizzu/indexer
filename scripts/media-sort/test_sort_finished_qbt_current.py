@@ -1457,6 +1457,8 @@ def test_nested_western_gap_uses_audited_total():
             with patch.dict(os.environ, {"QBT_DEFER_MARKER_DIRS": json.dumps([str(season)])}):
                 assert MODULE.destination_for(rule, source)[0] == season
             for name, expected in (("Boarders S02E01", 6), ("Boarders S03E01", 6),
+                                   ("Blue Lights S02E02 480p x264-mSD", 6),
+                                   ("Blue Lights S05E02", None),
                                    ("Boarders S01E01", None), ("New Boots S01E04", None)):
                 other = MODULE.rule_for(None, {"name": name}, staging / (name + ".mkv"))
                 assert other.total == expected, other

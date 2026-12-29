@@ -118,6 +118,7 @@ BEYOND_BARS_KEYS = frozenset(title.lower().replace(" ", "") for title in BEYOND_
 MAXTON_TITLES = ("Maxton Hall The World Between Us", "Maxton Hall Die Welt zwischen uns")
 MAXTON_KEYS = frozenset(title.lower().replace(" ", "") for title in MAXTON_TITLES)
 EXACT_WESTERN_TOTALS = {
+    ("bluelights", 2): 6,  # https://www.rottentomatoes.com/tv/blue_lights/s02
     # https://www.primevideo.com/detail/0G88E4BE21TZA35FIJ8U6ZBKJW
     # https://www.primevideo.com/detail/0QLSFJPFR39IUZVB490POFMPZJ
     **{(key, season): 6 for key in MAXTON_KEYS for season in (2, 3)},
