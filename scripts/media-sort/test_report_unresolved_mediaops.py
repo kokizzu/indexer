@@ -142,10 +142,15 @@ class UnresolvedMediaOpsReportTests(unittest.TestCase):
                     UPDATE media_ops_runs SET queue_name='integrity-check';
                     CREATE TABLE file_receipt_identities(path, size, sha256);
                     CREATE TABLE decode_diagnostics(hash, stage, exit_code, content_zlib, uncompressed_bytes, sha256);
+                    CREATE TABLE receipts(hash, size, result);
                     INSERT INTO file_receipt_identities VALUES
                         ('/offline/path',20,'a'),('/offline/path',21,'b');
                 """)
                 raw = b"Error while decoding"
+                db.execute("INSERT INTO receipts VALUES ('a',20,?)", (json.dumps({
+                    "sha256": "a", "size": 20, "decode_exit": 0,
+                    "probe": {"streams": [{"codec_type": "video"}]},
+                }),))
                 db.execute("INSERT INTO decode_diagnostics VALUES ('a','decode',0,?,?,?)",
                            (zlib.compress(raw), len(raw), hashlib.sha256(raw).hexdigest()))
             for expected in (["decode:0:error while decoding"], ["ambiguous"]):
@@ -158,6 +163,8 @@ class UnresolvedMediaOpsReportTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 item = json.loads(result.stdout)["items"][0]
                 self.assertEqual(item["historical_diagnostics"], expected)
+                self.assertEqual(item["historical_decode"],
+                                 "ambiguous" if expected == ["ambiguous"] else "pass-needs-identity")
                 self.assertEqual(item["state"], "failed")
                 self.assertEqual(digest(path), before)
                 with sqlite3.connect(path) as db:

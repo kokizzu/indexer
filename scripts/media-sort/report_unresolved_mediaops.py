@@ -121,8 +121,8 @@ def annotate_receipts(database: Path, items: list[dict], *, pending: bool) -> No
                 SELECT DISTINCT sha256 FROM file_receipt_identities
                 WHERE path=? AND size=? LIMIT 2
             """, (item["source_path"], item["size_bytes"])).fetchall()
+            item["historical_decode"] = historical_decode(db, hashes, item["size_bytes"])
             if pending:
-                item["historical_decode"] = historical_decode(db, hashes, item["size_bytes"])
                 path = Path(item["source_path"])
                 if not hashes and len(path.stem) >= 10:
                     missing.setdefault((path.name, item["size_bytes"]), []).append(item)
