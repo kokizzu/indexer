@@ -2183,7 +2183,41 @@ def test_suspicious_zip_requires_rss_provenance():
         assert client.removed and MODULE.verify_rows(client, rows, results) == 0
 
 
+def test_selected_plan_skips_only_unrelated_incomplete_temp_manifests():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        temp = root / "dlTemp"
+        selected = dict(hash="1" * 40, name="Kiff S02E13", progress=1, amount_left=0,
+                        content_path=str(root / "library" / "Kiff S02E13.mkv"))
+        pending = dict(hash="2" * 40, progress=0.3, amount_left=10,
+                       content_path=str(temp / "Other"))
+        local = dict(pending, hash="3" * 40, content_path=str(root / "library" / "Season"))
+        calls = []
+
+        class Client:
+            def info(self):
+                return [pending]
+
+            def files(self, digest):
+                calls.append(digest)
+                return [dict(name="E01.mkv", priority=1)]
+
+        client = Client()
+        with patch.object(MODULE, "QBT_TEMP_ROOT", temp), \
+                patch.object(MODULE, "source_for", return_value=None), \
+                patch.object(MODULE, "load_library_index"):
+            for source, skipped in [(selected, True), (dict(selected, content_path=str(temp / "Show")), False)]:
+                calls.clear()
+                MODULE.build_plan(client, [source, pending, local], plan_hashes=selected["hash"])
+                assert local["hash"] in calls
+                assert (pending["hash"] not in calls) == skipped, calls
+            calls.clear()
+            MODULE.current_qbt_paths(client)
+            assert calls == [pending["hash"]]
+
+
 def main() -> None:
+    test_selected_plan_skips_only_unrelated_incomplete_temp_manifests()
     test_suspicious_zip_requires_rss_provenance()
     focused_case = os.environ.get("MEDIA_SORT_TEST_CASE", "").strip()
     if focused_case == "kanata":

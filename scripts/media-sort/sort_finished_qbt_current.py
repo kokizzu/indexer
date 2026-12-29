@@ -46,6 +46,7 @@ QBT_HOLDS = REPO / "state/media-sort/qbt-holds.json"
 _MANUAL_ALIAS_ROWS: list[dict[str, str]] | None = None
 
 ANIME_FINAL = Path("/media/kyz/sshflashtor/_as")
+QBT_TEMP_ROOT = ANIME_FINAL.parents[1] / "wd12tbB" / "dlTemp"
 ANIME_STAGING = Path("/media/kyz/sshflashtor/_as-new")
 EASTERN_FINAL = Path("/media/kyz/sshglashtor/_es")
 EASTERN_STAGING = Path("/media/kyz/sshglashtor/_es2sort")
@@ -4874,11 +4875,12 @@ def build_plan(
     )
     existing_season_folders.cache_clear()
     stage_started = time.perf_counter()
-    managed_paths_by_hash = (
-        qbt_paths_by_hash(infos, client)
-        if managed_paths_by_hash_override is None
-        else managed_paths_by_hash_override
-    )
+    managed_paths_by_hash = managed_paths_by_hash_override
+    if managed_paths_by_hash is None:
+        if plan_hashes is not None:
+            managed_paths_by_hash = selected_plan_owners(infos, complete_infos, source_by_hash, client)
+        else:
+            managed_paths_by_hash = qbt_paths_by_hash(infos, client)
     managed_paths = [path for paths in managed_paths_by_hash.values() for path in paths]
     print(
         f"SORT_PLAN_TIMING stage=qbt_managed_paths seconds={time.perf_counter() - stage_started:.3f} "
@@ -5841,6 +5843,27 @@ def qbt_paths_from_infos(
                 member_path = content_path / relative
             result.append(member_path)
     return result
+
+
+def selected_plan_owners(infos, selected, sources, client):
+    # A selected library move cannot touch another volume's incomplete
+    # downloads. Keep their roots, and always expand manifests again at apply.
+    for info in selected:
+        content = Path(info.get("content_path") or "")
+        source = sources.get(str(info["hash"]).lower()) or content
+        if (not content.is_absolute() or path_under(content, QBT_TEMP_ROOT)
+                or path_under(source, QBT_TEMP_ROOT)):
+            return qbt_paths_by_hash(infos, client)
+    exact, deferred = [], []
+    for info in infos:
+        path = Path(info.get("content_path") or "")
+        if (path.parent != path and QBT_TEMP_ROOT in path.parents
+                and ".." not in path.parts and not complete(info)
+                and path_under(path, QBT_TEMP_ROOT)):
+            deferred.append(info)
+        else:
+            exact.append(info)
+    return {**coarse_qbt_managed_paths(deferred), **qbt_paths_by_hash(exact, client)}
 
 
 def qbt_paths_by_hash(
