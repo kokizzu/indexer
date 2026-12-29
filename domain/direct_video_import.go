@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"indexer/conf"
@@ -149,7 +150,8 @@ func ImportDirectVideo(cfg conf.Config, path string, size int64) error {
 		mediaMountGuard: mediamount.New(cfg.MediaMountExpectationsPath)}
 	scope := filepath.Dir(path)
 	root, ok := d.mediaIndexRootFor(scope)
-	if !ok || !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Dir(scope) != root.Path ||
+	loose := looseAnimeScope(scope, root)
+	if !ok || !filepath.IsAbs(path) || filepath.Clean(path) != path || (!loose && filepath.Dir(scope) != root.Path) ||
 		size <= 0 || !d.IsIndexableVideoExt(filepath.Ext(path)) || !d.mediaMountGuard.Enabled() || cfg.ClickHouseURL == "" {
 		return fmt.Errorf("expected an exact video in a mounted title folder with a positive size")
 	}
@@ -167,19 +169,25 @@ func ImportDirectVideo(cfg conf.Config, path string, size int64) error {
 	if err != nil || !before.Mode().IsRegular() || before.Size() != size {
 		return fmt.Errorf("not a regular file of the expected size: %s", path)
 	}
-	return d.scanMediaOpsIndexScope(scope, func(_ string, entries []model.FileEntry) error {
+	load := func() ([]model.FileEntry, error) {
+		if loose {
+			return d.Store.LoadExactEntries([]string{scope, path})
+		}
+		return d.Store.LoadEntriesUnder(scope)
+	}
+	save := func(_ string, entries []model.FileEntry) error {
 		for _, video := range entries {
 			if video.Path != path || video.IsDir != 0 || video.Size != size || video.Fingerprint == "" {
 				continue
 			}
 			for attempt := 0; attempt < 2; attempt++ {
-				rows, err := d.Store.LoadEntriesUnder(scope)
+				rows, err := load()
 				if err != nil {
 					return err
 				}
 				insertPath, insertRows := path, []model.FileEntry{video}
 				present := false
-				if attempt == 0 && firstAnimeArrival(scope, rows, entries, video) {
+				if !loose && attempt == 0 && firstAnimeArrival(scope, rows, entries, video) {
 					insertPath, insertRows = scope, entries
 				} else {
 					present, err = directVideoPresent(rows, video)
@@ -205,5 +213,15 @@ func ImportDirectVideo(cfg conf.Config, path string, size int64) error {
 			}
 		}
 		return fmt.Errorf("could not verify indexed video: %s", path)
-	})
+	}
+	if !loose {
+		return d.scanMediaOpsIndexScope(scope, save)
+	}
+	// Never walk a staging root to import a single completed file.
+	video := model.FileEntry{
+		Path: path, Dir: scope, Base: filepath.Base(path), Ext: strings.ToLower(filepath.Ext(path)),
+		Root: root.Path, RootKind: root.Kind, Size: size, ModifiedAt: before.ModTime().UTC(),
+		Content: strings.ToLower(IndexableText(root.Path, path, false)), Fingerprint: QuickFingerprint(file, size),
+	}
+	return save(scope, []model.FileEntry{video})
 }

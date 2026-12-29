@@ -170,6 +170,25 @@ func (s *Store) insertEntries(entries []FileEntry) error {
 	return nil
 }
 
+// LoadExactEntries avoids reading an entire staging tree for a loose video.
+func (s *Store) LoadExactEntries(paths []string) ([]FileEntry, error) {
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("expected selected index paths")
+	}
+	quoted := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
+			return nil, fmt.Errorf("expected clean absolute index paths")
+		}
+		quoted = append(quoted, quoteSQL(path))
+	}
+	rows, err := s.Query("SELECT path, dir, base, ext, root, rootKind, is_dir, size, subtree_size, subtree_files, subtree_dirs, toString(modified_at) AS modifiedAt, fingerprint, content FROM entries WHERE path IN (" + strings.Join(quoted, ", ") + ") FORMAT JSONEachRow")
+	if err != nil {
+		return nil, err
+	}
+	return fileEntriesFromRows(rows), nil
+}
+
 func (s *Store) LoadEntriesUnder(path string) ([]FileEntry, error) {
 	path = filepath.Clean(strings.TrimSpace(path))
 	if path == "." || path == string(filepath.Separator) || path == "" {

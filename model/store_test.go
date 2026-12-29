@@ -354,6 +354,13 @@ func TestLoadEntriesUnderUsesPathScopedQuery(t *testing.T) {
 	if !strings.Contains(query, "WHERE path = '/library/Show' OR startsWith(path, concat('/library/Show', '/'))") || strings.Contains(query, "SELECT *") {
 		t.Fatalf("expected subtree-scoped query, got %q", query)
 	}
+	entries, err = store.LoadExactEntries([]string{"/library/Show", "/library/Show/e01.mkv"})
+	if err != nil || len(entries) != 1 || !strings.Contains(query, "WHERE path IN ('/library/Show', '/library/Show/e01.mkv')") || strings.Contains(query, "startsWith") {
+		t.Fatalf("expected exact selected rows only, got %q: %v", query, err)
+	}
+	if _, err := store.LoadExactEntries([]string{"/library/../other"}); err == nil {
+		t.Fatal("accepted traversal")
+	}
 }
 
 func TestReplaceSubtreeDeletesOnlyScopeThenInsertsRefreshedEntries(t *testing.T) {

@@ -9,6 +9,23 @@ import (
 	"indexer/model"
 )
 
+func TestArrivalLooseAnimeScope(t *testing.T) {
+	const root = "/library/_as-new"
+	for _, tc := range []struct {
+		scope, kind string
+		want        bool
+	}{
+		{root, "unsorted", true},
+		{root, "sorted", false},
+		{root + "/Kiff", "unsorted", false},
+		{"/library/_as", "unsorted", false},
+	} {
+		if looseAnimeScope(tc.scope, RootInfo{Path: root, Kind: tc.kind}) != tc.want {
+			t.Fatalf("wrong loose arrival decision for %+v", tc)
+		}
+	}
+}
+
 func TestArrivalVolumeLanes(t *testing.T) {
 	legacy := "arrival-check-" + strings.Repeat("a", 64)
 	if lane, err := ArrivalLane(legacy); err != nil || lane != arrivalQueue {

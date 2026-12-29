@@ -121,9 +121,14 @@ func PlanArrivals(cfg conf.Config, paths []string, token string) (string, []medi
 	return run.ID, items, nil
 }
 
+func looseAnimeScope(scope string, root RootInfo) bool {
+	return root.Kind == "unsorted" && root.Path == scope && filepath.Base(scope) == "_as-new"
+}
+
 func (d *Domain) reviewArrivalScope(store *mediaops.Store, scope string, paths []string) ([]mediaops.PlanItem, string, error) {
 	root, ok := d.mediaIndexRootFor(scope)
-	if !ok || filepath.Dir(scope) != root.Path || !filepath.IsAbs(scope) {
+	loose := looseAnimeScope(scope, root)
+	if !ok || (!loose && filepath.Dir(scope) != root.Path) || !filepath.IsAbs(scope) {
 		return nil, "", fmt.Errorf("expected indexed title folder")
 	}
 	pin, err := d.mediaMountGuard.Pin(scope, false)
@@ -135,7 +140,12 @@ func (d *Domain) reviewArrivalScope(store *mediaops.Store, scope string, paths [
 	if err != nil {
 		return nil, "", err
 	}
-	rows, err := d.Store.LoadEntriesUnder(scope)
+	var rows []model.FileEntry
+	if loose {
+		rows, err = d.Store.LoadExactEntries(paths)
+	} else {
+		rows, err = d.Store.LoadEntriesUnder(scope)
+	}
 	if err != nil {
 		return nil, "", err
 	}
