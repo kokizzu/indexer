@@ -92,7 +92,11 @@ func PlanArrivals(cfg conf.Config, paths []string, token string) (string, []medi
 	var items []mediaops.PlanItem
 	var mount string
 	for scope, selection := range groups {
-		group, volume, err := d.reviewArrivalScope(store, scope, selection)
+		root, ok := d.mediaIndexRootFor(scope)
+		if ok && nestedAnimeScope(scope, root) && len(groups) != 1 {
+			return "", nil, fmt.Errorf("review a nested release separately")
+		}
+		group, volume, err := d.reviewArrivalScope(store, scope, selection, token)
 		if err != nil {
 			return "", nil, err
 		}
@@ -125,10 +129,35 @@ func looseAnimeScope(scope string, root RootInfo) bool {
 	return root.Kind == "unsorted" && root.Path == scope && filepath.Base(scope) == "_as-new"
 }
 
-func (d *Domain) reviewArrivalScope(store *mediaops.Store, scope string, paths []string) ([]mediaops.PlanItem, string, error) {
+func nestedAnimeScope(scope string, root RootInfo) bool {
+	return looseAnimeScope(filepath.Dir(filepath.Dir(scope)), root)
+}
+
+// Only bootstrap an entire reviewed release. Never import siblings or replace existing inventory.
+func checkNestedArrival(scope string, paths []string, rows []model.FileEntry) error {
+	if len(rows) != len(paths)+2 {
+		return fmt.Errorf("unexpected nested arrival inventory")
+	}
+	dirs := map[string]bool{scope: true, filepath.Dir(scope): true}
+	for _, row := range rows {
+		if row.IsDir == 1 && dirs[row.Path] {
+			delete(dirs, row.Path)
+		} else if row.IsDir != 0 || row.Fingerprint == "" {
+			return fmt.Errorf("unexpected release entry: %s", row.Path)
+		}
+	}
+	if len(dirs) != 0 {
+		return fmt.Errorf("missing title or release folder")
+	}
+	_, err := arrivalItems(scope, paths, rows)
+	return err
+}
+
+func (d *Domain) reviewArrivalScope(store *mediaops.Store, scope string, paths []string, token string) ([]mediaops.PlanItem, string, error) {
 	root, ok := d.mediaIndexRootFor(scope)
 	loose := looseAnimeScope(scope, root)
-	if !ok || (!loose && filepath.Dir(scope) != root.Path) || !filepath.IsAbs(scope) {
+	nested := nestedAnimeScope(scope, root)
+	if !ok || (!loose && !nested && filepath.Dir(scope) != root.Path) || !filepath.IsAbs(scope) {
 		return nil, "", fmt.Errorf("expected indexed title folder")
 	}
 	pin, err := d.mediaMountGuard.Pin(scope, false)
@@ -141,7 +170,21 @@ func (d *Domain) reviewArrivalScope(store *mediaops.Store, scope string, paths [
 		return nil, "", err
 	}
 	var rows []model.FileEntry
-	if loose {
+	bootstrap := false
+	if nested {
+		title := filepath.Dir(scope)
+		rows, err = d.Store.LoadEntriesUnder(title)
+		if err == nil && len(rows) == 0 {
+			bootstrap = true
+			err = d.scanMediaOpsIndexScope(title, func(_ string, scan []model.FileEntry) error {
+				rows = scan
+				return nil
+			})
+		}
+		if err == nil {
+			err = checkNestedArrival(scope, paths, rows)
+		}
+	} else if loose {
 		rows, err = d.Store.LoadExactEntries(paths)
 	} else {
 		rows, err = d.Store.LoadEntriesUnder(scope)
@@ -164,6 +207,29 @@ func (d *Domain) reviewArrivalScope(store *mediaops.Store, scope string, paths [
 		}
 		if active {
 			return nil, "", fmt.Errorf("already scheduled: %s", item.Title)
+		}
+	}
+	if bootstrap && token != "" {
+		if arrivalToken(items) != token {
+			return nil, "", fmt.Errorf("selection changed; preview again")
+		}
+		if err := pin.Recheck(scope, true); err != nil {
+			return nil, "", err
+		}
+		title := filepath.Dir(scope)
+		if err := d.Store.InsertNewSubtree(title, rows); err != nil {
+			return nil, "", err
+		}
+		if err := d.Store.RefreshDirectoryStats(paths); err != nil {
+			return nil, "", err
+		}
+		saved, err := d.Store.LoadEntriesUnder(title)
+		if err != nil {
+			return nil, "", err
+		}
+		indexed, err := arrivalItems(scope, paths, saved)
+		if err != nil || arrivalToken(indexed) != token || checkNestedArrival(scope, paths, saved) != nil {
+			return nil, "", fmt.Errorf("could not verify nested arrival import")
 		}
 	}
 	if err := pin.Recheck(scope, false); err != nil {

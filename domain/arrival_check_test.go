@@ -26,6 +26,35 @@ func TestArrivalLooseAnimeScope(t *testing.T) {
 	}
 }
 
+func TestArrivalNestedAnimeBatch(t *testing.T) {
+	root := RootInfo{Path: "/library/_as-new", Kind: "unsorted"}
+	title := root.Path + "/Wataten S01 [0of12Ew0]"
+	scope := title + "/[Judas] Wataten (Season 1 + OVA)"
+	for _, bad := range []string{title, scope + "/Extras", "/library/_as/Title/Release"} {
+		if nestedAnimeScope(bad, root) {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+	if !nestedAnimeScope(scope, root) {
+		t.Fatal("nested staging release rejected")
+	}
+	rows := []model.FileEntry{{Path: title, IsDir: 1}, {Path: scope, IsDir: 1}}
+	var paths []string
+	for _, ep := range []string{"01", "02"} {
+		p := scope + "/Wataten - S01E" + ep + ".mkv"
+		paths = append(paths, p)
+		rows = append(rows, model.FileEntry{Path: p, Size: 123, ModifiedAt: time.Unix(123, 0), Fingerprint: ep})
+	}
+	if err := checkNestedArrival(scope, paths, rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]model.FileEntry{rows[1:], append(rows, model.FileEntry{Path: title + "/extra.mkv"}), {rows[0], rows[1], rows[2], rows[2]}} {
+		if checkNestedArrival(scope, paths, bad) == nil {
+			t.Fatalf("accepted unreviewed layout: %v", bad)
+		}
+	}
+}
+
 func TestArrivalVolumeLanes(t *testing.T) {
 	legacy := "arrival-check-" + strings.Repeat("a", 64)
 	if lane, err := ArrivalLane(legacy); err != nil || lane != arrivalQueue {
