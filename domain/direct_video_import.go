@@ -65,7 +65,7 @@ func ReconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 		if err := checkRenamedVideos(dst, dst, rows, files); err != nil {
 			return err
 		}
-		if err := check(); err != nil || !apply {
+		if err := check(); err != nil {
 			return err
 		}
 		store, err := mediaops.AttachWorker(cfg.MediaOpsDB)
@@ -75,6 +75,9 @@ func ReconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 		defer store.Close()
 		if _, err := d.CheckMediaMounts([]string{src, dst}, true); err != nil {
 			return err
+		}
+		if !apply {
+			return store.CheckFollowUpRelocation(src, dst)
 		}
 		return store.RelocateFollowUps(src, dst)
 	})

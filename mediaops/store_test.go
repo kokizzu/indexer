@@ -1027,6 +1027,12 @@ VALUES (?,'english-subtitles',?,'unchanged','stamp')`, scope, state); err != nil
 			t.Fatal(err)
 		}
 	}
+	if err := store.CheckFollowUpRelocation(src, dst); err == nil {
+		t.Fatal("preview must reject an occupied review lane")
+	}
+	if err := store.CheckFollowUpRelocation(src, dst+" I"); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.RelocateFollowUps(src, dst); err == nil {
 		t.Fatal("expected conflicting destination to prevent relocation")
 	}
