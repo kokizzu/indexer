@@ -1804,6 +1804,17 @@ def test_husband_2026_eastern_routing_avoids_parallel_season():
         assert MODULE.destination_for(rule, source)[0].parent == MODULE.EASTERN_STAGING
 
 
+def test_miraculous_megusta_is_animation_in_western_staging():
+    title = "Miraculous Tales Of Ladybug and Cat Noir S06E21 1080p HEVC x265-MeGusta"
+    source = Path("Downloads/_ws2sort") / (title.replace(" ", ".") + "[EZTVx.to].mkv")
+    rule = MODULE.rule_for(None, {"name": title}, source)
+    assert rule.kind == "anime_episode" and rule.root == MODULE.ANIME_STAGING, rule
+    assert (rule.season, rule.episode) == (6, 21)
+    other = source.with_name(source.name.replace("E21", "E23"))
+    mismatch = MODULE.rule_for(None, {"name": title}, other)
+    assert not mismatch or mismatch.key != rule.key
+
+
 def test_short_cartoon_title_finds_existing_western_staging():
     title = "Kiff S02E01 Kiff Has to Sneeze 1080p HULU WEB-DL"
     hints = MODULE.library_title_hints([{"name": title}, {"name": "AOTU WORLD REBORN S01E07"}])
@@ -2366,6 +2377,7 @@ def main() -> None:
     test_preferred_episode_in_stale_marker_folder()
     test_high_korea_eastern_staging()
     test_husband_2026_eastern_routing_avoids_parallel_season()
+    test_miraculous_megusta_is_animation_in_western_staging()
     test_short_cartoon_title_finds_existing_western_staging()
     label = "AOTU World Reborn, AOTU Shijie Reborn"
     for title in ("AOTU WORLD REBORN", "Aotu Shijie Reborn", label):
