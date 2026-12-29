@@ -3427,6 +3427,29 @@ def choose_qbt_episode_keeper(
     return winner[2]
 
 
+def remux_keepers(manifest, folder):
+    """Candidates only: require a separate, hash-bound review before deletion."""
+    keepers = []
+    seen = set()
+    for member in manifest:
+        name = member["name"]
+        target = folder / name
+        episode = member["episode"]
+        if (not isinstance(episode, int) or episode <= 0 or episode in seen
+                or Path(name).name != name or Path(member["source"]) != ANIME_STAGING / name
+                or Path(member["destination"]) != target or target.is_symlink() or not target.is_file()):
+            raise ValueError("remux requires unique flat same-name episodes")
+        size = target.stat().st_size
+        if min(size, member["size"]) <= 0 or abs(size - member["size"]) > 1024:
+            raise ValueError("remux size difference exceeds metadata allowance")
+        seen.add(episode)
+        keepers.append(dict(episode=episode, path=str(target), size=size, group=group_of(name),
+                            require_remux_review=True))
+    if not keepers:
+        raise ValueError("empty remux manifest")
+    return keepers
+
+
 def plan_qbt_batch_duplicate_keepers(
     manifest: list[dict[str, Any]], rule: Rule, existing_dirs: list[Path],
     managed_paths: list[Path],
@@ -4888,6 +4911,17 @@ def build_plan(
                         str(path) for path in existing_dirs if path != destination_dir
                     )
                     append_directory_auxiliary_cleanup(row, existing_dirs)
+                    if os.getenv("QBT_REMUX_HASH") == row["hash"] and os.getenv("QBT_PLAN_HASHES") == row["hash"]:
+                        if (destination_dir.parent != ANIME_FINAL or existing_dirs != [destination_dir]
+                                or rename_from or merge_sources or json.loads(row["cleanup_extras"])
+                                or not STATE_DIR.name.startswith("selected-")):
+                            raise ValueError("remux requires an isolated, existing final season")
+                        keepers = remux_keepers(manifest, destination_dir)
+                        row.update(action="delete_qbt_duplicate", status="apply", delete_files="true",
+                                   batch_keeper_plan=json.dumps(keepers, separators=(",", ":")),
+                                   reason="Same-name remux candidates; mandatory QBT_BATCH_REVIEW before apply")
+                        rows.append(row)
+                        continue
                     if rule.key == "robot_girls_z_s01_grouped_batch":
                         legacy_roots = [
                             path for path in existing_dirs
@@ -6650,6 +6684,11 @@ def apply_qbt_batch_duplicate(
     keepers = json.loads(row.get("batch_keeper_plan") or "[]")
     if not planned or not keepers or len(planned) != len(keepers):
         raise ValueError("qB batch duplicate keeper plan is incomplete")
+    stamp = os.environ.get("QBT_BATCH_REVIEW")
+    review_required = (stamp or any(k.get("require_remux_review") for k in keepers)
+                       or has_state(STATE_DIR / (torrent_hash + ".evidence-v1")))
+    if review_required and (not stamp or pins is None):
+        raise ValueError("reviewed batch requires QBT_BATCH_REVIEW and mounted paths")
 
     current = qbt_batch_manifest(client, info, destination_dir)
     keys = ("name", "source", "destination", "size")
@@ -6725,10 +6764,7 @@ def apply_qbt_batch_duplicate(
         ):
             raise ValueError(f"planned keeper directory cannot be safely renamed: {rename_from}")
 
-    stamp = os.environ.get("QBT_BATCH_REVIEW")
-    if stamp or has_state(STATE_DIR / (torrent_hash + ".evidence-v1")):
-        if not stamp or pins is None:
-            raise ValueError("reviewed batch requires QBT_BATCH_REVIEW and mounted paths")
+    if review_required:
         from batch_evidence import require_review
         require_review(client, row, keeper_receipts, stamp, pins)
     client.delete(torrent_hash, True)

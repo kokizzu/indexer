@@ -101,10 +101,36 @@ def identity(path, pinned):
     return list(gate.stat_identity(path, pinned.stat()))
 
 
-def evidence(src, keep, pins, sizes, previous):
+def english_digests(path, metadata, pins):
+    from inspect_embedded_subtitle import inspect_tracks
+    indices = [s["index"] for s in metadata["english_subtitle_streams"]]
+    if not indices:
+        raise ValueError("missing English tracks")
+    tracks = inspect_tracks(pins.resolve(path), indices, pass_fds=tuple(pins.fds.values()), display_path=path)
+    if len(tracks) != len(indices) or max(t["cue_count"] for t in tracks) < 50:
+        raise ValueError("insufficient English dialogue")
+    return sorted(t["srt_sha256"] for t in tracks)
+
+
+def compare_remux(src, keep, pins):
+    first, second = [edition_probe(path, payloads=True) for path in (src, keep)]
+    if (not first["duration"] or first["duration"] != second["duration"]
+            or not first["av_payload_sha256"] or first["av_payload_sha256"] != second["av_payload_sha256"]):
+        raise ValueError("remux duration or payload mismatch")
+    if english_digests(src, first, pins) != english_digests(keep, second, pins):
+        raise ValueError("different English subtitles")
+
+
+def evidence(src, keep, pins, sizes, previous, *, remux=False):
     a, b = pins.resolve(src), pins.resolve(keep)
     before = [identity(src, a), identity(keep, b)]
-    if [item[3] for item in before] != sizes or not 0 < sizes[1] < sizes[0]:
+    if remux:
+        if (src.name != keep.name or min(sizes) <= 0 or abs(sizes[0]-sizes[1]) > 1024
+                or [item[3] for item in before] != sizes or before[0][1:3] == before[1][1:3]):
+            raise ValueError("invalid remux pair")
+    if previous and bool(previous.get("remux")) != remux:
+        previous = None
+    if not remux and ([item[3] for item in before] != sizes or not 0 < sizes[1] < sizes[0]):
         raise ValueError("file sizes do not match smaller keeper plan")
     if previous and previous["identity"] == before:
         return previous
@@ -123,11 +149,16 @@ def evidence(src, keep, pins, sizes, previous):
     if not {s["language"] for s in other["audio_streams"]} <= {s["language"] for s in receipt["audio_streams"]}:
         raise ValueError("distinct audio languages")
     durations = [float(receipt["duration"]), float(other["duration"])]
-    frames = compare(a, b, *durations)
     hashes = [gate.content_hash(a), receipt["sha256"]]
+    frames = []
+    if hashes[0] != hashes[1]:
+        if remux:
+            compare_remux(src, keep, pins)
+        else:
+            frames = compare(a, b, *durations)
     if before != [identity(src, a), identity(keep, b)]:
         raise ValueError("changed during comparison")
-    return dict(identity=before, sha256=hashes, frames=frames, keeper_source_seconds=durations)
+    return dict(identity=before, sha256=hashes, frames=frames, keeper_source_seconds=durations, remux=remux)
 
 
 def recheck_pairs(members, sources, targets, pins, proof):
@@ -155,9 +186,14 @@ def require_review(client, row, receipts, stamp, pins):
     for member in members:
         episode = str(member["episode"])
         receipt = by_episode[episode]
+        if "sha256" not in receipt:
+            receipt["sha256"] = gate.content_hash(pins.resolve(Path(receipt["path"])))
         if proof[episode]["sha256"][1] != receipt["sha256"]:
             raise ValueError("keeper hash changed")
         targets.append(Path(receipt["path"]))
+    for keeper in json.loads(row.get("batch_keeper_plan") or "[]"):
+        if keeper.get("require_remux_review") and not proof[str(keeper["episode"])].get("remux"):
+            raise ValueError("missing remux proof")
     expected = {m["name"]: m["size"] for m in members}
     check_owners(client, digest, expected, sources + targets, sources)
     recheck_pairs(members, sources, targets, pins, proof)
@@ -206,7 +242,8 @@ def preview(digest):
             episode = member["episode"]
             sizes = [member["size"], keepers[episode]["size"]]
             try:
-                result = evidence(src, keep, pins, sizes, proof.get(str(episode)))
+                result = evidence(src, keep, pins, sizes, proof.get(str(episode)),
+                                  remux=keepers[episode].get("require_remux_review", False))
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 held += 1
                 print("HOLD", episode, exc, flush=True)

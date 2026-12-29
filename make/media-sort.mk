@@ -189,6 +189,8 @@ media-sort-sorter-verify:
 
 .PHONY: media-sort-batch-evidence media-sort-batch-evidence-test
 # Read-only media comparison; retains reviewed proof and torrent recovery data in sorter SQLite.
+# For same-name remux collisions only, plan in selected-* with QBT_REMUX_HASH=QBT_PLAN_HASHES
+# (same single hash value). Pass the resulting evidence stamp as QBT_BATCH_REVIEW on selected apply.
 media-sort-batch-evidence:
 	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -B scripts/media-sort/batch_evidence.py "$$QBT_SORT_HASH"
 

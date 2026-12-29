@@ -6,6 +6,49 @@ import batch_evidence as evidence
 
 
 class BatchEvidenceTest(unittest.TestCase):
+    def test_isolated_remux_cannot_apply_without_review(self):
+        client = Mock()
+        row = dict(hash="a"*40, destination_dir="/final", batch_members="[{}]",
+                   batch_keeper_plan='[{"require_remux_review":true}]')
+        with patch.dict(evidence.os.environ, QBT_BATCH_REVIEW=""):
+            with self.assertRaisesRegex(ValueError, "QBT_BATCH_REVIEW"):
+                evidence.sorter.apply_qbt_batch_duplicate(client, row, {}, Mock())
+        client.delete.assert_not_called()
+
+    def test_remux_requires_same_paths_and_bounded_difference(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            name = "[Trix] Blue Box S02E04.mkv"
+            target = root / name
+            target.write_bytes(b"x" * 2091)
+            member = dict(episode=4, name=name, destination=str(target), size=2000,
+                          source=str(evidence.sorter.ANIME_STAGING / name))
+            plan = evidence.sorter.remux_keepers
+            self.assertEqual(plan([member], root)[0]["size"], 2091)
+            for bad in (dict(member, size=1000), dict(member, name="other.mkv"),
+                        dict(member, episode=None), dict(member, source=str(target))):
+                with self.assertRaises(ValueError):
+                    plan([bad], root)
+            with self.assertRaises(ValueError):
+                plan([member, member], root)
+
+    def test_remux_differing_payload_or_subtitles_rejected(self):
+        base = dict(duration="1300", av_payload_sha256={"0":"video", "1":"audio"},
+                    english_subtitle_streams=[dict(index=2, forced=False)])
+        with patch.object(evidence, "edition_probe", return_value=base) as probe, \
+                patch.object(evidence, "english_digests", return_value=["full"]):
+            evidence.compare_remux("a", "b", Mock())
+            for bad in (dict(base, duration="1301"), dict(base, av_payload_sha256={"0":"other"})):
+                probe.side_effect = [base, bad]
+                with self.assertRaises(ValueError):
+                    evidence.compare_remux("a", "b", Mock())
+            probe.side_effect = None
+            evidence.english_digests.side_effect = [["first"], ["second"]]
+            with self.assertRaises(ValueError):
+                evidence.compare_remux("a", "b", Mock())
+
     def test_inode_drift_reuses_only_matching_bytes(self):
         before = [["a", 1, 2, 12], ["b", 1, 3, 10]]
         previous = {"identity": [["a", 1, 9, 12], ["b", 1, 8, 10]], "sha256": ["x", "y"]}
@@ -39,12 +82,20 @@ class BatchEvidenceTest(unittest.TestCase):
             evidence.require_review(None, row, [receipt], stamp, pins)
             check.assert_called_once()
             pins.recheck.assert_called_once()
+            identity_only = dict(episode=1, path="/keep/one.mkv", file_identity={})
+            with patch.object(evidence.gate, "content_hash", return_value="b") as digest, \
+                    patch.object(evidence.sorter, "read_state_payload",
+                                 side_effect=[json.dumps(proof), b"de"]):
+                evidence.require_review(None, row, [identity_only], stamp, pins)
+                digest.assert_called_once()
+                self.assertEqual(identity_only["sha256"], "b")
+            self.assertEqual(check.call_count, 2)
             with self.assertRaisesRegex(ValueError, "keeper hash"):
                 evidence.require_review(None, row, [dict(receipt, sha256="c")], stamp, pins)
             owners.side_effect = ValueError("claimed")
             with self.assertRaisesRegex(ValueError, "claimed"):
                 evidence.require_review(None, row, [receipt], stamp, pins)
-            check.assert_called_once()
+            self.assertEqual(check.call_count, 2)
 
     def test_changed_pair_blocks_export(self):
         pins = Mock()
