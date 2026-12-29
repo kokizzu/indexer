@@ -629,7 +629,8 @@ media-ops-followup-test:
 # After alias and ownership review: specials-plan with MEDIA_SPECIAL_TITLE and
 # MEDIA_SPECIAL_COUNT selects only S00SP01..N. Review before specials-apply.
 # coverage: MEDIA_REVIEW_SCOPE and optional MEDIA_RECOVERY_PEER, without a search or add.
-MEDIA_EPISODE_RECOVERY_TARGETS := $(addprefix media-episode-recovery-,coverage manifest plan apply detach-plan detach-apply specials-plan specials-apply)
+# resume-plan: Western MEDIA_REVIEW_SCOPE and QBT_SORT_HASH; resume-apply also needs MEDIA_RECOVERY_SELECTION.
+MEDIA_EPISODE_RECOVERY_TARGETS := $(addprefix media-episode-recovery-,coverage manifest plan apply detach-plan detach-apply specials-plan specials-apply resume-plan resume-apply)
 .PHONY: $(MEDIA_EPISODE_RECOVERY_TARGETS)
 $(MEDIA_EPISODE_RECOVERY_TARGETS):
 	MEDIA_OPS_URL="$(MEDIA_OPS_URL)" MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" python3 -B scripts/media-sort/episode_recovery.py $(@:media-episode-recovery-%=%)

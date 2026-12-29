@@ -17,6 +17,50 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_resume_only_reviewed_missing_single(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(recovery, "preflight"), \
+                patch.object(recovery.review, "review") as check, patch.object(
+                    recovery.sorter, "QBT_TEMP_ROOT", Path(root) / "temp"):
+            from unittest.mock import Mock
+            scope = Path(root) / "Traffic Cops S13 [31-31,33of_w0]"
+            scope.mkdir()
+            recovery.sorter.QBT_TEMP_ROOT.mkdir()
+            pins = Mock()
+            pins.resolve.side_effect = lambda p: p
+            client = Mock()
+            digest = "a" * 40
+            name = "Traffic Cops S13E32 1080p HDTV H264-DARKFLiX"
+            filename = name.replace(" ", ".") + ".mkv"
+            owner = dict(hash=digest, name=name, state="stoppedDL", progress=0, size=200,
+                         save_path=str(scope), content_path=str(recovery.sorter.QBT_TEMP_ROOT / filename))
+            client.files.return_value = [dict(name=filename, size=200, priority=1, progress=0)]
+            client.info.return_value = [owner]
+            def gap(*args, **kwargs):
+                kwargs["on_existing_gap"](13, {"trafficcops"}, [], {32})
+                return "review", "gap"
+            check.side_effect = gap
+            def resume(token=None):
+                return recovery.resume_single(client, scope, digest, pins, token)
+            token = resume()["selection"]
+            client.info.return_value = [owner, dict(owner, hash="b" * 40)]
+            with self.assertRaises(ValueError):
+                resume(token)
+            client.info.return_value = [owner]
+            with self.assertRaises(ValueError):
+                resume("stale")
+            with patch.dict(owner, save_path=str(scope.parent)):
+                with self.assertRaises(ValueError):
+                    resume(token)
+            check.side_effect = None
+            check.return_value = ("completed", "already here")
+            with self.assertRaises(ValueError):
+                resume(token)
+            client.request.assert_not_called()
+            check.side_effect = gap
+            client.request.side_effect = lambda *_: owner.update(state="downloading")
+            self.assertEqual(resume(token)["state"], "downloading")
+            client.request.assert_called_once_with("POST", "/api/v2/torrents/start", {"hashes": digest})
+
     def test_maxton_staging_aliases_veto_peer_episodes(self):
         with tempfile.TemporaryDirectory() as root, patch.object(
                 recovery.sorter, "ws_root_for", return_value=Path(root)), patch.object(

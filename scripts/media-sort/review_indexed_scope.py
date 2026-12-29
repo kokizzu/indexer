@@ -920,7 +920,7 @@ UNKNOWN_TOTAL = "Contiguous so far; authoritative total unknown"
 
 
 def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_folders, *,
-             on_gaps=None, duplicate_peer=None, peer_episodes=()):
+             on_gaps=None, duplicate_peer=None, peer_episodes=(), on_existing_gap=None):
     season = re.findall(r"(?i)\bS(\d{1,3})\b", title)
     prefix = re.split(r"(?i)\bS\d{1,3}\b", title.split("[", 1)[0])[0].strip()
     named = NAMED_TOTALS.get(norm(prefix)) if not season else None
@@ -989,6 +989,11 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
             hint = ""
             outstanding = (set(gaps) - queued) | coverage["stalled"]
             scheduled = outstanding & scheduled_holds(aliases, number, now)
+            # A reviewed existing download can fill an internal gap without
+            # extending the set of episodes eligible for new searches.
+            if on_existing_gap is not None:
+                internal = {ep for ep in gaps if min(seen) < ep < max(seen)}
+                on_existing_gap(number, aliases, ranges, internal - queued - releases - scheduled)
             eligible = outstanding - releases - scheduled
             if not known:
                 key = (norm(prefix), number)
@@ -1190,7 +1195,8 @@ def flattened_extras(wrapper, stems, device):
         os.close(fd)
 
 
-def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None, peer_episodes=()):
+def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None, peer_episodes=(),
+           on_existing_gap=None):
     # A subtitle receipt applies only to the selected leaf, never its parent season.
     batch = lane == "english-subtitles" and re.search(
         r"\[\d+Ew(?:\d+|X|E)\]", scope.parent.name)
@@ -1237,7 +1243,8 @@ def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None,
                 return "review", NESTED_REVIEW
         elif lane == "episode-coverage":
             result = episodes(scope.name, files, queue_reader or live_queue, scope,
-                              on_gaps=on_gaps, duplicate_peer=duplicate_peer, peer_episodes=peer_episodes)
+                              on_gaps=on_gaps, duplicate_peer=duplicate_peer, peer_episodes=peer_episodes,
+                              on_existing_gap=on_existing_gap)
         elif lane == "english-subtitles":
             result = subtitles(scope, files)
             # Adding a nested video does not change the season directory's mtime.

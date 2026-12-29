@@ -739,6 +739,70 @@ def recover_specials(approved):
         return dict(result, state=owner[0]["state"])
 
 
+def resume_single(client, scope, digest, pins, approved=None):
+    if not re.fullmatch("[a-f0-9]{40}", digest):
+        raise ValueError("Expected one exact hash")
+    owners = client.info()
+    current = [row for row in owners if row["hash"] == digest]
+    if len(current) != 1:
+        raise ValueError("Expected one current owner")
+    info = current[0]
+    if (info["state"] != "stoppedDL" or info["progress"] != 0 or info.get("auto_tmm")
+            or info["save_path"] != str(scope)):
+        raise ValueError("Expected stopped zero-progress manual destination in reviewed season")
+    files = client.files(digest)
+    if len(files) != 1:
+        raise ValueError("Expected one member")
+    member = files[0]
+    name = member["name"]
+    temp = sorter.QBT_TEMP_ROOT
+    if (Path(name).name != name or Path(name).suffix.lower() not in sorter.VIDEO_EXTENSIONS
+            or UNSAFE.search(name) or UNSAFE.search(info["name"]) or not member["priority"]
+            or member["progress"] != 0 or member["size"] != info["size"] or info["size"] <= 0
+            or info["content_path"] != str(temp / name)):
+        raise ValueError("Unexpected member or temporary path")
+    for folder in (scope, temp):
+        path = pins.resolve(folder)
+        if path.resolve(strict=True) != folder or any(
+                child.name.casefold() == name.casefold() for child in path.iterdir()):
+            raise ValueError("Unexpected alias or occupied destination")
+    others = [row for row in owners if row["hash"] != digest]
+    result = dict(hash=digest, scope=str(scope), source=info["content_path"], file=name, size=info["size"])
+
+    def match(season, aliases, ranges, gaps):
+        target = episode(name, season, aliases, ranges)
+        if (not target or target not in gaps or target != episode(info["name"], season, aliases, ranges)
+                or not segment_matches(name, season, target, aliases)):
+            raise ValueError("Not a missing single episode")
+        coverage = review.queue_coverage(others, season, aliases, ranges, {target}, time.time())
+        if coverage["state"] != "checked" or coverage["queued"]:
+            raise ValueError("Other or ambiguous owner")
+        result["episode"] = target
+
+    state, reason = review.review(scope, "episode-coverage", queue_reader=lambda: others, on_existing_gap=match)
+    if state != "review" or "episode" not in result:
+        raise ValueError(reason)
+    token = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+    if approved is None:
+        return dict(result, selection=token)
+    if token != approved:
+        raise ValueError("Changed selection")
+    preflight([scope, temp], True)
+    latest = client.info()
+    fields = ("name", "state", "content_path", "save_path", "size", "progress", "auto_tmm")
+    if ([row["hash"] for row in latest if row["hash"] == digest] != [digest]
+            or any(row.get(key) != info.get(key) for row in latest if row["hash"] == digest for key in fields)
+            or {(row["hash"], row["name"]) for row in latest} != {(row["hash"], row["name"]) for row in owners}):
+        raise ValueError("Queue changed during review")
+    pins.recheck()
+    client.request("POST", "/api/v2/torrents/start", {"hashes": digest})
+    live = client.info(digest)
+    if len(live) != 1 or live[0]["save_path"] != str(scope) or live[0]["state"] not in {
+            "downloading", "stalledDL", "queuedDL", "checkingDL", "forcedDL"}:
+        raise ValueError("Start sent; inspect live owner before retry")
+    return dict(result, state=live[0]["state"])
+
+
 def main(mode):
     if mode == "coverage":
         return recover(Path(os.environ["MEDIA_REVIEW_SCOPE"]), None, None)
@@ -752,14 +816,20 @@ def main(mode):
         with PinnedPaths([scope], write=approved is not None) as pins:
             return detach_batch(sorter.QbtClient(), scope, os.environ["QBT_DETACH_HASH"], pins, approved)
     approved = None
-    if mode in ("apply", "specials-apply"):
+    if mode in ("apply", "specials-apply", "resume-apply"):
         approved = os.environ["MEDIA_RECOVERY_SELECTION"]
-    elif mode not in ("plan", "specials-plan"):
+    elif mode not in ("plan", "specials-plan", "resume-plan"):
         raise ValueError("Expected plan or apply")
     # Serialize recovery submissions without a persistent lock file.
     fd = os.open(search.STATE_DIR, os.O_DIRECTORY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if mode.startswith("resume-"):
+            scope = Path(os.environ["MEDIA_REVIEW_SCOPE"])
+            if scope.parent != sorter.ws_root_for(None):
+                raise ValueError("Expected Western staging season")
+            with PinnedPaths([scope, sorter.QBT_TEMP_ROOT], write=approved is not None) as pins:
+                return resume_single(sorter.QbtClient(), scope, os.environ["QBT_SORT_HASH"], pins, approved)
         if mode.startswith("specials-"):
             return recover_specials(approved)
         return recover(Path(os.environ["MEDIA_REVIEW_SCOPE"]), int(os.environ["QBT_SEARCH_ID"]),
