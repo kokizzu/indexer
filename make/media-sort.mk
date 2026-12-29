@@ -110,6 +110,8 @@ media-sort-subtitle-frames-test:
 media-sort-subtitle-recover-plan media-sort-subtitle-recover-apply:
 	MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -B scripts/media-sort/subtitle_timing.py $(@:media-sort-subtitle-recover-%=%)
 # Compare MEDIA_SUBTITLE_FILE and MEDIA_AUDIT_FILE at shared video timestamps.
+# For damaged video with one audio track per file, set MEDIA_SUBTITLE_AUDIO_SYNC=1
+# on timing, recover-plan and recover-apply. Never falls back automatically.
 media-sort-subtitle-timing:
 	python3 -B scripts/media-sort/subtitle_timing.py
 

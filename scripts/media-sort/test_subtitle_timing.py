@@ -8,6 +8,40 @@ import subtitle_timing as timing
 
 
 class TimingTest(unittest.TestCase):
+    def test_audio_probe_rejects_audio_errors_and_short_reads(self):
+        with patch.object(timing.subprocess, "run") as run:
+            run.return_value.stdout = bytes(6000)
+            run.return_value.stderr = b"[h264 @ 0xabc] mmco: unref short failure\n"
+            self.assertEqual(len(timing.audio_sample(5, 28)), 3000)
+            run.return_value.stderr += b"[aac @ 0xabc] invalid data\n"
+            with self.assertRaises(ValueError):
+                timing.audio_sample(5, 28)
+            run.return_value.stderr = b""
+            run.return_value.stdout = bytes(5998)
+            with self.assertRaises(ValueError):
+                timing.audio_sample(5, 28)
+
+    def test_audio_alignment_requires_one_offset_across_episode(self):
+        rng = random.Random(42)
+        a = [rng.randrange(-5000, 5000) for _ in range(3000)]
+        delayed = (a, [0]*12 + a[:-12])
+        delay, scores = timing.audio_offset([delayed]*7)
+        self.assertEqual(delay, 12)
+        self.assertTrue(timing.aligned(scores))
+        for bad in (a, list(reversed(a)), [0]*len(a), [0]*55 + a[:-55]):
+            with self.assertRaises(ValueError):
+                timing.audio_offset([delayed]*6 + [(a, bad)])
+
+    def test_dated_urzila_sibling_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            donor = Path(tmp) / "Urzila.S01E01.1080p.HDTV.H264-DARKFLiX[EZTVx.to].mkv"
+            keeper = Path(tmp) / "Urzila (2026) - S01E01 - HDTV-720p - bigilli.mp4"
+            self.assertEqual(timing.destination(donor, keeper), keeper.with_suffix(".eng.srt"))
+            for wrong in ("2025", "S01E02"):
+                with self.assertRaises(ValueError):
+                    timing.destination(donor, keeper.with_name(keeper.name.replace(
+                        "2026" if wrong == "2025" else "S01E01", wrong)))
+
     def test_plan_binds_the_reviewed_pair(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(timing, "PinnedPaths") as pins, \
                 patch.object(timing, "inspect_cached_receipt") as receipt, \
