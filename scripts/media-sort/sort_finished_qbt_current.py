@@ -115,7 +115,12 @@ PRESIDENT_CURTIS_S01_TOTAL = 10
 # https://fremantle.com/news/5-locks-in-fremantles-wentworth-beyond-bars
 BEYOND_BARS_TITLES = ("Wentworth Prison Beyond Bars", "Wentworth Halfway Home", "Wentworth Beyond Bars")
 BEYOND_BARS_KEYS = frozenset(title.lower().replace(" ", "") for title in BEYOND_BARS_TITLES)
+MAXTON_TITLES = ("Maxton Hall The World Between Us", "Maxton Hall Die Welt zwischen uns")
+MAXTON_KEYS = frozenset(title.lower().replace(" ", "") for title in MAXTON_TITLES)
 EXACT_WESTERN_TOTALS = {
+    # https://www.primevideo.com/detail/0G88E4BE21TZA35FIJ8U6ZBKJW
+    # https://www.primevideo.com/detail/0QLSFJPFR39IUZVB490POFMPZJ
+    **{(key, season): 6 for key in MAXTON_KEYS for season in (2, 3)},
     # https://www.tvguide.co.uk/schedule/81a9542e-d764-5d8e-a986-246fb5907613/wentworth-prison-beyond-bars
     **{(key, 1): 6 for key in BEYOND_BARS_KEYS},
     ("90dayfiance", 8): 19,  # https://www.justwatch.com/us/tv-show/90-day-fiance/season-8
@@ -2814,6 +2819,8 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
         aliases = OTHER_WAY_TITLES if not eastern and norm(title) in OTHER_WAY_KEYS else (title,)
         if not eastern and season == 1 and norm(title) in BEYOND_BARS_KEYS:
             aliases = BEYOND_BARS_TITLES
+        if not eastern and season in (2, 3) and norm(title) in MAXTON_KEYS:
+            aliases = MAXTON_TITLES
         return Rule(
             "nested_western_gap" if nested_gap else "generic_live_action_episode",
             "live_action_episode",
@@ -4514,6 +4521,8 @@ def destination_for(
                 display = ", ".join(rule.aliases)
             else:
                 display = old.name[:season_match.start()].strip()
+    if rule.aliases == MAXTON_TITLES and norm(display) in MAXTON_KEYS:
+        display = ", ".join(MAXTON_TITLES)
     year_suffix = ""
     if year is not None and not re.search(rf"(?<!\d){year}$", display):
         year_suffix = f" {year}"

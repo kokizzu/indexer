@@ -7,6 +7,38 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_maxton_hall_split_languages_share_episode_ownership(self):
+        import sort_finished_qbt_current as sorter
+        root = sorter.ws_root_for(None)
+        en = root / "Maxton Hall The World Between Us S02 [5-6of_w0]"
+        de = root / "Maxton Hall Die Welt zwischen uns S02 [4-4of_w0]"
+        third = root / "Maxton Hall The World Between Us, Maxton Hall Die Welt zwischen uns S03 2026 [2of6Ew0]"
+        files = {
+            en: [en / f"Maxton.Hall.The.World.Between.Us.S02E{ep:02}.mkv" for ep in (5, 6)],
+            de: [de / "Maxton.Hall.Die.Welt.zwischen.uns.S02E04.Secrets.mkv"],
+        }
+        for scope, peer in ((de, en), (en, de)):
+            row = inspect_season(scope, files[scope], [], [scope, peer, third], [], 0, video_reader=files.get)
+            self.assertEqual(row["state"], "overlap")
+            self.assertEqual(row["others"], [str(peer)])
+            self.assertEqual(row["coverage"]["unseen"], [1, 2, 3])
+            source = files[scope][0]
+            rule = sorter.rule_for(None, {"name": source.name}, root / source.name)
+            self.assertEqual(rule.total, 6)
+            self.assertIn(peer.name.split(" S02")[0], rule.aliases)
+        with patch.object(sorter, "matching_dirs", side_effect=lambda folder, *a, **kw:
+                          [en, de] if folder == root else []), patch.object(
+                sorter, "episode_set", side_effect=lambda p, *a: {5, 6} if p == en else {4}), patch.object(
+                sorter, "library_video_count", return_value=1):
+            target, _, old, owned, peers = sorter.destination_for(rule, root / source.name)
+        self.assertEqual((old, owned, peers), (en, {4, 5, 6}, [de]))
+        self.assertEqual(target, root / "Maxton Hall The World Between Us, Maxton Hall Die Welt zwischen uns S02 [4-6of6Ew0]")
+        queued = [{"name": "Maxton Hall Die Welt zwischen uns S03E06 Checkmate", "progress": 1}]
+        lone = root / "Maxton Hall The World Between Us S03 [5of_w0]"
+        members = [lone / f"Maxton.Hall.The.World.Between.Us.S03E{ep:02}.mkv" for ep in range(1, 6)]
+        row = inspect_season(lone, members, queued, [lone, de], [], 0)
+        self.assertEqual((row["queued"], row["missing"]), ([6], []))
+
     def test_wentworth_spinoff_release_window_and_alias_ownership(self):
         import sort_finished_qbt_current as sorter
         root = sorter.ws_root_for(None)

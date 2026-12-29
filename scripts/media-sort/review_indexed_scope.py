@@ -612,6 +612,7 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    *((season, 6, sorter.MAXTON_KEYS) for season in (2, 3)),
     (1, 6, sorter.BEYOND_BARS_KEYS),
     *((1, total, set(map(norm, names))) for names, total in sorter.KOREAN_DRAMAS_2026),
     # Peacock counts Aftersun E28 and the reunion E36 in S08.
@@ -815,9 +816,6 @@ SEASON_TOTALS = {
     ("robandromeshvs", 9): 4,  # https://www.sky.com/watch/rob-and-romesh-vs/series-9
     ("lucyworsleyskeystothecastle", 1): 4,  # https://www.pbs.org/about/about-pbs/blogs/news/new-fourpart-series-lucy-worsleys-keys-to-the-castle-premieres-sundays-december-627/
     ("thekardashians", 8): 10,  # https://telly-tracker.com/episodes/Kf1BV/the-kardashians-2022-s08-e10-who-we-are
-    ("maxtonhalltheworldbetweenus", 3): 6,  # https://www.primevideo.com/detail/0QLSFJPFR39IUZVB490POFMPZJ
-    ("maxtonhalldieweltzwischenuns", 3): 6,
-    ("maxtonhalltheworldbetweenusmaxtonhalldieweltzwischenuns", 3): 6,
     ("thesplitup", 1): 6,  # https://www.primevideo.com/detail/0ITQQNIU79KRUNHRDYI9VX6XAC
     ("viennagame", 1): 6,  # https://www.hulu.com/series/5bd39bd1-01a0-4c7a-bb7a-c0eb4f2c7088?tab=episodes
     ("ijackwright", 2): 6,  # https://www.britbox.com/us/season/I_Jack_Wright_S2_10370808
