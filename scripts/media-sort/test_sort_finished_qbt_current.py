@@ -1284,6 +1284,26 @@ def test_revision_limit_uses_smallest_release():
     assert MODULE.release_version("Show S10E01.mkv") == 1
 
 
+def test_comma_in_western_title_keeps_nested_gap_in_existing_season():
+    with tempfile.TemporaryDirectory() as folder:
+        final = Path(folder) / "_ws"
+        staging = final.parent / "_ws2sort"
+        season = staging / "I, Jack Wright S02 2026 [-4,6of6Ew0]"
+        release = season / "I.Jack.Wright.S02.1080p.WEB.H264-MIXED"
+        release.mkdir(parents=True)
+        source = release / "I.Jack.Wright.S02E05.1080p.AMZN.WEB-DL.DDP5.1.H264-playWEB.mkv"
+        source.touch()
+        for ep in (1, 2, 3, 4, 6):
+            (season / f"I.Jack.Wright.S02E{ep:02}.mkv").touch()
+        with patch.object(MODULE, "WESTERN_FINAL", final):
+            rule = MODULE.rule_for(None, {"name": release.name, "save_path": str(season)}, source)
+            assert MODULE.destination_for(rule, source)[0] == final / "I, Jack Wright S02 2026 [6Ew0]"
+            with patch.dict(os.environ, {"QBT_DEFER_MARKER_DIRS": json.dumps([str(season)])}):
+                assert MODULE.destination_for(rule, source)[0] == season
+            assert not MODULE.matching_dirs(staging, ("I Jack Wright",), 1)
+            assert not MODULE.matching_dirs(staging, ("Jack Wright",), 2)
+
+
 def test_year_tagged_pack_fills_existing_western_gap():
     with tempfile.TemporaryDirectory() as folder:
         final = Path(folder) / "_ws"
@@ -2158,6 +2178,7 @@ def main() -> None:
     test_qbt_episode_duplicate_losers_preserves_omake_scope_and_uncertain_editions()
     test_complete_short_judas_titles()
     test_revision_limit_uses_smallest_release()
+    test_comma_in_western_title_keeps_nested_gap_in_existing_season()
     test_year_tagged_pack_fills_existing_western_gap()
     test_nested_western_gap_uses_audited_total()
     test_exact_plan_keeps_other_owner_paths()

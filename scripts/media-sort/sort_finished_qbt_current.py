@@ -3065,6 +3065,9 @@ def matching_dirs(
                 re.IGNORECASE,
             ):
                 continue
+        # "I, Jack Wright" is one title, not the aliases "I" and "Jack Wright".
+        if root in (WESTERN_FINAL, WESTERN_FINAL.parent / "_ws2sort"):
+            title_text = re.sub(r"^I,\s+(?=\S)", "I ", title_text, flags=re.IGNORECASE)
         title_segments = [part.strip() for part in title_text.split(",")]
         title_segments.extend(
             part.strip() for part in re.findall(r"\(([^()]*)\)", title_text)
