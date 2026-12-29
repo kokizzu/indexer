@@ -67,7 +67,16 @@ def main() -> None:
         assert moved["srt_sha256"] != result["srt_sha256"]
         assert moved["cue_text_sha256"] == result["cue_text_sha256"]
         for malformed in (b"", b"not SRT", english + b"\n\ntrailing text", english.replace(b"story", b"\xff")):
-            assert MODULE.evidence(media, 10, 2, malformed)["cue_text_sha256"] is None
+            rejected = MODULE.evidence(media, 10, 2, malformed)
+            assert rejected["cue_text_sha256"] is None
+            assert rejected["cue_error"] and "trailing text" not in json_text(rejected)
+        extra = MODULE.evidence(media, 10, 2, english + b"\n\ntrailing text")
+        assert extra["cue_error"].startswith("block 3: invalid index")
+        assert extra["cue_text_sha256"] is None
+        hint = extra["untimed_render_sha256"]
+        assert hint == MODULE.evidence(media, 10, 2, shifted + b"\n\ntrailing text")["untimed_render_sha256"]
+        assert hint != MODULE.evidence(media, 10, 2, english + b"\n\nother text")["untimed_render_sha256"]
+        assert "untimed_render_sha256" not in MODULE.evidence(media, 10, 2, b"\xff")
         numbered = english.replace(b"the story", b"the story\n123")
         assert MODULE.evidence(media, 10, 2, numbered)["cue_text_sha256"] != result["cue_text_sha256"]
 

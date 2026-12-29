@@ -51,18 +51,31 @@ def inspect_embedded_subtitle(
 
 def cue_text_digest(text: str) -> str | None:
     """Ordered SRT cue text only, not evidence of timing, cut or audio equivalence."""
-    if not text.strip() or "\ufffd" in text:
-        return None
+    return cue_comparison(text)[0]
+
+
+def cue_comparison(text: str) -> tuple[str | None, str | None]:
+    if not text.strip():
+        return None, "empty stream"
+    if "\ufffd" in text:
+        return None, "invalid text encoding"
     digest = hashlib.sha256()
-    for block in re.split(r"\n[ \t]*\n+", text.replace("\r\n", "\n").strip()):
+    blocks = re.split(r"\n[ \t]*\n+", text.replace("\r\n", "\n").strip())
+    for number, block in enumerate(blocks, 1):
         parts = block.split("\n", 2)
-        if len(parts) != 3 or not parts[0].isdecimal() or not TIMESTAMP.fullmatch(parts[1]):
-            return None
+        if not parts[0].isdecimal():
+            return None, (f"block {number}: invalid index "
+                          f"({len(block)} characters, lines={len(block.splitlines())}, "
+                          f"{len(TIMESTAMP.findall(block))} timestamps)")
+        if len(parts) < 2 or not TIMESTAMP.fullmatch(parts[1]):
+            return None, f"block {number}: invalid timing"
+        if len(parts) < 3 or not parts[2].strip():
+            return None, f"block {number}: empty cue"
         body = " ".join(parts[2].split())
-        if not body or TIMESTAMP.search(body):
-            return None
+        if TIMESTAMP.search(body):
+            return None, f"block {number}: embedded timing"
         digest.update(body.encode("utf-8") + b"\n")
-    return digest.hexdigest()
+    return digest.hexdigest(), None
 
 
 ENGLISH_PAIR = re.compile(
@@ -89,8 +102,17 @@ def dialogue_distribution(text: str) -> dict:
 
 def evidence(path: Path, size: int, stream_index: int, data: bytes):
     text = data.decode("utf-8-sig", errors="replace")
-    digest = cue_text_digest(text)
+    digest, error = cue_comparison(text)
+    diagnostics = {}
+    if error:
+        diagnostics["cue_error"] = error
+        # Diagnostic only: retain indices and untimed lines, never substitute
+        # this for a parsed cue digest in track approval or recovery.
+        if "\ufffd" not in text and TIMESTAMP.search(text):
+            render = " ".join("<time>" if TIMESTAMP.fullmatch(line) else line for line in text.splitlines())
+            diagnostics["untimed_render_sha256"] = hashlib.sha256(" ".join(render.split()).encode()).hexdigest()
     return {
+        **diagnostics,
         "path": str(path),
         "size": size,
         "stream_index": stream_index,
