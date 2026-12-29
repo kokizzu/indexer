@@ -109,6 +109,9 @@ KNOWN_COMPLETED_FILM_ROUTES = (
         ("The Secret of NIMH", "Secret of NIMH"),
     ),
 )
+# https://thetvdb.com/series/president-curtis/seasons/official/1
+PRESIDENT_CURTIS_S01_TOTAL = 10
+
 EXACT_WESTERN_TOTALS = {
     ("90dayfiance", 8): 19,  # https://www.justwatch.com/us/tv-show/90-day-fiance/season-8
     ("annapigeon", 1): 10,  # https://pressroom.versantmedia.com/usa/shows/anna-pigeon/press-releases/usa-networks-new-original-drama-series-anna-pigeon-premiere
@@ -1827,6 +1830,15 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
     name = str(info.get("name") or source.name)
     lower = name.lower()
     parsed = parse_season_episode(name)
+
+    # Western release labels do not make this Adult Swim cartoon live action.
+    if (parsed and parsed[0] == 1 and 1 <= parsed[1] <= PRESIDENT_CURTIS_S01_TOTAL
+            and parsed == parse_season_episode(source.name)
+            and all(re.match(r"^President[ ._-]+Curtis[ ._-]+S01E\d{2}(?![\dE]|-\d)", value, re.I)
+                    for value in (name, source.name))):
+        return Rule("president_curtis_s01", "anime_episode", ANIME_STAGING,
+                    "President Curtis", ("President Curtis",), 1, parsed[1],
+                    year=2026, total=PRESIDENT_CURTIS_S01_TOTAL)
 
     # The Judas continuation is labelled Special only in the torrent title.
     if (re.fullmatch(r"\[Judas\] Wonder Egg Priority - S01E13 \(Special\)(?: \[.*\])?", name, re.I)

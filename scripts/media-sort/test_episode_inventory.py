@@ -7,6 +7,25 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_president_curtis_cartoon_gap_and_legacy_staging(self):
+        import sort_finished_qbt_current as sorter
+        root = sorter.ws_root_for(None)
+        scope = root / "President Curtis S01 [-3,5-10of_w0]"
+        files = [scope / f"President.Curtis.S01E{n:02}.720p.HEVC.x265-MeGusta.mkv"
+                 for n in range(1, 11) if n != 4]
+        files += [scope / f"President.Curtis.S01E{n:02}.1080p.mkv" for n in (7, 8, 10)]
+        row = inspect_season(scope, files, [], [], [], 0)
+        self.assertEqual((row["known"], row["missing"], row["repeated"]), (10, [4], [7, 8, 10]))
+        source = root / "President.Curtis.S01E04.720p.HEVC.x265-MeGusta.mkv"
+        rule = sorter.rule_for(None, {"name": "President Curtis S01E04 720p HEVC x265-MeGusta"}, source)
+        self.assertEqual((rule.root, rule.kind, rule.episode, rule.total),
+                         (sorter.ANIME_STAGING, "anime_episode", 4, 10))
+        with patch.object(sorter, "matching_dirs", return_value=[]), patch.object(
+            sorter, "indexed_children", return_value=[{"path": str(scope), "is_dir": 1}]
+        ), patch.object(sorter, "indexed_videos", return_value=[{"path": str(files[0])}]):
+            with self.assertRaisesRegex(ValueError, "cartoon reconciliation"):
+                sorter.destination_for(rule, source)
+
     def test_hyphenated_hdtv_queue_is_not_an_episode_range(self):
         scope = Path("Anna Pigeon S01 [1,3,6-8of_w0]")
         files = [scope / f"Anna.Pigeon.S01E{n:02}.720p.mkv" for n in (1, 3, 6, 7, 8)]

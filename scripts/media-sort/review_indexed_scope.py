@@ -747,6 +747,7 @@ INSTALLMENT_ALIASES = (
 
 SEASON_TOTALS = {
     **sorter.EXACT_WESTERN_TOTALS,
+    ("presidentcurtis", 1): sorter.PRESIDENT_CURTIS_S01_TOTAL,
     ("falsememory", 1): 7,  # https://www.bilibili.com/bangumi/media/md23774118
     ("batwheels", 4): 9,  # https://www.hbomax.com/show/452d85bb-bb46-4f16-bc58-26e5391d200d/s4
     ("getjiro", 1): 10,  # https://www.tvmaze.com/shows/77795/get-jiro/episodeguide
