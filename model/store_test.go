@@ -435,7 +435,13 @@ func TestRenameEntriesManyUsesScopedClickHouseMutation(t *testing.T) {
 	if len(seen) != 2 {
 		t.Fatalf("expected an insert followed by a scoped delete, got %d requests: %#v", len(seen), seen)
 	}
-	for _, expected := range []string{"INSERT INTO entries (path, dir, base, ext, root, rootKind, is_dir, size, modified_at, fingerprint, content)", "SELECT multiIf", "startsWith(path, concat('/incoming/Show', '/'))", "FROM entries"} {
+	for _, expected := range []string{
+		"INSERT INTO entries (path, dir, base, ext, root, rootKind, is_dir, size, subtree_size, subtree_files, subtree_dirs, modified_at, fingerprint, content)",
+		"SELECT multiIf",
+		", is_dir, size, subtree_size, subtree_files, subtree_dirs, modified_at, fingerprint, ",
+		"startsWith(path, concat('/incoming/Show', '/'))",
+		"FROM entries",
+	} {
 		if !strings.Contains(seen[0], expected) {
 			t.Fatalf("renamed subtree insert missing %q: %s", expected, seen[0])
 		}

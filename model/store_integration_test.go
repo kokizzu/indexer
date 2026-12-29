@@ -119,6 +119,22 @@ func TestStoreIntegrationWithClickHouse(t *testing.T) {
 		t.Fatalf("expected duplicate group, got %#v", dups)
 	}
 
+	if err := store.RefreshDirectoryStats([]string{entries[1].Path}); err != nil {
+		t.Fatal(err)
+	}
+	const renamed = "/library/_ws/Renamed"
+	if err := store.RenameEntries(entries[0].Path, renamed); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := store.LoadEntriesUnder(renamed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(moved) != 3 || moved[0].Path != renamed || moved[0].SubtreeFiles != 2 ||
+		moved[0].SubtreeSize != entries[1].Size+entries[2].Size {
+		t.Fatalf("renamed directory lost its totals: %+v", moved)
+	}
+
 	historyEntry := ManageHistoryEntry{
 		ID:              "hist-1",
 		Action:          "categorize",

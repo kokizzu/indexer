@@ -526,8 +526,9 @@ func (s *Store) RenameEntriesMany(moves []PathMove) error {
 	extExpr := "lowerUTF8(extract(" + baseExpr + ", '\\\\.[^.]+$'))"
 	contentValue := "if(is_dir = 1, " + baseExpr + ", if(" + rootExpr + " = '/', substring(" + pathExpr + ", 2), substring(" + pathExpr + ", length(" + rootExpr + ") + 2)))"
 	contentExpr := clickHouseIndexableText(contentValue)
-	columns := "path, dir, base, ext, root, rootKind, is_dir, size, modified_at, fingerprint, content"
-	selectValues := strings.Join([]string{pathExpr, dirExpr, baseExpr, extExpr, rootExpr, rootKindExpr, "is_dir", "size", "modified_at", "fingerprint", contentExpr}, ", ")
+	const unchanged = "is_dir, size, subtree_size, subtree_files, subtree_dirs, modified_at, fingerprint"
+	columns := "path, dir, base, ext, root, rootKind, " + unchanged + ", content"
+	selectValues := strings.Join([]string{pathExpr, dirExpr, baseExpr, extExpr, rootExpr, rootKindExpr, unchanged, contentExpr}, ", ")
 	where := strings.Join(conditions, " OR ")
 	insertQuery := "INSERT INTO entries (" + columns + ") SELECT " + selectValues + " FROM entries WHERE " + where
 	if err := s.Exec(insertQuery); err != nil {
