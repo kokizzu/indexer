@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,29 +159,6 @@ type QueueStatus struct {
 	CurrentMediaSeconds     float64 `json:"currentMediaSeconds"`
 	CurrentMoveMiBPerSecond float64 `json:"currentMoveMiBPerSecond"`
 	LastMoveMiBPerSecond    float64 `json:"lastMoveMiBPerSecond"`
-}
-
-// OpenMaintenance attaches to a running service without creating, migrating
-// or recovering its queues. Startup recovery belongs only to the owner.
-func OpenMaintenance(path string) (*Store, error) {
-	if path == "" {
-		return nil, errors.New("media ops database path is empty")
-	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return nil, err
-	}
-	uri := url.URL{Scheme: "file", Path: abs, RawQuery: "mode=rw&_pragma=busy_timeout(5000)&_pragma=synchronous(FULL)&_pragma=foreign_keys(ON)"}
-	db, err := sql.Open("sqlite", uri.String())
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	if err := db.Ping(); err != nil {
-		db.Close()
-		return nil, err
-	}
-	return &Store{db: db}, nil
 }
 
 // Open initializes the service owner and recovers abandoned work on startup.

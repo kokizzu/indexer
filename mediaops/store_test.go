@@ -628,7 +628,7 @@ func TestMaintenanceDoesNotRecoverLiveRun(t *testing.T) {
 	if err := owner.UpsertPlan(run, []PlanItem{{ID: "one", State: "running"}}); err != nil {
 		t.Fatal(err)
 	}
-	maintenance, err := OpenMaintenance(path)
+	maintenance, err := AttachWorker(path)
 	if err != nil {
 		t.Fatal(err)
 	}

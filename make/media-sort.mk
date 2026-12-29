@@ -649,6 +649,11 @@ media-ops-arrivals-reconcile-plan media-ops-arrivals-reconcile-apply:
 media-ops-arrivals-reconcile-test:
 	python3 -B scripts/media-sort/test_reconcile_arrival.py
 
+# Repair the record of a still-running integrity worker, never launch a worker.
+.PHONY: media-ops-live-integrity-plan media-ops-live-integrity-apply
+media-ops-live-integrity-plan media-ops-live-integrity-apply:
+	MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -B scripts/media-sort/reconcile_live_integrity.py $(patsubst media-ops-live-integrity-%,%,$@) "$(MEDIA_OPS_DB)"
+
 .PHONY: media-ops-arrivals-log
 media-ops-arrivals-log:
 	journalctl --user -u 'indexer-arrival-check*.service' -n 30 --no-pager

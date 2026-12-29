@@ -50,6 +50,26 @@ class ArrivalReconciliation(unittest.TestCase):
     def review(self, token=None):
         return repair.reconcile(self.db, self.run, self.item, token)
 
+    def test_interrupted_live_integrity(self):
+        import reconcile_live_integrity as live
+        with sqlite3.connect(self.db) as db:
+            db.execute("""UPDATE media_ops_runs SET task='full-video-decode',queue_name='integrity-check',
+                status='interrupted',phase='interrupted',last_error='Run interrupted by Indexer restart',finished_at=''""")
+            db.execute("""UPDATE media_ops_items SET error='running media ops item not found: '||run_id||'/'||item_id""")
+            db.execute("""INSERT INTO media_ops_run_steps
+                (run_id,sequence,phase,status,started_at,updated_at,finished_at)
+                VALUES (?,1,'full-decode','interrupted','start','end','2026-01-01T00:00:01Z')""", (self.run,))
+        plan = live.review(self.db, self.run, [self.item])
+        with self.assertRaisesRegex(ValueError, "advancing"):
+            live.review(self.db, self.run, [self.item], plan["token"])
+        with patch.object(live, "progress", side_effect=[{"other": 1}, {"other": 2}]), patch.object(live.time, "sleep"):
+            live.review(self.db, self.run, [self.item], plan["token"])
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT status FROM media_ops_runs").fetchone(), ("running",))
+            self.assertEqual(db.execute("SELECT state FROM media_ops_items").fetchone(), ("verified",))
+        with self.assertRaises(ValueError):
+            live.review(self.db, self.run, [self.item])
+
     def test_exact_pass_only_once(self):
         plan = self.review()
         with self.assertRaises(ValueError):

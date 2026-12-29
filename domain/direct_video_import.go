@@ -68,7 +68,7 @@ func ReconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 		if err := check(); err != nil || !apply {
 			return err
 		}
-		store, err := mediaops.OpenMaintenance(cfg.MediaOpsDB)
+		store, err := mediaops.AttachWorker(cfg.MediaOpsDB)
 		if err != nil {
 			return err
 		}
