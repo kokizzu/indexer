@@ -1595,6 +1595,14 @@ def test_library_snapshot_explicitly_denied_title_scope_is_rejected() -> None:
         MODULE.reset_library_index()
 
 
+def test_high_korea_eastern_staging():
+    name = "High Korea Under the Influence S01E04 1080p HEVC x265-MeGusta"
+    source = Path("/incoming/_ws2sort") / (name.replace(" ", ".") + ".mkv")
+    rule = MODULE.rule_for(None, {"name": name}, source)
+    assert (rule.root, rule.season, rule.episode, rule.total) == (MODULE.EASTERN_STAGING, 1, 4, 7)
+    assert "highkoreayakhansaramdeul" in MODULE.library_title_hints([{"name": name}])
+
+
 def test_husband_2026_eastern_routing_avoids_parallel_season():
     root = MODULE.WESTERN_FINAL.parent / "_ws2sort"
     peer = root / "The Husband 2026 S01 [1,3-12of_w0]"
@@ -2005,6 +2013,7 @@ def main() -> None:
     if focused_case:
         raise SystemExit(f"unknown MEDIA_SORT_TEST_CASE: {focused_case}")
     test_preferred_episode_in_stale_marker_folder()
+    test_high_korea_eastern_staging()
     test_husband_2026_eastern_routing_avoids_parallel_season()
     test_short_cartoon_title_finds_existing_western_staging()
     label = "AOTU World Reborn, AOTU Shijie Reborn"

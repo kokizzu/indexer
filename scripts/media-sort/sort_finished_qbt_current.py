@@ -1499,6 +1499,8 @@ OTHER_WAY_TITLES = ("90 Day Fiancé: The Other Way", "90 Day Fiance The Other Wa
 OTHER_WAY_KEYS = frozenset(map(norm, OTHER_WAY_TITLES))
 HUSBAND_2026_TITLES = ("The Husband 2026", "Gyeolhonui Wanseong")
 HUSBAND_2026_KEYS = frozenset(map(norm, HUSBAND_2026_TITLES))
+HIGH_KOREA_TITLES = ("High Korea Under the Influence", "High Korea Yakhan Saramdeul")
+HIGH_KOREA_KEYS = frozenset(map(norm, HIGH_KOREA_TITLES))
 
 
 def title_keys(value: str) -> set[str]:
@@ -1513,6 +1515,8 @@ def title_keys(value: str) -> set[str]:
         keys.update(OTHER_WAY_KEYS)
     if keys & HUSBAND_2026_KEYS:
         keys.update(HUSBAND_2026_KEYS)
+    if keys & HIGH_KOREA_KEYS:
+        keys.update(HIGH_KOREA_KEYS)
     return keys
 
 
@@ -2201,6 +2205,13 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
             18,
             60,
             year=2026,
+        )
+
+    if parsed and parsed[0] == 1 and norm(display_title(name)) in HIGH_KOREA_KEYS:
+        return Rule(
+            "high_korea", "live_action_episode", EASTERN_STAGING,
+            ", ".join(HIGH_KOREA_TITLES), HIGH_KOREA_TITLES,
+            parsed[0], parsed[1], year=2026, total=7,
         )
 
     if parsed and parsed[0] == 1 and norm(display_title(name)) in HUSBAND_2026_KEYS:
@@ -4255,7 +4266,7 @@ def destination_for(
                 search_root, rule.aliases, rule.season, auxiliary_scope=auxiliary_scope,
             ))
     check_cartoon = not matches and rule.kind == "anime_episode" and rule.root == ANIME_STAGING
-    if check_cartoon or rule.key == "the_husband_2026":
+    if check_cartoon or rule.key in {"the_husband_2026", "high_korea"}:
         # Legacy seasons can be in Western staging with live integrity claims.
         # Do not create a second season or implicitly migrate a different root.
         keys = {norm(alias) for alias in rule.aliases}
