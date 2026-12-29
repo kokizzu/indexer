@@ -251,6 +251,72 @@ def test_kanata_batch_stays_in_existing_incomplete_season() -> None:
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
 
 
+def test_black_clover_s02_finale_stays_in_existing_final_season() -> None:
+    assert MODULE.global_anime_season_total("Black Clover S02E13", 2) == 13
+    episode = MODULE.global_anime_episode("[SubsPlease] Black Clover - 183 (480p).mkv")
+    assert episode and episode[2:] == (2, 13, 13), episode
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        anime_final = base / "_as"
+        anime_staging = base / "_as-new"
+        content = base / "download"
+        anime_final.mkdir()
+        anime_staging.mkdir()
+        content.mkdir()
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = anime_final, anime_staging
+        existing = anime_final / "Black Clover S02 2026 [12Ew0]=check"
+        existing.mkdir()
+        for absolute in range(171, 183):
+            (existing / f"[SubsPlease] Black Clover - {absolute} (480p).mkv").write_bytes(b"keeper")
+        name = "[SubsPlease] Black Clover - 183 (480p) [A87443EA].mkv"
+        source = content / name
+        source.write_bytes(b"episode 183")
+        entry = {"name": name, "size": source.stat().st_size, "priority": 1}
+        info = {
+            "hash": "black-clover-s02-finale",
+            "name": name,
+            "progress": 1,
+            "amount_left": 0,
+            "save_path": str(content),
+            "content_path": str(source),
+            "size": source.stat().st_size,
+        }
+
+        class BlackCloverQbt:
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return [entry]
+
+        try:
+            client = BlackCloverQbt()
+            rule = MODULE.rule_for(client, info, source)
+            assert rule and (rule.root, rule.season, rule.episode, rule.total) == (
+                anime_staging, 2, 13, 13,
+            ), rule
+            with patch.object(MODULE, "manual_alias_rows", return_value=[]), \
+                    patch.object(MODULE, "verify_media_integrity", MODULE.sha256_file), \
+                    patch.object(MODULE, "english_subtitle_status", return_value=True):
+                rows = MODULE.build_plan(
+                    client,
+                    infos_override=[info],
+                    managed_paths_by_hash_override={},
+                    source_by_hash_override={info["hash"]: source},
+                    library_index_ready=True,
+                )
+            assert len(rows) == 1, rows
+            row = rows[0]
+            target = Path(row["destination_dir"])
+            assert row["status"] == "apply", row
+            assert row["action"] == "move_remove_qbt", row
+            assert target.parent == anime_final, row
+            assert target.name == "Black Clover S02 2026 [13Ew0]=check", row
+            assert str(existing) in row["merge_sources"].split(";"), row
+        finally:
+            MODULE.reset_library_index()
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+
+
 def replay_planner_mix(batches, manifests, sources, expected):
     """Reproduce the 354 reserved / 2 unresolved / 4 routed workload without a live client."""
     infos = list(batches)
@@ -1908,6 +1974,10 @@ def main() -> None:
         test_kanata_batch_stays_in_existing_incomplete_season()
         print("PASS Kanata batch remains in the existing 24-episode incomplete season")
         return
+    if focused_case == "black-clover":
+        test_black_clover_s02_finale_stays_in_existing_final_season()
+        print("PASS Black Clover S02 E183 completes and merges into _as")
+        return
     if focused_case:
         raise SystemExit(f"unknown MEDIA_SORT_TEST_CASE: {focused_case}")
     test_preferred_episode_in_stale_marker_folder()
@@ -2199,12 +2269,12 @@ def main() -> None:
         "[SubsPlease] Black Clover - 181 (480p) [hash].mkv"
     )
     assert black_clover_181 is not None
-    assert black_clover_181[2:] == (2, 11, None)
+    assert black_clover_181[2:] == (2, 11, 13)
     black_clover_182 = MODULE.global_anime_episode(
         "[SubsPlease] Black Clover - 182 (480p) [hash].mkv"
     )
     assert black_clover_182 is not None
-    assert black_clover_182[2:] == (2, 12, None)
+    assert black_clover_182[2:] == (2, 12, 13)
     with tempfile.TemporaryDirectory() as tmp:
         final = Path(tmp) / "_as"
         staging = Path(tmp) / "_as-new"
@@ -2221,10 +2291,11 @@ def main() -> None:
                 "[Judas] Black Clover - S02E13.mkv",
             ):
                 rule = MODULE.rule_for(None, {"name": name}, staging / name)
-                assert rule and (rule.season, rule.episode, rule.total) == (2, 13, None), rule
+                assert rule and (rule.season, rule.episode, rule.total) == (2, 13, 13), rule
+                assert rule.root == staging, rule
                 target, _, old, existing, merges = MODULE.destination_for(rule)
                 assert old == season and existing == set(range(1, 13)) and not merges
-                assert target == staging / "Black Clover S02 2026 [13of_w0]=check", target
+                assert target == final / "Black Clover S02 2026 [13Ew0]=check", target
         finally:
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = roots
 
@@ -5347,7 +5418,7 @@ def main() -> None:
         qbt_root = root / "download"
         final_root.mkdir()
         qbt_root.mkdir()
-        season = staging_root / "Black Clover S02 2026 [12of_w0]=check"
+        season = staging_root / "Black Clover S02 2026 [12of13Ew0]=check"
         season.mkdir(parents=True)
         for episode in range(171, 183):
             (season / f"[SubsPlease] Black Clover - {episode} (480p).mkv").write_bytes(
@@ -5390,7 +5461,7 @@ def main() -> None:
         MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = final_root, staging_root
         clover_rule = MODULE.Rule(
             "black_clover_s02", "anime_episode", staging_root, "Black Clover",
-            ("Black Clover",), 2, 12, year=2026, total=12,
+            ("Black Clover",), 2, 12, year=2026, total=13,
         )
         MODULE.rule_for = lambda _client, _info, _source: clover_rule
         MODULE.verify_media_integrity = MODULE.sha256_file
@@ -5401,12 +5472,12 @@ def main() -> None:
             assert len(planned) == 1
             row = planned[0]
             assert row["action"] == "delete_qbt_duplicate" and row["status"] == "apply", row
-            assert Path(row["destination_dir"]).parent == final_root
-            assert row["merge_count"] == "12"
+            assert Path(row["destination_dir"]).parent == staging_root
+            assert row["merge_count"] == "0"
             applied = MODULE.apply_rows(client, planned)
-            assert applied[0]["result"] == "deleted_qbt_duplicate_and_merged", applied[0]
+            assert applied[0]["result"] == "deleted_qbt_and_file", applied[0]
             destination = Path(row["destination_dir"])
-            assert not season.exists() and not source.exists() and client.removed
+            assert season == destination and season.exists() and not source.exists() and client.removed
             assert len(list(destination.glob("*.mkv"))) == 12
             assert MODULE.verify_rows(client, planned, applied) == 0
         finally:

@@ -139,7 +139,7 @@ GLOBAL_ANIME_EPISODE_NUMBERING = (
         "black clover",
         "Black Clover",
         ((171, 183, 2, 170),),
-        None,  # 183 confirms S02E13, not the season finale.
+        13,
     ),
     (
         "tensei kizoku",
@@ -2125,7 +2125,7 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
     ):
         display, aliases = known_anime_aliases("Black Clover")
         return Rule("black_clover_s02", "anime_episode", ANIME_STAGING,
-                    display, aliases, 2, parsed[1])
+                    display, aliases, 2, parsed[1], total=13)
 
     mapped_global = global_anime_episode(name) or global_anime_episode(source.name)
     if mapped_global is not None and (
