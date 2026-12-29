@@ -1006,12 +1006,15 @@ updated_at=? WHERE run_id=? AND item_id=?`, state, reason, reason, itemError, st
 
 func (s *Store) UpdateItemProgress(runID, itemID, activity string, mediaSeconds, speedX float64) error {
 	err := s.writeItemProgress(runID, itemID, activity, mediaSeconds, speedX)
-	// A transient writer lock must not cancel a long decode. The next sample
-	// supersedes this one; claims, final receipts and state changes stay strict.
+	// These display lines are superseded by the next sample or the verifier's
+	// exit status. A busy UI write must not invalidate a completed receipt.
 	var dbErr *sqlite.Error
-	if err != nil && strings.HasPrefix(activity, "FULL DECODE PROGRESS ") &&
-		errors.As(err, &dbErr) && dbErr.Code()&0xff == sqlite3.SQLITE_BUSY {
-		return nil
+	if errors.As(err, &dbErr) && dbErr.Code()&0xff == sqlite3.SQLITE_BUSY {
+		for _, prefix := range []string{"FULL DECODE PROGRESS ", "FULL DECODE PASS ", "FULL DECODE CACHED ", "FULL DECODE VERIFIED "} {
+			if strings.HasPrefix(activity, prefix) {
+				return nil
+			}
+		}
 	}
 	return err
 }

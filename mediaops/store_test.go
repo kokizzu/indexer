@@ -151,6 +151,15 @@ func TestDecodeSampleDuringWriterContention(t *testing.T) {
 	if err := store.UpdateItemProgress("live", "one", "FULL DECODE PROGRESS 13% time=708s speed=5.47x", 708, 5.47); err != nil {
 		t.Fatalf("transient progress contention would cancel the decoder: %v", err)
 	}
+	for _, notice := range []string{"PASS", "CACHED", "VERIFIED"} {
+		line := "FULL DECODE " + notice + " /library/Episode 13.mkv"
+		if err := store.UpdateItemProgress("live", "one", line, 0, 0); err != nil {
+			t.Errorf("%s notification would discard the completed decode: %v", notice, err)
+		}
+	}
+	if err := store.UpdateItem("live", "one", "verified", "Full video decode passed", ""); err == nil {
+		t.Fatal("a locked final state write must not be reported as successful")
+	}
 	if _, err := writer.Exec("ROLLBACK"); err != nil {
 		t.Fatal(err)
 	}
