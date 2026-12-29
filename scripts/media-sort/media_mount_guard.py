@@ -115,7 +115,9 @@ def _active_entry(expectation: dict[str, str], entries: list[dict[str, str]], wr
     if expectation["uuid"] and _uuid_device(expectation["uuid"]) != entry["device"]:
         raise RuntimeError(f"block-device identity mismatch at {mountpoint}")
     if write and ("ro" in entry["options"].split(",") or "ro" in entry["super"].split(",")):
-        raise RuntimeError(f"mount is read-only for a write at {mountpoint}")
+        raise RuntimeError(
+            f"mount is read-only for a write in this process mount namespace at {mountpoint}"
+        )
     try:
         mount_stat = os.stat(mountpoint)
     except OSError as exc:

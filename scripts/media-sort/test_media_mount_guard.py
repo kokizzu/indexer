@@ -134,7 +134,8 @@ def main() -> None:
         for filesystem, source, options, expected in (
             ("xfs", "verified-source", "rw", "filesystem identity mismatch"),
             ("fuse.sshfs", "wrong-source", "rw", "mount source identity mismatch"),
-            ("fuse.sshfs", "verified-source", "ro", "read-only for a write"),
+            ("fuse.sshfs", "verified-source", "ro",
+             "read-only for a write in this process mount namespace"),
         ):
             mountinfo.write_text(
                 f"72 1 {device} / {mountpoint} {options} - {filesystem} {source} {options}\n",

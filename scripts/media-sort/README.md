@@ -56,6 +56,15 @@ missing, stale, wrong, inaccessible, or read-only for a write, skip that job
 and report the mount error before doing work. Keep recovery of offline-media
 fallback data in a separate, explicitly authorized recovery workflow.
 
+Mount access is specific to the process's mount namespace. The guard reads
+`/proc/self/mountinfo`, so a `MOUNT_BLOCKED` read-only result means that the
+current process cannot write through its view; it does not by itself establish
+that the host mount is read-only. Sandboxed processes may see a read-only view
+while the host mount remains writable. Never ignore a read-only result for the
+process that will perform the operation. For host media work, run the write
+preflight in the same host execution context as the write, and report the
+result as host state only when the preflight actually ran there.
+
 For a symlink alias, validate the configured lexical mount when one applies and
 the fully resolved target mount independently. The resolved target must itself
 match a configured mount identity and access mode; keep writes pinned to that
