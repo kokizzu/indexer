@@ -18,12 +18,27 @@ import (
 // ReconcileMovedReviews repairs pre-upgrade queue paths only. It never replays
 // a filesystem operation or submits a new review.
 func ReconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool) error {
+	return reconcileMovedReviews(cfg, src, dst, history, apply, nil)
+}
+
+// SupersedeMovedSubtitleReview is explicitly separate from normal relocation:
+// a collision must still block the latter, including other follow-up lanes.
+func SupersedeMovedSubtitleReview(cfg conf.Config, src, dst, history, token string, apply bool) (string, error) {
+	if apply != (token != "") {
+		return "", errors.New("supply a subtitle review token only for apply")
+	}
+	err := reconcileMovedReviews(cfg, src, dst, history, apply, &token)
+	return token, err
+}
+
+func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool, subtitleToken *string) error {
 	d := arrivalDomain(cfg)
 	if !d.mediaMountGuard.Enabled() || cfg.ClickHouseURL == "" || cfg.MediaOpsDB == "" ||
 		src == dst || history == "" || !filepath.IsAbs(src) || !filepath.IsAbs(dst) {
 		return fmt.Errorf("require distinct paths, manage IDs, mounts and both databases")
 	}
 	current := src
+	var started, finished time.Time
 	for _, id := range strings.Split(history, ",") {
 		step, err := d.Store.GetManageHistory(id)
 		if err != nil {
@@ -31,6 +46,19 @@ func ReconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 		}
 		if step.Status != "done" || (step.Action != "rename" && step.Action != "move") || step.SrcPath != current {
 			return fmt.Errorf("not a completed move from %s: %s", current, id)
+		}
+		if subtitleToken != nil {
+			begin, err := time.Parse(manageHistoryTimeLayout, step.StartedAt)
+			if err != nil || begin.Before(finished) || step.VideosOnly {
+				return errors.New("expected ordered whole-folder moves")
+			}
+			if started.IsZero() {
+				started = begin
+			}
+			finished, err = time.Parse(manageHistoryTimeLayout, step.FinishedAt)
+			if err != nil || finished.Before(begin) {
+				return errors.New("invalid move completion time")
+			}
 		}
 		current = step.DstPath
 	}
@@ -74,6 +102,16 @@ func ReconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 		}
 		defer store.Close()
 		if _, err := d.CheckMediaMounts([]string{src, dst}, true); err != nil {
+			return err
+		}
+		if subtitleToken != nil {
+			members := make(map[string]string)
+			for _, row := range files {
+				if row.IsDir == 0 {
+					members[filepath.Base(row.Path)] = fmt.Sprintf("%d:%s", row.Size, row.Fingerprint)
+				}
+			}
+			*subtitleToken, err = store.SupersedeSubtitleReview(src, dst, started, finished, members, *subtitleToken)
 			return err
 		}
 		if !apply {

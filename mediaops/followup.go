@@ -3,11 +3,13 @@ package mediaops
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -49,6 +51,71 @@ func (s *Store) RelocateFollowUps(src, dst string) error {
 SET scope=?2 || substr(scope,length(?1)+1), generation=generation+1
 WHERE scope=?1 OR substr(scope,1,length(?1)+1)=?1 || '/'`, src, dst)
 	return err
+}
+
+// SupersedeSubtitleReview retires only a fully enumerated old reminder after
+// the caller verifies the move chain and the final flat inventory. Empty token
+// previews; a matching token updates the old row, retaining its original reason.
+func (s *Store) SupersedeSubtitleReview(src, dst string, started, finished time.Time, files map[string]string, token string) (string, error) {
+	if src == dst || started.IsZero() || finished.Before(started) {
+		return "", errors.New("invalid review move interval")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	type snapshot struct {
+		Scope, Reason, Updated string
+		Generation             int
+	}
+	rows := []snapshot{{Scope: src}, {Scope: dst}}
+	for i := range rows {
+		r := &rows[i]
+		err := tx.QueryRow(`SELECT reason,updated_at,generation FROM media_ops_followups
+WHERE scope=? AND lane='english-subtitles' AND state='review'`, r.Scope).Scan(&r.Reason, &r.Updated, &r.Generation)
+		if err != nil {
+			return "", err
+		}
+		stamp, err := time.Parse(timeLayout, r.Updated)
+		if err != nil || (i == 0 && !stamp.Before(started)) || (i == 1 && !stamp.After(finished)) {
+			return "", errors.New("review timestamps do not bracket the move")
+		}
+		header, sample, ok := strings.Cut(r.Reason, "): ")
+		var missing, total int
+		_, err = fmt.Sscanf(header, "Check hardsubs, sidecars or dialogue (%d/%d", &missing, &total)
+		if !ok || err != nil || missing < 1 || missing > total || (i == 1 && total != len(files)) {
+			return "", errors.New("expected full destination subtitle review")
+		}
+		names := strings.Split(sample, ", ")
+		if (i == 0 && (missing != total || total > 3)) || len(names) != min(3, missing) {
+			return "", errors.New("incomplete subtitle review member list")
+		}
+		seen := map[string]bool{}
+		for _, name := range names {
+			if seen[name] || files[name] == "" {
+				return "", errors.New("missing or ambiguous subtitle review member")
+			}
+			seen[name] = true
+		}
+	}
+	data, err := json.Marshal([]any{rows, files, started, finished})
+	if err != nil {
+		return "", err
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	if token == "" {
+		return digest, nil
+	}
+	if token != digest {
+		return "", errors.New("subtitle review changed since preview")
+	}
+	_, err = tx.Exec(`UPDATE media_ops_followups SET state='superseded',generation=generation+1,updated_at=?
+WHERE scope=? AND lane='english-subtitles' AND state='review'`, time.Now().UTC().Format(timeLayout), src)
+	if err != nil {
+		return "", err
+	}
+	return digest, tx.Commit()
 }
 
 // A single reader per lane leaves the job pending until its result is committed.

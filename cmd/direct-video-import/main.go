@@ -20,7 +20,23 @@ func main() {
 		}
 		src, dst := os.Getenv("MEDIA_OPS_SOURCE"), os.Getenv("MEDIA_OPS_NEW_PATH")
 		if os.Args[1] == "review-plan" || os.Args[1] == "review-apply" {
-			err = domain.ReconcileMovedReviews(cfg, src, dst, os.Getenv("MEDIA_MANAGE_IDS"), os.Args[1] == "review-apply")
+			history := os.Getenv("MEDIA_MANAGE_IDS")
+			apply := os.Args[1] == "review-apply"
+			switch os.Getenv("MEDIA_SUPERSEDE_SUBTITLES") {
+			case "1":
+				var token string
+				token, err = domain.SupersedeMovedSubtitleReview(cfg, src, dst, history, os.Getenv("MEDIA_REVIEW_TOKEN"), apply)
+				if err == nil && !apply {
+					log.Printf("supersede only source english-subtitles review: MEDIA_REVIEW_TOKEN=%s", token)
+				}
+			case "":
+				if os.Getenv("MEDIA_REVIEW_TOKEN") != "" {
+					log.Fatal("subtitle review token requires MEDIA_SUPERSEDE_SUBTITLES=1")
+				}
+				err = domain.ReconcileMovedReviews(cfg, src, dst, history, apply)
+			default:
+				log.Fatal("expected MEDIA_SUPERSEDE_SUBTITLES=1 or unset")
+			}
 		} else {
 			err = domain.IndexRenamedVideos(cfg, src, dst, os.Args[1] == "apply")
 		}

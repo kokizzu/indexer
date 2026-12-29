@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestOpenUsesPowerLossDurableWALSettings(t *testing.T) {
@@ -1008,6 +1009,58 @@ func TestRecordMergedDuplicateQueuesEveryChangedPathForIndexSync(t *testing.T) {
 	var generation int
 	if err := store.db.QueryRow("SELECT MAX(generation) FROM media_ops_followups").Scan(&generation); err != nil || generation != 1 {
 		t.Fatalf("replayed sync generation=%d err=%v", generation, err)
+	}
+}
+
+func TestSupersedeSubtitleReview(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const prefix = "Check hardsubs, sidecars or dialogue "
+	const src, dst = "/staging/show", "/final/show"
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	_, err = s.db.Exec(`INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES
+(?,'english-subtitles','review',?,?), (?,'english-subtitles','review',?,?)`,
+		src, prefix+"(2/2): A.mkv, C.mkv", start.Add(-time.Minute).Format(timeLayout),
+		dst, prefix+"(1/3): B.mkv", start.Add(time.Minute).Format(timeLayout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{"A.mkv": "a", "B.mkv": "b", "C.mkv": "c"}
+	check := func(token string) (string, error) {
+		return s.SupersedeSubtitleReview(src, dst, start, start.Add(time.Second), files, token)
+	}
+	token, err := check("")
+	if err != nil || token == "" {
+		t.Fatal(token, err)
+	}
+	if _, err := s.SupersedeSubtitleReview(src, dst, start, start.Add(time.Hour), files, ""); err == nil {
+		t.Fatal("destination review predates move completion")
+	}
+	delete(files, "C.mkv")
+	files["D.mkv"] = "d"
+	if _, err := check(""); err == nil {
+		t.Fatal("missing older member")
+	}
+	delete(files, "D.mkv")
+	files["C.mkv"] = "different"
+	if _, err := check(token); err == nil {
+		t.Fatal("changed inventory")
+	}
+	files["C.mkv"] = "c"
+	if _, err := check(token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := check(token); err == nil {
+		t.Fatal("replayed retirement")
+	}
+	for scope, want := range map[string]string{src: "superseded", dst: "review"} {
+		var state string
+		if err := s.db.QueryRow("SELECT state FROM media_ops_followups WHERE scope=?", scope).Scan(&state); err != nil || state != want {
+			t.Fatal(scope, state, err)
+		}
 	}
 }
 

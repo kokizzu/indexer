@@ -714,6 +714,8 @@ media-ops-folder-index-test:
 	go test ./domain -run '^TestDirectVideo'
 
 # Repair old review scopes using a comma-separated chain of completed MEDIA_MANAGE_IDS.
+# For a newer destination review, preview with MEDIA_SUPERSEDE_SUBTITLES=1.
+# Repeat that flag with the returned MEDIA_REVIEW_TOKEN to supersede only the old subtitle reminder.
 .PHONY: media-ops-review-plan media-ops-review-apply
 media-ops-review-plan media-ops-review-apply:
 	go run ./cmd/direct-video-import $(@:media-ops-%=%)
