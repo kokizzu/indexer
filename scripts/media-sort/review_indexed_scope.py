@@ -448,6 +448,10 @@ def batch_identity(path):
 
 def single_release(path):
     # Single-release directories can veto recovery, never establish ownership alone.
+    if path.name.lower().endswith("-hhweb"):
+        return re.fullmatch(
+            r"(?i)(.+?) S(\d{2})E(\d{2,3}) 20\d{2} 1080p NF WEB-DL "
+            r"(?:AAC2 0|DDP5 1(?: Atmos)?) H 264-HHWEB", path.name)
     if path.name.lower().endswith("-megusta"):
         return re.fullmatch(
             r"(?i)(.+?)[ ._]S(\d{2})E(\d{2,3})[ ._](?:.+[ ._])?"
@@ -598,6 +602,7 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    *((1, total, set(map(norm, names))) for names, total in sorter.KOREAN_DRAMAS_2026),
     # Peacock counts Aftersun E28 and the reunion E36 in S08.
     # https://www.peacocktv.com/watch-online/tv/love-island-usa/7128307173688504112
     (8, 36, {"loveislandus", "loveislandusa"}),

@@ -1534,6 +1534,14 @@ HUSBAND_2026_TITLES = ("The Husband 2026", "Gyeolhonui Wanseong")
 HUSBAND_2026_KEYS = frozenset(map(norm, HUSBAND_2026_TITLES))
 HIGH_KOREA_TITLES = ("High Korea Under the Influence", "High Korea Yakhan Saramdeul")
 HIGH_KOREA_KEYS = frozenset(map(norm, HIGH_KOREA_TITLES))
+KOREAN_DRAMAS_2026 = (
+    # https://www.netflix.com/title/82007623
+    (("Boyfriend on Demand", "Wolgannamchin"), 10),
+    # https://www.tvmaze.com/shows/90685/we-are-all-trying-here
+    (("We Are All Trying Here", "Moduga Jashinui Mugachihamgwa Ssawoogoidda"), 12),
+)
+KOREAN_DRAMA_BY_TITLE = {norm(title): (names, total)
+                         for names, total in KOREAN_DRAMAS_2026 for title in names}
 
 
 def title_keys(value: str) -> set[str]:
@@ -1550,6 +1558,8 @@ def title_keys(value: str) -> set[str]:
         keys.update(HUSBAND_2026_KEYS)
     if keys & HIGH_KOREA_KEYS:
         keys.update(HIGH_KOREA_KEYS)
+    for key in keys.intersection(KOREAN_DRAMA_BY_TITLE):
+        keys.update(map(norm, KOREAN_DRAMA_BY_TITLE[key][0]))
     return keys
 
 
@@ -2254,6 +2264,11 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
             60,
             year=2026,
         )
+
+    if parsed and parsed[0] == 1 and (drama := KOREAN_DRAMA_BY_TITLE.get(norm(display_title(name)))):
+        names, total = drama
+        return Rule("korean_drama_2026", "live_action_episode", EASTERN_STAGING,
+                    ", ".join(names), names, parsed[0], parsed[1], year=2026, total=total)
 
     if parsed and parsed[0] == 1 and norm(display_title(name)) in HIGH_KOREA_KEYS:
         return Rule(
@@ -4368,7 +4383,7 @@ def destination_for(
     if rule.key == "nested_western_gap" and (source is None or matches != [source.parent.parent]):
         raise ValueError("nested season pack requires exactly one matching parent")
     check_cartoon = not matches and rule.kind == "anime_episode" and rule.root == ANIME_STAGING
-    if check_cartoon or rule.key in {"the_husband_2026", "high_korea"}:
+    if check_cartoon or rule.key in {"the_husband_2026", "high_korea", "korean_drama_2026"}:
         # Legacy seasons can be in Western staging with live integrity claims.
         # Do not create a second season or implicitly migrate a different root.
         keys = {norm(alias) for alias in rule.aliases}

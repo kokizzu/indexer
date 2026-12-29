@@ -7,6 +7,28 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_korean_dramas_in_western_staging_with_single_releases(self):
+        import sort_finished_qbt_current as sorter
+        root = sorter.ws_root_for(None)
+        for name, total, gap, suffix in (
+            ("We Are All Trying Here", 12, 3, " 2026 1080p NF WEB-DL AAC2 0 H 264-HHWEB"),
+            ("Boyfriend on Demand", 10, 9, ".720p.HEVC.x265-MeGusta"),
+        ):
+            with self.subTest(name=name):
+                scope = root / f"{name} S01 [1of_w0]"
+                files = [scope / f"{name}.S01E{n:02}.mkv" for n in range(1, total + 1) if n != gap]
+                peer = root / f"{name} S01E{gap:02}{suffix}"
+                row = inspect_season(scope, files, [], [scope, peer], [], 0)
+                self.assertEqual((row["known"], row["missing"], row["release_review"]), (total, [], [gap]))
+                source = peer / (peer.name + ".mkv")
+                rule = sorter.rule_for(None, {"name": peer.name}, source)
+                self.assertEqual((rule.root, rule.episode, rule.total), (sorter.EASTERN_STAGING, gap, total))
+                with patch.object(sorter, "matching_dirs", return_value=[]), patch.object(
+                    sorter, "indexed_children", return_value=[{"path": str(scope), "is_dir": 1}]
+                ), patch.object(sorter, "indexed_videos", return_value=[{"path": str(files[0])}]):
+                    with self.assertRaisesRegex(ValueError, "eastern reconciliation"):
+                        sorter.destination_for(rule, source)
+
     def test_single_release_veto_requires_matching_video_for_coverage(self):
         scope = Path("Love Island USA S08 [1-27,29-36of_w0]")
         files = [scope / f"Love.Island.USA.S08E{n:02}.720p.mkv"
