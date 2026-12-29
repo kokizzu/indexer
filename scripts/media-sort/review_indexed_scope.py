@@ -1106,6 +1106,41 @@ def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None)
         return result
 
 
+def refresh_gap(database, scope, token=None):
+    """Reconcile an existing gap report after direct arrivals, without recovery callbacks."""
+    mode = "ro" if token is None else "rw"
+    with sqlite3.connect(database.absolute().as_uri() + "?mode=" + mode, uri=True) as db:
+        row = db.execute("""SELECT generation, reason FROM media_ops_followups
+            WHERE scope=? AND lane='episode-coverage' AND state='review'
+            AND reason LIKE 'Unqueued: %'""", (str(scope),)).fetchone()
+        if not row:
+            raise ValueError("No eligible gap review")
+        generation, old = row
+        with PinnedPaths([scope], write=token is not None) as pins:
+            path = pins.resolve(scope)
+            before = gate.stat_identity(scope, path.stat())
+            state, reason = review(scope, "episode-coverage")
+            if state != "review" or not reason.startswith("Unqueued: ") or reason == old:
+                raise ValueError("No changed, unambiguous gap report")
+            plan = dict(scope=str(scope), generation=generation, previous=old, reason=reason)
+            digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
+            pins.recheck()
+            if before != gate.stat_identity(scope, path.stat()):
+                raise ValueError("Scope changed during review")
+            if token is None:
+                return dict(plan, token=digest)
+            if token != digest:
+                raise ValueError("Review changed since preview")
+            updated = db.execute("""UPDATE media_ops_followups SET reason=?, generation=generation+1,
+                updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE scope=? AND lane='episode-coverage'
+                AND state='review' AND generation=? AND reason=?""", (reason, str(scope), generation, old))
+            if updated.rowcount != 1:
+                raise ValueError("Concurrent update to gap review")
+            pins.recheck()
+            db.commit()
+            return dict(plan, applied=True)
+
+
 def run_followup(on_gaps=None):
     if os.getenv("MEDIA_REVIEW_STDIN") == "1":
         job = json.load(sys.stdin)
@@ -1120,7 +1155,10 @@ def run_followup(on_gaps=None):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["edition-probe"]:
+    if sys.argv[1:] in (["gap-plan"], ["gap-apply"]):
+        print(json.dumps(refresh_gap(Path(os.environ["MEDIA_OPS_DB"]), Path(os.environ["MEDIA_REVIEW_SCOPE"]),
+                                     os.environ["MEDIA_REVIEW_TOKEN"] if sys.argv[1] == "gap-apply" else None)))
+    elif sys.argv[1:] == ["edition-probe"]:
         print(json.dumps(edition_probe(Path(os.environ["MEDIA_AUDIT_FILE"]),
                                        video_timing=os.getenv("MEDIA_VIDEO_TIMING") == "1",
                                        payloads=os.getenv("MEDIA_AV_PAYLOADS") == "1")))

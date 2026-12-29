@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +8,39 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_refresh_covered_gaps_preserves_holds_and_rejects_stale_preview(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
+            scope = Path(tmp).resolve() / "AOTU World Reborn S01 [7-7of_w0]"
+            scope.mkdir()
+            pins.return_value.__enter__.return_value.resolve.return_value = scope
+            db = Path(tmp) / "progress.sqlite"
+            with sqlite3.connect(db) as conn:
+                conn.executescript((Path(__file__).resolve().parents[2] / "mediaops/schema.sql").read_text())
+                conn.execute("INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES "
+                             "(?,'episode-coverage','review','Unqueued: 1,2,3,4,5,6','old')", (str(scope),))
+            reason = "Unqueued: none; qB: 6; stalled 7d: none; verify library aliases and total"
+            with patch.object(review, "review", return_value=("review", reason)) as inspect:
+                plan = review.refresh_gap(db, scope)
+                inspect.assert_called_once_with(scope, "episode-coverage")
+                self.assertEqual(conn.execute("SELECT updated_at FROM media_ops_followups").fetchone(), ("old",))
+                inspect.return_value = ("review", "Possible season overlap")
+                with self.assertRaises(ValueError):
+                    review.refresh_gap(db, scope, plan["token"])
+                inspect.return_value = ("review", reason)
+                review.refresh_gap(db, scope, plan["token"])
+                self.assertEqual(conn.execute("SELECT reason,generation,state FROM media_ops_followups").fetchone(),
+                                 (reason, 2, "review"))
+                with self.assertRaises(ValueError):
+                    review.refresh_gap(db, scope, plan["token"])
+                inspect.reset_mock()
+                for state in ("pending", "blocked", "cancelled"):
+                    with conn:
+                        conn.execute("UPDATE media_ops_followups SET state=?,reason='Unqueued: 1,2'", (state,))
+                    with self.assertRaises(ValueError):
+                        review.refresh_gap(db, scope)
+                inspect.assert_not_called()
+            conn.close()
+
     def test_payload_evidence_requires_all_tracks_and_unchanged_file(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(review, "PinnedPaths") as pins:
             video = Path(temp).resolve() / "Blue Box S02E04.mkv"

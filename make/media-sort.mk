@@ -583,6 +583,11 @@ media-episode-inventory-test:
 media-ops-followup:
 	MEDIA_OPS_URL="$(MEDIA_OPS_URL)" MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" python3 -B scripts/media-sort/episode_recovery.py followup
 
+# Refresh a stale gap reason only; no qB submissions. Apply with the preview's MEDIA_REVIEW_TOKEN.
+.PHONY: media-ops-gap-plan media-ops-gap-apply
+media-ops-gap-plan media-ops-gap-apply:
+	MEDIA_OPS_DB="$(MEDIA_OPS_DB)" MEDIA_OPS_URL="$(MEDIA_OPS_URL)" python3 -B scripts/media-sort/review_indexed_scope.py $(@:media-ops-%=%)
+
 media-ops-followup-test:
 	python3 -B scripts/media-sort/test_review_indexed_scope.py
 	python3 -B scripts/media-sort/test_episode_recovery.py
