@@ -491,6 +491,58 @@ def check_story_order(path, audit, season, aliases, total, batch):
         raise ValueError("Expected disjoint and complete story coverage")
 
 
+def repair_selection(folder, original, title, season, target, files):
+    """A failed leaf is not a gap: require a complete, uniquely numbered season."""
+    key = review.norm(title)
+    total = sorter.EXACT_WESTERN_TOTALS.get((key, season))
+    if (not total or len(files) != total or not 1 <= target <= total
+            or Path(original).name != original or len(key) < 5):
+        raise ValueError("Expected a known complete season and one failed leaf")
+    aliases, ranges, _ = review.season_identity(title, season)
+    canonical = folder.resolve(strict=True)
+    if ranges or any(row.get("save_path") == str(canonical)
+                     or any(alias in review.norm(row["name"]) for alias in aliases)
+                     for row in review.live_queue()):
+        raise ValueError("Conflicting numbering or existing series owner")
+    local = {}
+    for path in folder.iterdir():
+        n = episode(path.name, season, aliases, [])
+        if (not n or n in local or path.is_symlink() or not path.is_file()
+                or path.suffix.lower() not in sorter.VIDEO_EXTENSIONS):
+            raise ValueError("Unexpected local season member")
+        local[n] = path
+    if set(local) != set(range(1, total + 1)) or local[target].name != original:
+        raise ValueError("Expected one exact original per episode")
+    path = canonical / original
+    before = local[target].stat()
+    gate = review.gate
+    if gate.cached_digest_for_identity(path, before):
+        raise ValueError("A pass already exists")
+    profile = gate.decode_profile()
+    if not gate.cached_failure_for_identity(path, before, profile):
+        # Renaming changes the identity key. Recover only by exact content, never by filename.
+        receipt = gate.inspect_content_receipt(local[target])
+        if receipt["receipt_status"] != "no_receipt":
+            raise ValueError("Existing receipt needs review")
+        uri = (gate.ROOT / "receipts.sqlite").resolve().as_uri() + "?mode=ro"
+        with sqlite3.connect(uri, uri=True, timeout=30) as db:
+            if not gate.cached_decode_failure(db, receipt["sha256"], before.st_size, profile):
+                raise ValueError("No current deterministic failure")
+    if gate.stat_identity(path, before) != gate.stat_identity(path, local[target].stat()):
+        raise ValueError("Original changed during review")
+    # The dated Australian release puts the premiere year before S01.
+    pack_keys = aliases | ({"urzila2026"} if (key, season) == ("urzila", 1) else set())
+    if (any(len(Path(f["path"]).parts) != 2 for f in files)
+            or len({Path(f["path"]).parent for f in files}) != 1):
+        raise ValueError("Expected a flat season pack")
+    if not all(batch_priorities(files, season, pack_keys, [], set(local))):
+        raise ValueError("Unexpected pack coverage")
+    priorities = batch_priorities(files, season, pack_keys, [], {target})
+    if next(f["length"] for f, p in zip(files, priorities) if p) == before.st_size:
+        raise ValueError("Replacement has the same size as failed file")
+    return priorities
+
+
 def recover(scope, job, target, approved=None):
     if scope.parent not in (sorter.ANIME_STAGING, sorter.EASTERN_STAGING, sorter.ws_root_for(None)):
         raise ValueError("Expected an existing staging season")
@@ -539,7 +591,24 @@ def recover(scope, job, target, approved=None):
             kwargs["duplicate_peer"] = peer
             kwargs["peer_episodes"] = {n for n, _, _ in result["staging_members"][str(peer)]}
         audit = json.loads(os.environ["MEDIA_STORY_ORDER"]) if "MEDIA_STORY_ORDER" in os.environ else None
-        if audit is not None:
+        failed = os.environ.get("MEDIA_FAILED_LEAF")
+        if failed:
+            if (not batch_client or peer or resume or audit is not None or scope.parent != sorter.ws_root_for(None)
+                    or os.environ["MEDIA_BATCH_EPISODES"] != str(target)):
+                raise ValueError("Expected one Western repair target")
+            state, reason = review.review(scope, "episode-coverage")
+            if state != "completed" or not reason.startswith(review.KNOWN_COVERAGE):
+                raise ValueError(reason)
+            title, season = review.split_title(scope)
+            index = int(os.environ["MEDIA_BATCH_INDEX"])
+            pack = inspect_manifest(job, index, client=batch_client, rows=rows)
+            folder = pins.resolve(scope)
+            priorities = repair_selection(folder, failed, title, season, target, pack["files"])
+            result["original"] = review.gate.stat_identity(scope / failed, (folder / failed).stat())
+            result["batch"] = dict(pack, priorities=priorities)
+            result["candidate"] = dict(index=index, hash=pack["hash"])
+            state, reason = "review", "Only replace failed episode after separate playback and language verification"
+        elif audit is not None:
             if not batch_client or peer or resume or scope.parent != sorter.ANIME_STAGING:
                 raise ValueError("Expected a new reviewed animation batch")
             title, season = review.split_title(scope)

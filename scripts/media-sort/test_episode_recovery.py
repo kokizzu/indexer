@@ -17,6 +17,37 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_failed_single_repair_preserves_complete_season(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(
+                recovery.review.gate, "cached_failure_for_identity", return_value={"exit_code": 69}) as failed, \
+                patch.object(recovery.review.gate, "cached_digest_for_identity", return_value=None) as passed, \
+                patch.object(recovery.review, "live_queue", return_value=[]) as queue:
+            folder = Path(root)
+            files = []
+            for n in range(1, 7):
+                (folder / f"Urzila.S01E{n:02}.mkv").write_bytes(b"damaged")
+                files.append(dict(path=f"Urzila 2026 - S01/Urzila (2026) - S01E{n:02} - HDTV-720p.mp4", length=20))
+            def plan():
+                return recovery.repair_selection(folder, "Urzila.S01E01.mkv", "Urzila", 1, 1, files)
+            self.assertEqual(plan(), [1, 0, 0, 0, 0, 0])
+            passed.return_value = "pass"
+            with self.assertRaises(ValueError):
+                plan()
+            passed.return_value = None
+            failed.return_value = None
+            with patch.object(recovery.review.gate, "inspect_content_receipt",
+                              return_value={"receipt_status": "reusable_by_content_hash"}):
+                with self.assertRaises(ValueError):
+                    plan()
+            failed.return_value = {"exit_code": 69}
+            queue.return_value = [dict(name="Urzila S01E01")]
+            with self.assertRaises(ValueError):
+                plan()
+            queue.return_value = []
+            files[-1] = files[0]
+            with self.assertRaises(ValueError):
+                plan()
+
     def test_resume_only_reviewed_missing_single(self):
         with tempfile.TemporaryDirectory() as root, patch.object(recovery, "preflight"), \
                 patch.object(recovery.review, "review") as check, patch.object(

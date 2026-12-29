@@ -619,6 +619,8 @@ media-ops-followup-test:
 
 # Reuse a saved qB search for one indexed season. Apply requires a reviewed selection.
 # For a flat batch also specify MEDIA_BATCH_INDEX and MEDIA_BATCH_EPISODES=14,15.
+# For one failed Western leaf in a complete season set MEDIA_FAILED_LEAF to its basename.
+# Review the replacement edition/language before apply. This never removes the old file.
 # Inspect every priority in the metadata-only plan before applying its selection.
 # For approved mixed orders, pass MEDIA_STORY_ORDER as JSON with local filenames
 # mapped to [bytes, production number] and wanted pack numbers to [production number, title].
