@@ -15,6 +15,21 @@ import inspect_embedded_subtitle as MODULE
 
 
 def main() -> None:
+    sample = (b"1\n00:00:01,000 --> 00:00:02,000\nLady\nChaos! Lady Chaos.\n\n"
+              b"2\n00:00:03,000 --> 00:00:04,000\nLady Chaosville. Private text.\n")
+    plain = MODULE.evidence(Path("/library/ep"), 42, 2, sample)
+    hints = MODULE.parse_hints('["lady chaos", "Lady.*", "chaos"]')
+    report = MODULE.evidence(Path("/library/ep"), 42, 2, sample, hints=hints)
+    assert report.pop("hint_cues") == [1, 0, 1]
+    assert report == plain and "Private text" not in json.dumps(report)
+    assert "hint_cues" not in MODULE.evidence(Path("/library/ep"), 42, 2, b"bad", hints=hints)
+    for bad in ('"title"', '[1]', '[""]', json.dumps(["x"] * 65)):
+        try:
+            MODULE.parse_hints(bad)
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+
     track = dict(srt_sha256="b" * 64, cue_text_sha256="c" * 64, stream_index=2,
                  thirds=[{"english_pairs": n} for n in (18, 14, 17)], cue_count=316,
                  last_cue_start_s=1451, english_word_ratio=0.43)

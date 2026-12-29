@@ -22,9 +22,17 @@ TIMESTAMP = re.compile(
 )
 
 
+def parse_hints(raw: str) -> list[str]:
+    hints = json.loads(raw)
+    if (not isinstance(hints, list) or len(hints) > 64
+            or any(not isinstance(h, str) or not h.strip() or len(h) > 100 for h in hints)):
+        raise ValueError("MEDIA_SUBTITLE_HINTS must be a JSON array of up to 64 short phrases")
+    return [" ".join(h.split()) for h in hints]
+
+
 def inspect_embedded_subtitle(
     path: Path, stream_index: int, *, pass_fds: tuple[int, ...] = (),
-    display_path: Path | None = None,
+    display_path: Path | None = None, hints: tuple[str, ...] = (),
 ) -> dict[str, object]:
     path = Path(path).expanduser()
     if not path.is_absolute() or path.is_symlink() or not path.is_file():
@@ -46,7 +54,7 @@ def inspect_embedded_subtitle(
         detail = result.stderr.decode("utf-8", errors="replace").strip()[-500:]
         raise ValueError(f"subtitle extraction failed: {detail or result.returncode}")
 
-    return evidence(display_path or path, path.stat().st_size, stream_index, result.stdout)
+    return evidence(display_path or path, path.stat().st_size, stream_index, result.stdout, hints=hints)
 
 
 def cue_text_digest(text: str) -> str | None:
@@ -100,10 +108,16 @@ def dialogue_distribution(text: str) -> dict:
     return {"last_cue_start_s": last, "thirds": thirds}
 
 
-def evidence(path: Path, size: int, stream_index: int, data: bytes):
+def evidence(path: Path, size: int, stream_index: int, data: bytes, *, hints=()):
     text = data.decode("utf-8-sig", errors="replace")
     digest, error = cue_comparison(text)
     diagnostics = {}
+    if digest and hints:
+        # Diagnostic only: count distinct cues, never print dialogue or infer an episode.
+        blocks = re.split(r"\n[ \t]*\n+", text.replace("\r\n", "\n").strip())
+        bodies = [" ".join(block.split("\n", 2)[2].split()) for block in blocks]
+        patterns = [re.compile(r"(?<!\w)" + re.escape(h) + r"(?!\w)", re.I) for h in hints]
+        diagnostics["hint_cues"] = [sum(bool(p.search(b)) for b in bodies) for p in patterns]
     if error:
         diagnostics["cue_error"] = error
         # Diagnostic only: retain indices and untimed lines, never substitute
@@ -215,6 +229,9 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv[1:])
     try:
         path = args.media.expanduser()
+        hints = parse_hints(os.environ.get("MEDIA_SUBTITLE_HINTS", "[]"))
+        if hints and len(args.stream_index) != 1:
+            raise ValueError("subtitle hints require one selected stream")
         preflight([path], False)
         with PinnedPaths([path]) as pinned:
             single = len(args.stream_index) == 1
@@ -222,6 +239,7 @@ def main(argv: list[str]) -> int:
             result = inspect(
                 pinned.resolve(path), args.stream_index[0] if single else args.stream_index,
                 pass_fds=tuple(pinned.fds.values()), display_path=path,
+                **({"hints": tuple(hints)} if hints else {}),
             )
             pinned.recheck()
         print(json.dumps(result, sort_keys=True))
