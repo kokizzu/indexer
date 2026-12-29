@@ -240,6 +240,7 @@ class InventoryTest(unittest.TestCase):
                  for n in (11, 13)]
         row = inspect_season(scope, files, [], [], [], 0)
         self.assertEqual(row.get("owned"), [11, 13], row)
+        self.assertIsNone(row["total"])
         self.assertIn(12, row["missing"])
 
     def test_spinoff_single_does_not_veto_original_series_gaps(self):
@@ -251,7 +252,13 @@ class InventoryTest(unittest.TestCase):
 
         for title in ("90 Day Fiance The Other Way", "90.Day.Fiancé.The.Other.Way"):
             row = check(title + ".S08E12.720p.HEVC.x265-MeGusta")
-            self.assertIn(12, row.get("missing", []), row)
+            self.assertEqual(row["known"], 19)
+            self.assertEqual(row["missing"], [2, 3, 5, 6, *range(8, 15), *range(16, 20)])
+        accented = Path("90 Day Fiancé S08 [1,4,7,15of_w0]")
+        row = inspect_season(accented, [accented / f.name for f in files],
+                             [{"name": "90 Day Fiance S08E19"}], [], [], 0)
+        self.assertEqual(row.get("known"), 19, row)
+        self.assertEqual(row["queued"], [19])
         self.assertEqual(check("90 Day Fiance S08E12")["queued"], [12])
         self.assertEqual(check("90 Day Fiance The Other Way + Original S08 Complete")["state"], "queue-review")
 

@@ -49,6 +49,7 @@ HIGURASHI_GOU = {"higurashinonakukoroni2020", "higurashinonakukoronigou"}
 LOCKDOWN_TITLES = {"lockdownzonelevelx", "kankinkuikilevelx", "監禁区域レベルx"}
 NIGEWAKA_TITLES = {"nigejouzunowakagimi", "theelusivesamurai", "nigewaka"}
 OTHER_WAY_TITLES = frozenset(map(norm, sorter.OTHER_WAY_TITLES))
+ORIGINAL_FIANCE_TITLES = frozenset({"90dayfiance", "90dayfiancé"})
 
 # Published episodes, not final counts. Never use these to promote a season.
 # https://whenitsout.com/tv/90-day-fiance-the-other-way-season-8/
@@ -60,6 +61,8 @@ def season_identity(title, season):
     aliases = title_keys(title)
     if aliases & OTHER_WAY_TITLES:
         aliases.update(OTHER_WAY_TITLES)
+    if norm(title) in ORIGINAL_FIANCE_TITLES:
+        aliases.update(ORIGINAL_FIANCE_TITLES)
     if season == 1 and aliases & LOCKDOWN_TITLES:
         aliases.update(LOCKDOWN_TITLES)
     totals = set()
@@ -80,7 +83,8 @@ def season_identity(title, season):
         totals.add(NAMED_TOTALS[norm(title)])
         if norm(title) in HIGURASHI_GOU:
             aliases.update(HIGURASHI_GOU)
-    exact = SEASON_TOTALS.get((norm(title), season))
+    key = "90dayfiance" if norm(title) in ORIGINAL_FIANCE_TITLES else norm(title)
+    exact = SEASON_TOTALS.get((key, season))
     if exact:
         totals.add(exact)
     for number, total, names in INSTALLMENT_ALIASES:
@@ -344,7 +348,7 @@ def queue_coverage(queue, season, aliases, ranges, gaps, now):
         if None in numbers:
             # A numbered spin-off is not an owner of an original-series gap.
             # Keep packs and combined titles subject to the usual review.
-            if aliases == {"90dayfiance"} and re.fullmatch(
+            if aliases == ORIGINAL_FIANCE_TITLES and re.fullmatch(
                     r"(?i)90[ ._-]+Day[ ._-]+Fianc[eé][: ._-]+The[ ._-]+Other[ ._-]+Way"
                     r"[ ._-]+S\d{2}E\d{2}(?:[ ._-]+(?:\d{3,4}p|x264|XviD)[ ._\w-]*)?", stem):
                 continue

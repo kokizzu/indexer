@@ -109,6 +109,7 @@ KNOWN_COMPLETED_FILM_ROUTES = (
     ),
 )
 EXACT_WESTERN_TOTALS = {
+    ("90dayfiance", 8): 19,  # https://www.justwatch.com/us/tv-show/90-day-fiance/season-8
     ("annapigeon", 1): 10,  # https://pressroom.versantmedia.com/usa/shows/anna-pigeon/press-releases/usa-networks-new-original-drama-series-anna-pigeon-premiere
     ("boots", 1): 8,  # https://www.rottentomatoes.com/tv/boots/s01
     ("boarders", 2): 6,  # https://www.thebottleyard.com/boarders-returns-with-second-series-made-in-bristol/
