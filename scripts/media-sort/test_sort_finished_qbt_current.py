@@ -177,6 +177,80 @@ def test_previous_as_batch_results_through_full_planner() -> None:
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
 
 
+def test_kanata_batch_stays_in_existing_incomplete_season() -> None:
+    assert MODULE.global_anime_season_total("Kanata kara S01E12", 1) == 24
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        anime_final = base / "_as"
+        anime_staging = base / "_as-new"
+        anime_final.mkdir()
+        anime_staging.mkdir()
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = anime_final, anime_staging
+        existing = anime_staging / "Kanata kara, From Far Away S01 2026 [12of_w0]=check"
+        existing.mkdir()
+        for episode in range(1, 13):
+            (existing / f"[Judas] Kanata kara - {episode:02d} [1080p HEVC].mkv").write_bytes(b"keeper")
+        content = anime_staging / "kanata-batch"
+        content.mkdir()
+        digest = "b" * 40
+        entries = []
+        for episode in range(1, 13):
+            name = f"[Judas] Kanata kara - S01E{episode:02d}.mkv"
+            source = content / name
+            source.write_bytes(b"batch")
+            entries.append({"name": name, "size": source.stat().st_size, "priority": 1})
+        info = {
+            "hash": digest,
+            "name": "[Judas] Kanata kara (From Far Away) (Season 01) [1080p][HEVC x265]",
+            "progress": 1,
+            "amount_left": 0,
+            "save_path": str(anime_staging),
+            "content_path": str(content),
+            "size": sum(int(entry["size"]) for entry in entries),
+        }
+
+        class KanataQbt:
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return entries
+
+        try:
+            routed = MODULE.rule_for(KanataQbt(), info, content / str(entries[0]["name"]))
+            assert routed and routed.display == "From Far Away, Kanata kara", routed
+            assert routed.key == "kanata_kara_s01", routed
+            assert routed.root == anime_staging and routed.total == 24, routed
+            with patch.object(MODULE, "manual_alias_rows", return_value=[]), \
+                    patch.object(MODULE, "verify_media_integrity", MODULE.sha256_file), \
+                    patch.object(MODULE, "english_subtitle_status", return_value=True):
+                rows = MODULE.build_plan(
+                    KanataQbt(),
+                    infos_override=[info],
+                    managed_paths_by_hash_override={},
+                    source_by_hash_override={digest: content / str(entries[0]["name"])},
+                    library_index_ready=True,
+                )
+            assert len(rows) == 1, rows
+            row = rows[0]
+            target = Path(row["destination_dir"])
+            assert row["status"] == "apply", row
+            assert target.parent == anime_staging, row
+            assert target.name == "From Far Away, Kanata kara S01 2026 [12of24Ew0]=check", row
+            assert str(existing) in row["merge_sources"].split(";"), row
+            with patch.object(MODULE, "global_anime_episode", return_value=None):
+                batch_rule = MODULE.rule_for(KanataQbt(), info, content / str(entries[0]["name"]))
+            assert batch_rule and batch_rule.kind == "anime_batch", batch_rule
+            assert batch_rule.root == anime_staging and batch_rule.total == 24, batch_rule
+            assert batch_rule.episodes == tuple(range(1, 13)), batch_rule
+            batch_target = MODULE.destination_for(
+                batch_rule, content / str(entries[0]["name"]),
+            )[0]
+            assert batch_target == target, batch_target
+        finally:
+            MODULE.reset_library_index()
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+
+
 def replay_planner_mix(batches, manifests, sources, expected):
     """Reproduce the 354 reserved / 2 unresolved / 4 routed workload without a live client."""
     infos = list(batches)
@@ -1829,6 +1903,13 @@ def test_preferred_episode_in_stale_marker_folder():
 
 
 def main() -> None:
+    focused_case = os.environ.get("MEDIA_SORT_TEST_CASE", "").strip()
+    if focused_case == "kanata":
+        test_kanata_batch_stays_in_existing_incomplete_season()
+        print("PASS Kanata batch remains in the existing 24-episode incomplete season")
+        return
+    if focused_case:
+        raise SystemExit(f"unknown MEDIA_SORT_TEST_CASE: {focused_case}")
     test_preferred_episode_in_stale_marker_folder()
     test_husband_2026_eastern_routing_avoids_parallel_season()
     test_short_cartoon_title_finds_existing_western_staging()
@@ -5137,8 +5218,14 @@ def main() -> None:
                 str(duplicate_dir), str(partial_dir),
             }
 
+            def unexpected_decode(_path: Path) -> str:
+                raise AssertionError("duplicate-only batch cleanup must not full-decode keepers")
+
+            MODULE.verify_media_integrity = unexpected_decode
             applied = MODULE.apply_rows(client, [planned_row])
             assert applied[0]["result"] == "deleted_qbt_batch_duplicate", applied[0]
+            member_receipts = json.loads(applied[0]["member_receipts"])
+            assert all("file_identity" in receipt and not receipt.get("sha256") for receipt in member_receipts)
             assert MODULE.verify_rows(client, [planned_row], applied) == 0
             final_keeper_dir = Path(planned_row["destination_dir"])
             assert final_keeper_dir.is_dir()
@@ -5445,9 +5532,12 @@ def main() -> None:
             assert planned[0]["status"] == "apply", planned[0]["reason"]
             assert planned[0]["action"] == "move_remove_qbt"
             assert str(old_dir) in planned[0]["merge_sources"].split(";")
-            assert {entry["path"] for entry in MODULE.cleanup_entries(planned[0]["cleanup_extras"])} == {
-                str(path) for path in extras
+            actual_extras = {
+                entry["path"] for entry in MODULE.cleanup_entries(planned[0]["cleanup_extras"])
             }
+            expected_extras = {str(path) for path in extras}
+            expected_extras.add(str(old_dir / "Final.Table.S01E06.mkv"))
+            assert actual_extras == expected_extras, (actual_extras, expected_extras)
             applied = MODULE.apply_rows(qbt, planned)
             assert applied[0]["result"] == "moved_and_qbt_removed", applied[0]["detail"]
             assert qbt.removed and len(qbt.move_calls) == 1

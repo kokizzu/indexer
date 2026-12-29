@@ -160,6 +160,12 @@ GLOBAL_ANIME_EPISODE_NUMBERING = (
         24,
     ),
     (
+        "kanata kara",
+        "From Far Away, Kanata kara",
+        ((1, 24, 1, 0),),
+        24,
+    ),
+    (
         "shiotaiou no satou-san",
         "Shiotaiou no Satou-san ga Ore ni dake Amai, The Cold Sato-san is Only Sweet to Me",
         ((1, 12, 1, 0),),
@@ -845,6 +851,7 @@ class Rule:
     big: bool = False
     year: int | None = None
     total: int | None = None
+    episodes: tuple[int, ...] = ()
 
 
 def ws_root_for(_source: Path) -> Path:
@@ -974,6 +981,9 @@ def display_title(name: str) -> str:
 def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     lower = title.casefold()
     normalized = norm(title)
+    if "kanata kara" in lower or "from far away" in lower:
+        aliases = ("From Far Away", "Kanata kara")
+        return ", ".join(aliases), aliases
     if normalized in {
         "aotuworldreborn", "aotushijiereborn", "aotuworldrebornaotushijiereborn",
         "aotushijierebornaotuworldreborn",
@@ -2130,7 +2140,13 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
         display, aliases, season, episode, total = mapped_global
         year_match = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", name)
         year = int(year_match.group(0)) if year_match else None
-        key = "yowaki_max_s01" if "Yowaki Max Reijou nanoni" in aliases else "verified_global_anime_episode"
+        key = (
+            "kanata_kara_s01"
+            if "Kanata kara" in aliases
+            else "yowaki_max_s01"
+            if "Yowaki Max Reijou nanoni" in aliases
+            else "verified_global_anime_episode"
+        )
         return Rule(
             key,
             "anime_episode",
@@ -2647,14 +2663,27 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
         batch_end = batch_episode_end(client, info, season) if client is not None else None
         if batch_end is not None:
             title, aliases = known_anime_aliases(display_title(name))
+            total = global_anime_season_total(f"{name} {source.parent.name}", season)
+            batch_episodes = {
+                parsed[1]
+                for entry in qbt_video_entries(client, info)
+                for parsed in [parse_season_episode(str(entry.get("name") or ""))]
+                if parsed is not None and parsed[0] == season
+            }
+            complete_known_batch = (
+                total is not None
+                and batch_episodes == set(range(1, total + 1))
+            )
             return Rule(
                 "generic_anime_batch",
                 "anime_batch",
-                ANIME_FINAL,
+                ANIME_FINAL if total is None or complete_known_batch else ANIME_STAGING,
                 title,
                 aliases,
                 season,
                 batch_end,
+                total=total,
+                episodes=tuple(sorted(batch_episodes)),
             )
         existing_library = existing_library_episode_rule(info, source, name)
         if existing_library is not None:
@@ -4146,6 +4175,15 @@ def destination_for(
             scored.sort(key=lambda item: (len(item[0]), item[1], item[2].name), reverse=True)
             old = scored[0][2]
             merge_sources = [path for path in matches if path != old]
+        covered_episodes = set(rule.episodes) or set(range(1, (rule.episode or 0) + 1))
+        if old:
+            covered_episodes.update(episode_set(old, rule.season or 1, rule.aliases))
+        target_root = (
+            ANIME_FINAL
+            if rule.total is not None
+            and covered_episodes == set(range(1, rule.total + 1))
+            else rule.root
+        )
         year_suffix = (
             f" {rule.year}"
             if rule.key in {
@@ -4156,18 +4194,21 @@ def destination_for(
             } and rule.year is not None
             else ""
         )
-        target = ANIME_FINAL / (
-            f"{rule.display} S{rule.season or 1:02d}{year_suffix} [{rule.episode or 0}Ew0]"
+        suffix = (
+            folder_marker_metadata(old.name)[2]
+            if old and target_root == ANIME_STAGING else ""
         )
         if rule.key == "generic_anime_batch" and old:
             old_year = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", old.name)
             if old_year:
-                target = ANIME_FINAL / (
-                    f"{rule.display} S{rule.season or 1:02d} {old_year.group(0)} "
-                    f"[{rule.episode or 0}Ew0]"
-                )
-            if old.parent == ANIME_FINAL and old.name == target.name:
-                target = old
+                year_suffix = f" {old_year.group(0)}"
+        if rule.total is not None:
+            marker = format_episode_marker(covered_episodes, total=rule.total)
+        else:
+            marker = f"[{rule.episode or 0}Ew0]"
+        target = target_root / (
+            f"{rule.display} S{rule.season or 1:02d}{year_suffix} {marker}{suffix}"
+        )
         return target, target, old if old and old != target else None, set(), merge_sources
 
     assert rule.season is not None and rule.episode is not None
@@ -4298,6 +4339,7 @@ def destination_for(
         "my_girlfriends_friend_s01",
         "ranma_2024",
         "ranma_2024_s03",
+        "kanata_kara_s01",
     }:
         season_matches = list(re.finditer(rf"\sS0*{rule.season}(?=\D|$)", old.name, re.IGNORECASE))
         if season_matches:
@@ -6581,6 +6623,24 @@ def apply_qbt_batch_mixed(
     return final_receipts
 
 
+def media_file_identity(path: Path) -> dict[str, int]:
+    stat = path.stat()
+    return {
+        "device": stat.st_dev,
+        "inode": stat.st_ino,
+        "size": stat.st_size,
+        "mtime_ns": stat.st_mtime_ns,
+    }
+
+
+def media_file_matches_identity(path: Path, identity: dict[str, Any]) -> bool:
+    try:
+        current = media_file_identity(path)
+    except OSError:
+        return False
+    return all(current.get(key) == identity.get(key) for key in ("device", "inode", "size", "mtime_ns"))
+
+
 def apply_qbt_batch_duplicate(
     client: QbtClient, row: dict[str, str], info: dict[str, Any], pins: PinnedPaths | None = None
 ) -> list[dict[str, Any]]:
@@ -6621,13 +6681,13 @@ def apply_qbt_batch_duplicate(
             raise ValueError(f"verified batch keeper is missing or changed: {path}")
         if any(path_under(managed, path) or path_under(path, managed) for managed in other_managed):
             raise ValueError(f"verified batch keeper is still managed by another qB torrent: {path}")
-        print(f"FULL BATCH KEEPER CHECK [{index}/{len(keepers)}] {path}", flush=True)
-        digest = verify_media_integrity(path)
+        identity = media_file_identity(path)
+        print(f"BATCH KEEPER IDENTITY CHECK [{index}/{len(keepers)}] {path}", flush=True)
         keeper_receipts.append({
             "episode": int(keeper["episode"]),
             "path": str(path),
             "size": size,
-            "sha256": digest,
+            "file_identity": identity,
         })
 
     cleanup = row.get("cleanup_extras", "[]")
@@ -6699,10 +6759,8 @@ def apply_qbt_batch_duplicate(
 
     for receipt in keeper_receipts:
         path = Path(str(receipt["path"]))
-        if not path.is_file() or path.stat().st_size != int(receipt["size"]):
-            raise OSError(f"batch keeper changed after duplicate removal: {path}")
-        if sha256_file(path) != receipt["sha256"]:
-            raise OSError(f"batch keeper hash changed after duplicate removal: {path}")
+        if not media_file_matches_identity(path, receipt["file_identity"]):
+            raise OSError(f"batch keeper identity changed after duplicate removal: {path}")
     return keeper_receipts
 
 
@@ -7402,7 +7460,12 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
                             not path.is_file()
                             or path.stat().st_size != int(receipt["size"])
                             or (
+                                receipt.get("file_identity")
+                                and not media_file_matches_identity(path, receipt["file_identity"])
+                            )
+                            or (
                                 receipt.get("sha256")
+                                and not receipt.get("file_identity")
                                 and sha256_file(path) != receipt.get("sha256")
                             )
                         ):
