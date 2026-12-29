@@ -1246,7 +1246,8 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
         recovery = re.fullmatch(
             r"Episode recovery: Unqueued: \d+(?:,\d+)*; qB: none; stalled 7d: none; "
             r"No safe fresh cached source for E\d+(?:,E\d+)*", old)
-        if not recovery and old not in (NESTED_REVIEW, UNKNOWN_TOTAL) and not old.startswith("Unqueued: "):
+        ambiguous = old.startswith("Ambiguous title or numbering: ")
+        if not (recovery or ambiguous or old in (NESTED_REVIEW, UNKNOWN_TOTAL) or old.startswith("Unqueued: ")):
             raise ValueError("No eligible gap review")
         with PinnedPaths([scope], write=token is not None) as pins:
             path = pins.resolve(scope)
@@ -1259,7 +1260,10 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
             if before != gate.stat_identity(scope, path.stat()):
                 raise ValueError("Scope changed during review")
             eligible = state == "review" and reason.startswith("Unqueued: ")
-            if recovery:
+            if ambiguous:
+                # A newly discovered peer is still a hold, not proof of episode coverage.
+                eligible = state == "review" and reason.startswith("Possible season overlap (")
+            elif recovery:
                 eligible = state == "completed" or (eligible and bool(re.match(
                     r"Unqueued: none; qB: \d+(?:,\d+)*; stalled 7d: none; ", reason)))
             elif old.startswith("Unqueued: ") and state == "completed":

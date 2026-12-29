@@ -127,6 +127,32 @@ class FollowUpTest(unittest.TestCase):
             (scope / (stem.replace("E04", "E05") + ".mkv")).touch()
             self.assertTrue(review.refresh_gap(db, scope, plan["token"])["applied"])
 
+    def test_ambiguous_member_refresh_preserves_edition_review(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
+            scope = Path(tmp).resolve() / "Gift, Gipeuteu S01 2026 [1-1,4,8of12Ew0]"
+            scope.mkdir()
+            pins.return_value.__enter__.return_value.resolve.return_value = scope
+            db = scope.parent / "progress.sqlite"
+            old = "Ambiguous title or numbering: Gift.2026.S01E01.mkv"
+            overlap = "Possible season overlap (1); verify editions: /west/Gift 2026 S01 [4-4of_w0]"
+            with sqlite3.connect(db) as conn:
+                conn.executescript((Path(__file__).resolve().parents[2] / "mediaops/schema.sql").read_text())
+                conn.execute("INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES "
+                             "(?,'episode-coverage','review',?,'old')", (str(scope), old))
+            with patch.object(review, "review", return_value=("review", overlap)) as inspect:
+                plan = review.refresh_gap(db, scope)
+                self.assertEqual(plan["outcome"], "changed")
+                inspect.return_value = ("completed", review.KNOWN_COVERAGE + "12")
+                self.assertEqual(review.refresh_gap(db, scope)["outcome"], "held")
+                inspect.return_value = ("review", overlap + " changed")
+                with self.assertRaisesRegex(ValueError, "changed since preview"):
+                    review.refresh_gap(db, scope, plan["token"])
+                inspect.return_value = ("review", overlap)
+                review.refresh_gap(db, scope, plan["token"])
+            with sqlite3.connect(db) as conn:
+                self.assertEqual(conn.execute("SELECT state, reason FROM media_ops_followups").fetchall(),
+                                 [("review", overlap)])
+
     def test_gift_dated_episodes_and_queue_owner(self):
         title = "Gift, Gipeuteu S01 2026 [1-1,4,8of12Ew0]"
         files = [Path(f"Gift.2026.S01E{ep:02}.720p.HEVC.x265-MeGusta[EZTVx.to].mkv")
