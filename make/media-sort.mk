@@ -73,6 +73,12 @@ media-sort-integrity-history:
 	@test -n "$(MEDIA_AUDIT_FILE)" || { printf '%s\n' 'Set MEDIA_AUDIT_FILE to an absolute media path'; exit 2; }
 	MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -u scripts/media-sort/media_integrity_gate.py history "$(MEDIA_AUDIT_FILE)"
 
+# Cache the current pinned file identity for an existing pass. Never start a decode.
+.PHONY: media-sort-integrity-bind-receipt
+media-sort-integrity-bind-receipt:
+	@test -n "$$MEDIA_AUDIT_FILE" || { printf '%s\n' 'Set MEDIA_AUDIT_FILE to an absolute media path'; exit 2; }
+	MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -B scripts/media-sort/media_integrity_gate.py bind-receipt "$$MEDIA_AUDIT_FILE"
+
 media-sort-integrity-hash-check:
 	@test -n "$(MEDIA_AUDIT_FILE)" || { printf '%s\n' 'Set MEDIA_AUDIT_FILE to an absolute media path'; exit 2; }
 	MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -u scripts/media-sort/media_integrity_gate.py hash-check "$(MEDIA_AUDIT_FILE)"

@@ -845,7 +845,18 @@ def main() -> None:
             MODULE.subprocess.run = lambda *args, **_kwargs: ffmpeg_calls.append(args)
             MODULE.run_ffmpeg_with_progress = lambda *args, **_kwargs: ffmpeg_calls.append(args)
             try:
+                MODULE.content_hash = lambda _: "b" * 64
+                try:
+                    MODULE.verify(current, cache_only=True)
+                except ValueError as exc:
+                    assert "No matching full-decode receipt" in str(exc)
+                else:
+                    raise AssertionError("same size without a receipt must not pass")
+                assert not MODULE.cached_digest_for_identity(current, current.stat(), "test-profile-v1")
+                MODULE.content_hash = lambda media: hash_calls.append(Path(media)) or digest
+                assert MODULE.verify(current, cache_only=True) == digest
                 assert MODULE.verify(current) == digest
+                assert hash_calls == [current, current]
                 assert ffmpeg_calls == []
                 with sqlite3.connect(cache / "receipts.sqlite") as connection:
                     assert connection.execute(

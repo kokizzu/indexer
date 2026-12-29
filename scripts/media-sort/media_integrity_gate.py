@@ -585,7 +585,7 @@ def duplicate_mpeg4_raw_clock_only(lines, metadata):
     return bool(lines) and all(line.startswith('[rawvideo @ ') for line in lines) and duplicate_mpeg4_video_clock_only(normalized, metadata)
 
 
-def verify(path, read_path=None, pass_fds=()):
+def verify(path, read_path=None, pass_fds=(), *, cache_only=False):
     p=Path(path)
     source=Path(read_path) if read_path is not None else p
     before=source.stat();ROOT.mkdir(parents=True,exist_ok=True)
@@ -635,10 +635,10 @@ def verify(path, read_path=None, pass_fds=()):
                 raise ValueError('File changed while waiting for decode: '+str(p))
             if waited and (content_hash(source)!=digest or identity!=stat_identity(p,source.stat())):
                 raise ValueError('File content changed while waiting for decode: '+str(p))
-            return _verify_locked(p,before,digest,source,pass_fds,profile)
+            return _verify_locked(p,before,digest,source,pass_fds,profile,cache_only)
 
 
-def _verify_locked(p,before,digest,source,pass_fds=(),profile=None):
+def _verify_locked(p,before,digest,source,pass_fds=(),profile=None,cache_only=False):
     profile=profile or decode_profile()
     c=sqlite3.connect(ROOT/'receipts.sqlite',timeout=60)
     ensure_receipt_schema(c)
@@ -648,6 +648,9 @@ def _verify_locked(p,before,digest,source,pass_fds=(),profile=None):
         c.commit()
         c.close()
         print('FULL DECODE CACHED',p,flush=True);return digest
+    if cache_only:
+        c.close()
+        raise ValueError('No matching full-decode receipt: '+str(p))
     cached_failure=cached_decode_failure(c,digest,before.st_size,profile)
     if cached_failure is not None:
         remember_file_identity(c,p,before,digest)
@@ -779,12 +782,13 @@ def _decode_uncached(p,before,digest,source,pass_fds,profile):
     print('FULL DECODE PASS',p,flush=True);return digest
 
 def main(argv):
-    if len(argv)==3 and argv[1] in ('verify','verify-pinned'):
+    if len(argv)==3 and argv[1] in ('verify','verify-pinned','bind-receipt'):
         try:
             from media_mount_guard import PinnedPaths, preflight
             preflight([argv[2]], False)
             with PinnedPaths([argv[2]]) as pinned:
-                verify(argv[2], read_path=pinned.resolve(argv[2]), pass_fds=tuple(pinned.fds.values()))
+                verify(argv[2], read_path=pinned.resolve(argv[2]), pass_fds=tuple(pinned.fds.values()),
+                       cache_only=argv[1]=='bind-receipt')
                 pinned.recheck()
         except (OSError,ValueError,RuntimeError,sqlite3.Error,AssertionError,subprocess.SubprocessError) as exc:
             print(str(exc),file=sys.stderr)
@@ -831,7 +835,7 @@ def main(argv):
             return 1
         print(json.dumps(result,ensure_ascii=False,indent=2))
         return 0
-    print('usage: media_integrity_gate.py inspect|history|hash-check|diagnostic|verify|verify-pinned ABSOLUTE_MEDIA_PATH',file=sys.stderr)
+    print('usage: media_integrity_gate.py inspect|history|hash-check|bind-receipt|diagnostic|verify|verify-pinned ABSOLUTE_MEDIA_PATH',file=sys.stderr)
     return 2
 
 if __name__=='__main__':
