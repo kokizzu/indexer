@@ -342,6 +342,12 @@ def queue_coverage(queue, season, aliases, ranges, gaps, now):
         stem = Path(name).stem if Path(name).suffix.lower() in sorter.VIDEO_EXTENSIONS else name
         numbers = member_numbers(stem, season, aliases, ranges)
         if None in numbers:
+            # A numbered spin-off is not an owner of an original-series gap.
+            # Keep packs and combined titles subject to the usual review.
+            if aliases == {"90dayfiance"} and re.fullmatch(
+                    r"(?i)90[ ._-]+Day[ ._-]+Fianc[eé][: ._-]+The[ ._-]+Other[ ._-]+Way"
+                    r"[ ._-]+S\d{2}E\d{2}(?:[ ._-]+(?:\d{3,4}p|x264|XviD)[ ._\w-]*)?", stem):
+                continue
             if unrelated_short_title(name, aliases):
                 continue
             explicit = sorter.parse_season_episode(name)

@@ -242,6 +242,19 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(row.get("owned"), [11, 13], row)
         self.assertIn(12, row["missing"])
 
+    def test_spinoff_single_does_not_veto_original_series_gaps(self):
+        scope = Path("90 Day Fiance S08 [1,4,7,15of_w0]")
+        files = [scope / f"90.Day.Fiance.S08E{n:02}.mkv" for n in (1, 4, 7, 15)]
+
+        def check(name):
+            return inspect_season(scope, files, [{"name": name, "hash": "owner"}], [], [], 0)
+
+        for title in ("90 Day Fiance The Other Way", "90.Day.Fiancé.The.Other.Way"):
+            row = check(title + ".S08E12.720p.HEVC.x265-MeGusta")
+            self.assertIn(12, row.get("missing", []), row)
+        self.assertEqual(check("90 Day Fiance S08E12")["queued"], [12])
+        self.assertEqual(check("90 Day Fiance The Other Way + Original S08 Complete")["state"], "queue-review")
+
     def test_nested_first_season_alias_is_evidence_only(self):
         scope = Path("Recommendations from Iwamoto-Senpai S01 [3-10of_w0]")
         alias = "Iwamoto-senpai no Suisen"
