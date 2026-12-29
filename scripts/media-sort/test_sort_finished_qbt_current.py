@@ -2217,6 +2217,11 @@ def test_selected_plan_skips_only_unrelated_incomplete_temp_manifests():
 
 
 def main() -> None:
+    release = "[FckDubs] Lockdown Zone: Level X ( Kankin Kuiki Level X ) - 02 - Reunion [1080p h264][DDP2.0]"
+    keys = MODULE.title_keys(MODULE.display_title(release))
+    for title in ("Lockdown Zone Level X", "Kankin Kuiki Level X"):
+        assert MODULE.norm(title) in keys, keys
+    assert not keys.intersection(MODULE.title_keys("Lockdown Zone Level X Special"))
     test_selected_plan_skips_only_unrelated_incomplete_temp_manifests()
     test_suspicious_zip_requires_rss_provenance()
     focused_case = os.environ.get("MEDIA_SORT_TEST_CASE", "").strip()

@@ -988,6 +988,10 @@ WATATEN_ALIASES = ("Watashi ni Tenshi ga Maiorita!", "Wataten! An Angel Flew Dow
 def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     lower = title.casefold()
     normalized = norm(title)
+    if normalized in {"lockdownzonelevelx", "kankinkuikilevelx",
+                      "lockdownzonelevelxkankinkuikilevelx", "kankinkuikilevelxlockdownzonelevelx"}:
+        aliases = ("Lockdown Zone Level X", "Kankin Kuiki Level X")
+        return ", ".join(aliases), aliases
     if normalized in {"watashinitenshigamaiorita", "wataten", "watatenanangelflewdowntome",
                       "watashinitenshigamaioritawatatenanangelflewdowntome"}:
         return ", ".join(WATATEN_ALIASES[:2]), WATATEN_ALIASES
