@@ -203,6 +203,13 @@ def member_number(stem, season, aliases, ranges):
     stem = re.sub(r"^\[[^]]+\]\s*", "", stem)
     # A collision suffix identifies a copy, not an additional episode.
     stem = re.sub(r"(?i)(?<=\])\.dup-[0-9a-f]{12}$", "", stem)
+    if season == 1 and aliases & LOCKDOWN_TITLES:
+        # First cour singles include both names and an episode title, unlike the pack.
+        single = re.fullmatch(
+            r"(?i)Lockdown Zone: Level X \( Kankin Kuiki Level X \) - (0[1-6]) - "
+            r"[a-z]+(?: [a-z]+)* \[1080p h264\]\[DDP2\.0\]", stem)
+        if single:
+            return int(single[1])
     if season == 1 and "tobeisami" in aliases:
         # Soldado uses both titles in the listing but just one in the payload.
         stem = re.sub(r"(?i)^Soar High! Isami \(Tobe! Isami\) - ", "Tobe! Isami - ", stem)

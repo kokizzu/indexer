@@ -17,6 +17,25 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_lockdown_bilingual_singles_and_existing_owner(self):
+        aliases = recovery.review.LOCKDOWN_TITLES
+        prefix = "[FckDubs] Lockdown Zone: Level X ( Kankin Kuiki Level X ) - "
+        tags = " [1080p h264][DDP2.0]"
+        titles = ["Confinement", "Reunion", "Brainwashing", "Encounter", "Resistance", "Bright Future"]
+        rows = [release(f"{prefix}{n:02} - {title}{tags}", str(n))
+                for n, title in enumerate(titles, 1)]
+        for n, row in enumerate(rows, 1):
+            picked = select(rows, [], 1, n, aliases, [])
+            self.assertIsNotNone(picked)
+            self.assertEqual(picked["index"], n - 1)
+            self.assertFalse(picked["english_marker"])
+            owner = dict(name=row["fileName"] + ".mkv", hash="b" * 40, progress=1)
+            self.assertIsNone(select(rows, [owner], 1, n, aliases, []))
+        for name in (prefix + "Season 1" + tags, prefix + "01 - 06" + tags,
+                     rows[0]["fileName"].replace("Kankin Kuiki", "Other")):
+            self.assertIsNone(recovery.episode(name, 1, aliases, []))
+        self.assertIsNone(recovery.episode(rows[0]["fileName"], 2, aliases, []))
+
     def test_airing_worker_preserves_unreviewed_leading_gap(self):
         title = "90 Day Fiancé: The Other Way S08 2026 [2-11,13of_w0]"
         files = [Path(f"90.Day.Fiance.The.Other.Way.S08E{n:02}.mkv")
