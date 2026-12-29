@@ -446,9 +446,32 @@ def batch_identity(path):
     return None
 
 
+def single_release(path):
+    # Single-release directories can veto recovery, never establish ownership alone.
+    if path.name.lower().endswith("-megusta"):
+        return re.fullmatch(
+            r"(?i)(.+?)[ ._]S(\d{2})E(\d{2,3})[ ._](?:.+[ ._])?"
+            r"(?:720|1080)p[ ._]HEVC[ ._]x265-MeGusta", path.name)
+
+
+def release_episodes(others):
+    # Only narrow a veto if every peer is a single release, not a season tree.
+    numbers = set()
+    for path in others:
+        release = single_release(Path(path))
+        if not release:
+            return set()
+        numbers.add(int(release[3]))
+    return numbers
+
+
 def folder_index(folders):
     index = defaultdict(set)
     for path in folders:
+        release = single_release(path)
+        if release:
+            index[norm(release[1])].add((path, int(release[2])))
+            continue
         title, season = batch_identity(path) or split_title(path)
         # Old batch names can hide the season behind truncated codec tags.
         # Use this only to detect overlaps, never to authorize a move.
@@ -869,6 +892,7 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
         return "review", "Conflicting segment order; match titles before gap recovery"
     if len(totals) > 1 or not files:
         return "review", "Conflicting season totals or empty folder"
+    releases = set()
     if scope is not None:
         lookup = alias_index(sorter.manual_alias_rows(), number)
         expand_aliases(aliases, lookup)
@@ -883,7 +907,7 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
         if duplicate_peer is not None:
             if others != {str(duplicate_peer)}:
                 return "review", "Expected exactly the reviewed staging peer"
-        elif others:
+        elif others and not (releases := release_episodes(others)):
             return "review", f"Possible season overlap ({len(others)}); verify editions: {min(others)}"
     seen = set()
     for file in files:
@@ -910,7 +934,7 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
             queued = coverage["queued"]
             hint = ""
             outstanding = (set(gaps) - queued) | coverage["stalled"]
-            eligible = outstanding
+            eligible = outstanding - releases
             if not known:
                 aired = AIRED_THROUGH.get((norm(prefix), number), 0)
                 first, last = min(seen), max(seen)

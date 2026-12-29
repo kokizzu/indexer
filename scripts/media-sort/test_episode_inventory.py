@@ -7,6 +7,43 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_single_release_veto_requires_matching_video_for_coverage(self):
+        scope = Path("Love Island USA S08 [1-27,29-36of_w0]")
+        files = [scope / f"Love.Island.USA.S08E{n:02}.720p.mkv"
+                 for n in range(1, 37) if n != 28]
+        release = Path("Love.Island.US.S08E28.720p.HEVC.x265-MeGusta")
+        other = Path("Love.Island.US.S07E28.720p.HEVC.x265-MeGusta")
+        peer = Path("Love Island US S08 [2-2of_w0]")
+
+        def review(members):
+            return inspect_season(scope, files, [], [scope, release, other, peer], [], 0,
+                                  video_reader=lambda path: [peer / "Love.Island.US.S08E02.mkv"]
+                                  if path == peer else members)
+
+        row = review([release / (release.name + ".mkv")])
+        self.assertEqual(set(row["others"]), {str(release), str(peer)})
+        self.assertEqual(row["coverage"]["unseen"], [])
+        for members in ([], [release / "Love.Island.US.S08E27.mkv"],
+                        [release / "Other.S08E28.mkv"]):
+            row = review(members)
+            self.assertEqual(row["state"], "overlap")
+            self.assertNotIn("coverage", row)
+
+    def test_single_release_does_not_block_unrelated_recovery(self):
+        scope = Path("Love Island USA S08 [1,3-27,29-36of_w0]")
+        files = [scope / f"Love.Island.USA.S08E{n:02}.720p.mkv"
+                 for n in range(1, 37) if n not in (2, 28)]
+        folders = [scope, Path("Love.Island.US.S08E28.720p.HEVC.x265-MeGusta"),
+                   Path("Love.Island.US.S08E09.720p.HEVC.x265-MeGusta")]
+        row = inspect_season(scope, files, [], folders, [], 0, video_reader=lambda path: [])
+        self.assertEqual(row.get("missing"), [2])
+        self.assertEqual(row["release_review"], [28])
+        recover = []
+        with patch("review_indexed_scope.sorter.manual_alias_rows", return_value=[]):
+            episodes(scope.name, files, lambda: [], scope, lambda keys: folders,
+                     on_gaps=lambda *args, **kw: recover.extend(args[-1]))
+        self.assertEqual(recover, [2])
+
     def test_love_island_us_and_usa_share_season_eight_only(self):
         from review_indexed_scope import season_identity
         scope = Path("Love Island US S08 [1,3-27,29-36of_w0]")

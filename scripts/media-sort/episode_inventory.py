@@ -13,7 +13,8 @@ from review_indexed_scope import (BLEACH_WAR, BUNNY_GIRL_S2, KIMIAI, NAMED_TOTAL
                                   alias_index, batch_identity,
                                   check_segment_order, expand_aliases, folder_index,
                                   member_number, member_numbers, norm, regular_files, season_identity,
-                                  queue_coverage, season_overlaps, split_title, stalled, trailing_aliases)
+                                  queue_coverage, release_episodes, season_overlaps, single_release, split_title,
+                                  stalled, trailing_aliases)
 import sort_finished_qbt_current as sorter
 
 
@@ -128,6 +129,13 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
     unmatched = []
     for path in [scope, *map(Path, others)]:
         members = files if path == scope else video_reader(path)
+        wrapper_match = single_release(path)
+        if wrapper_match and (len(members) != 1 or members[0].stem != path.name
+                              or int(wrapper_match[2]) != season or norm(wrapper_match[1]) not in aliases):
+            if not explain:
+                return None
+            unreadable.append(str(path))
+            continue
         # Only describe a direct peer's legacy first-season wrapper. Never
         # infer episodes from its marker or authorize moves from this report.
         nested = {file.parent for file in members if file.parent != path}
@@ -354,6 +362,8 @@ def act_ii_installments(files):
 
 
 def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=indexed_files, explain=False):
+    if single_release(scope):
+        return dict(state="identity-review")
     batch = batch_identity(scope)
     title, season = batch or split_title(scope)
     # A legacy S01 label can contain only absolute S02 releases. Redirect
@@ -404,7 +414,8 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
         if parts:
             result["installments"] = parts
         return result
-    if others:
+    releases = release_episodes(others)
+    if others and not releases:
         result = dict(state="overlap", others=sorted(others))
         # ITVX numbers Supernova Part 2 as S01E20. Only use this order for overlap evidence.
         if norm(title) == "startrekprodigy" and season == 1 and not totals:
@@ -453,9 +464,11 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
         return dict(coverage, local=dict(known=known, total=total, owned=sorted(seen),
                                         unseen=sorted(gaps), repeated=repeated))
     queued, slow = coverage["queued"], coverage["stalled"]
-    return dict(state="candidate" if gaps - queued else "covered" if total and not gaps else "pending",
+    held = gaps & releases
+    return dict(state="candidate" if gaps - queued - held else "covered" if total and not gaps else "pending",
                 total=total, known=known, owned=sorted(seen), queued=sorted(queued),
-                stalled=sorted(slow), missing=sorted(gaps - queued), repeated=repeated)
+                stalled=sorted(slow - held), missing=sorted(gaps - queued - held), repeated=repeated,
+                **({"release_review": sorted(held)} if held else {}))
 
 
 def report_rows(results, focus=""):
@@ -464,7 +477,7 @@ def report_rows(results, focus=""):
     # A folder marker alone is not evidence of a released, unowned episode.
     return {p: r for p, r in results.items()
             if r["state"] in ("covered", "total-review", "queue-review") or r.get("stalled") or r.get("coverage")
-            or r.get("repeated") or r.get("installments")
+            or r.get("repeated") or r.get("installments") or r.get("release_review")
             or (r["state"] == "candidate" and r.get("known") and r.get("missing"))}
 
 
