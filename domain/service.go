@@ -1431,12 +1431,14 @@ func (d *Domain) executeManageTask(task *ManageTask) error {
 			return err
 		}
 		task.Message = "moved to " + task.DstPath
+		d.relocateManageFollowUps(task)
 		return nil
 	case "rename":
 		if err := d.doRename(task.SrcPath, task.DstPath); err != nil {
 			return err
 		}
 		task.Message = "renamed to " + task.DstPath
+		d.relocateManageFollowUps(task)
 		return nil
 	case "delete":
 		if err := d.doDelete(task.SrcPath); err != nil {

@@ -120,6 +120,21 @@ func (d *Domain) mediaOpsStore() (*mediaops.Store, error) {
 	return store, nil
 }
 
+// The filesystem and index have already committed. Surface a reconciliation
+// failure in manage history without inviting a second filesystem move.
+func (d *Domain) relocateManageFollowUps(task *ManageTask) {
+	if d.Cfg.MediaOpsDB == "" {
+		return
+	}
+	store, err := d.mediaOpsStore()
+	if err == nil {
+		err = store.RelocateFollowUps(task.SrcPath, task.DstPath)
+	}
+	if err != nil {
+		task.Message += "; follow-up reconciliation needed: " + err.Error()
+	}
+}
+
 func (d *Domain) MediaOpsProgress() (mediaops.Snapshot, error) {
 	return d.MediaOpsStatus()
 }

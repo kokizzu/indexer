@@ -974,6 +974,39 @@ func TestRecordMergedDuplicateQueuesEveryChangedPathForIndexSync(t *testing.T) {
 	}
 }
 
+func TestRelocateFollowUpsPreservesHoldsAndRejectsCollisions(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	const src = "/incoming/半分_100%"
+	const dst = "/final/Show"
+	for scope, state := range map[string]string{
+		src: "review", src + "/extras": "blocked", src + " II": "cancelled", dst: "completed",
+	} {
+		if _, err := store.db.Exec(`INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at)
+VALUES (?,'english-subtitles',?,'unchanged','stamp')`, scope, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.RelocateFollowUps(src, dst); err == nil {
+		t.Fatal("expected conflicting destination to prevent relocation")
+	}
+	if err := store.RelocateFollowUps(src, dst+" I"); err != nil {
+		t.Fatal(err)
+	}
+	for scope, state := range map[string]string{
+		dst + " I": "review", dst + " I/extras": "blocked", src + " II": "cancelled", dst: "completed",
+	} {
+		var got string
+		err := store.db.QueryRow(`SELECT state FROM media_ops_followups WHERE scope=? AND reason='unchanged'`, scope).Scan(&got)
+		if err != nil || got != state {
+			t.Fatalf("%s: got %q, want %q, err=%v", scope, got, state, err)
+		}
+	}
+}
+
 func TestIndexedMoveRetainsBlockedFollowUp(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
 	if err != nil {

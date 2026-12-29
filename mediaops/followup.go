@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"time"
 )
 
@@ -13,6 +14,23 @@ type FollowUp struct {
 	Scope      string
 	Lane       string
 	Generation int
+}
+
+// RelocateFollowUps carries existing reviews and holds across a committed
+// directory move. A colliding scope aborts the whole statement, never a merge.
+func (s *Store) RelocateFollowUps(src, dst string) error {
+	for _, path := range []string{src, dst} {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
+			return errors.New("expected absolute non-root follow-up paths")
+		}
+	}
+	if src == dst {
+		return nil
+	}
+	_, err := s.db.Exec(`UPDATE media_ops_followups
+SET scope=?2 || substr(scope,length(?1)+1), generation=generation+1
+WHERE scope=?1 OR substr(scope,1,length(?1)+1)=?1 || '/'`, src, dst)
+	return err
 }
 
 // A single reader per lane leaves the job pending until its result is committed.

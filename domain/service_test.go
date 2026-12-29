@@ -15,6 +15,7 @@ import (
 
 	"indexer/conf"
 	"indexer/mediamount"
+	"indexer/mediaops"
 	"indexer/model"
 )
 
@@ -131,6 +132,7 @@ func TestDoMoveUpdatesClickHousePathsAndRootKind(t *testing.T) {
 	}))
 	defer clickhouse.Close()
 	cfg := conf.Config{
+		MediaOpsDB:    filepath.Join(root, "progress.sqlite"),
 		UnsortedRoots: []string{sourceRoot},
 		SortedRoots:   []string{destinationRoot},
 		ClickHouseURL: clickhouse.URL,
@@ -142,9 +144,37 @@ func TestDoMoveUpdatesClickHousePathsAndRootKind(t *testing.T) {
 		mediaMountGuard: mediamount.New(""),
 		mediaMountPins:  map[string]*mediamount.PinnedPath{},
 	}
-	if err := dom.doMove(source, destinationRoot, destination); err != nil {
+	store, err := dom.mediaOpsStore()
+	if err != nil {
 		t.Fatal(err)
 	}
+	defer store.Close()
+	if err := store.UpsertPlan(mediaops.Run{ID: "sort", Task: "qbt-sort", Status: "running"},
+		[]mediaops.PlanItem{{ID: "one", State: "pending"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordMoveScoped("sort", "one", filepath.Join(root, "episode.mkv"),
+		filepath.Join(source, "Show S01E01.mkv"), source); err != nil {
+		t.Fatal(err)
+	}
+	moves, err := store.PendingMoves(1)
+	if err != nil || len(moves) != 1 {
+		t.Fatalf("pending moves: %v %v", moves, err)
+	}
+	if err := store.MarkMovesIndexed(moves); err != nil {
+		t.Fatal(err)
+	}
+	checkScope := func(want string) {
+		t.Helper()
+		job, err := store.NextFollowUp("english-subtitles")
+		if err != nil || job.Scope != want {
+			t.Fatalf("subtitle scope = %q, want %q: %v", job.Scope, want, err)
+		}
+	}
+	if err := dom.executeManageTask(&ManageTask{Action: "move", SrcPath: source, DstDir: destinationRoot, DstPath: destination}); err != nil {
+		t.Fatal(err)
+	}
+	checkScope(destination)
 	if _, err := os.Stat(destination); err != nil {
 		t.Fatalf("destination folder missing after move: %v", err)
 	}
@@ -165,7 +195,7 @@ func TestDoMoveUpdatesClickHousePathsAndRootKind(t *testing.T) {
 		}
 	}
 	failDeleteOnce = true
-	if err := dom.doMove(destination, sourceRoot, source); err == nil {
+	if err := dom.executeManageTask(&ManageTask{Action: "move", SrcPath: destination, DstDir: sourceRoot, DstPath: source}); err == nil {
 		t.Fatal("expected a ClickHouse delete failure during the reverse move")
 	}
 	if _, err := os.Stat(destination); err != nil {
@@ -195,6 +225,12 @@ func TestDoMoveUpdatesClickHousePathsAndRootKind(t *testing.T) {
 	if len(queries) != 9 {
 		t.Fatalf("expected failed insert and compensating index move, got %d requests: %#v", len(queries), queries)
 	}
+	checkScope(destination)
+	renamed := filepath.Join(destinationRoot, "Show S01 2025 [12Ew0]")
+	if err := dom.executeManageTask(&ManageTask{Action: "rename", SrcPath: destination, DstPath: renamed}); err != nil {
+		t.Fatal(err)
+	}
+	checkScope(renamed)
 }
 
 func TestQueueCategorizeRejectsOutsideRoots(t *testing.T) {

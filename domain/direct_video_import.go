@@ -11,8 +11,74 @@ import (
 
 	"indexer/conf"
 	"indexer/mediamount"
+	"indexer/mediaops"
 	"indexer/model"
 )
+
+// ReconcileMovedReviews repairs pre-upgrade queue paths only. It never replays
+// a filesystem operation or submits a new review.
+func ReconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool) error {
+	d := arrivalDomain(cfg)
+	if !d.mediaMountGuard.Enabled() || cfg.ClickHouseURL == "" || cfg.MediaOpsDB == "" ||
+		src == dst || history == "" || !filepath.IsAbs(src) || !filepath.IsAbs(dst) {
+		return fmt.Errorf("require distinct paths, manage IDs, mounts and both databases")
+	}
+	current := src
+	for _, id := range strings.Split(history, ",") {
+		step, err := d.Store.GetManageHistory(id)
+		if err != nil {
+			return err
+		}
+		if step.Status != "done" || (step.Action != "rename" && step.Action != "move") || step.SrcPath != current {
+			return fmt.Errorf("not a completed move from %s: %s", current, id)
+		}
+		current = step.DstPath
+	}
+	if current != dst {
+		return fmt.Errorf("manage history does not end at reviewed destination")
+	}
+	pin, old, err := d.mediaPinnedPath(src, true)
+	if err != nil {
+		return err
+	}
+	defer pin.Close()
+	check := func() error {
+		if err := pin.Recheck(src, true); err != nil {
+			return err
+		}
+		if _, err := os.Lstat(old); !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("old folder not confirmed absent")
+		}
+		return nil
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	if rows, err := d.Store.LoadEntriesUnder(src); err != nil || len(rows) != 0 {
+		return fmt.Errorf("source index not confirmed empty: %v", err)
+	}
+	return d.scanMediaOpsIndexScope(dst, func(_ string, files []model.FileEntry) error {
+		rows, err := d.Store.LoadEntriesUnder(dst)
+		if err != nil {
+			return err
+		}
+		if err := checkRenamedVideos(dst, dst, rows, files); err != nil {
+			return err
+		}
+		if err := check(); err != nil || !apply {
+			return err
+		}
+		store, err := mediaops.Open(cfg.MediaOpsDB)
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+		if _, err := d.CheckMediaMounts([]string{src, dst}, true); err != nil {
+			return err
+		}
+		return store.RelocateFollowUps(src, dst)
+	})
+}
 
 func checkRenamedVideos(src, dst string, old, fresh []model.FileEntry) error {
 	if len(old) < 2 || len(old) != len(fresh) {

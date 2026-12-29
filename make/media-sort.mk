@@ -676,6 +676,11 @@ media-ops-folder-index-plan media-ops-folder-index-apply:
 media-ops-folder-index-test:
 	go test ./domain -run '^TestDirectVideo'
 
+# Repair old review scopes using a comma-separated chain of completed MEDIA_MANAGE_IDS.
+.PHONY: media-ops-review-plan media-ops-review-apply
+media-ops-review-plan media-ops-review-apply:
+	go run ./cmd/direct-video-import $(@:media-ops-%=%)
+
 media-ops-record-external-move:
 	@test -n "$(MEDIA_OPS_MOVE_SOURCE)" || { printf '%s\n' 'Set MEDIA_OPS_MOVE_SOURCE to the old indexed path'; exit 2; }
 	@test -n "$(MEDIA_OPS_MOVE_DESTINATION)" || { printf '%s\n' 'Set MEDIA_OPS_MOVE_DESTINATION to the current path'; exit 2; }
