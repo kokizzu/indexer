@@ -320,7 +320,8 @@ def duplicate_evidence(scope, peer, pins):
     aliases, ranges, totals = review.season_identity(title, season)
     eastern = scope.parent == peer.parent == sorter.EASTERN_STAGING
     cartoon = scope.parent == sorter.ANIME_STAGING and peer.parent == sorter.ws_root_for(None)
-    if (scope == peer or not (eastern or cartoon)
+    western = scope.parent == peer.parent == sorter.ws_root_for(None)
+    if (scope == peer or not (eastern or cartoon or western)
             or not season or review.split_title(peer) != (title, season)
             or len(totals) != 1 or ranges or "MEDIA_BATCH_INDEX" in os.environ):
         raise ValueError("Expected the same unambiguous season in supported staging folders")
@@ -333,11 +334,14 @@ def duplicate_evidence(scope, peer, pins):
         label = r" (\d{4}) (?:KOREAN|CHINESE)"
     years = set()
     evidence = {}
+    extensions = {".mkv", ".mp4"}
+    if western:
+        extensions.add(".avi")
     for folder in (scope, peer):
         marker = re.fullmatch(re.escape(title) + rf" S{season:02}{label} "
                               rf"\[[-,0-9]+of(?:_|{total}E)w\d+\](?:=(?:raw|check))*", folder.name)
         path = pins.resolve(folder)
-        if not marker or path.resolve(strict=True) != folder:
+        if not marker or (western and folder == scope and not marker[1]) or path.resolve(strict=True) != folder:
             raise ValueError("Unexpected staging label or alias")
         if marker[1]:
             years.add(marker[1])
@@ -350,7 +354,7 @@ def duplicate_evidence(scope, peer, pins):
             if item.suffix.lower() in {".srt", ".ass", ".vtt"}:
                 continue
             number = review.member_number(item.stem, season, aliases if eastern else {review.norm(title)}, [])
-            if (item.suffix.lower() not in {".mkv", ".mp4"} or not stat.st_size or not number
+            if (item.suffix.lower() not in extensions or not stat.st_size or not number
                     or number > total or not re.search(rf"(?i)\bS{season:02}E\d+", item.stem)):
                 raise ValueError("Ambiguous staging episode")
             videos.append((number, item.name, stat.st_size))

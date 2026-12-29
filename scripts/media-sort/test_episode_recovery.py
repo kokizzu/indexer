@@ -111,6 +111,29 @@ class RecoveryTest(unittest.TestCase):
         owner = dict(name=name.replace("2026 ", ""), hash="b" * 40)
         self.assertIsNone(select([release(name)], [owner], 1, 2, aliases, ranges))
 
+    def test_western_subset_checks_actual_episodes_and_year(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(
+                recovery.sorter, "ws_root_for", return_value=Path(root)), patch.object(recovery, "PinnedPaths") as pins:
+            pins.resolve.side_effect = lambda p: p
+            scope = Path(root) / "Judy Justice S04 2026 [-4,6-9,11-120of120Ew0]=check"
+            peer = Path(root) / "Judy Justice S04 [83-85of_w0]"
+            for folder in (scope, peer):
+                folder.mkdir()
+                for episode in (83, 84, 85):
+                    ext = "avi" if folder == scope and episode == 85 else "mkv"
+                    (folder / f"Judy.Justice.S04E{episode}.{ext}").write_bytes(b"video")
+            (scope / "Judy.Justice.S04E120.mkv").write_bytes(b"video")
+            evidence = recovery.duplicate_evidence(scope, peer, pins)
+            self.assertEqual([row[0] for row in evidence[str(peer)]], [83, 84, 85])
+            for other in (Path(str(peer).replace("S04 ", "S04 2025 ")), Path(str(peer) + "=unc")):
+                peer.rename(other)
+                with self.assertRaises(ValueError):
+                    recovery.duplicate_evidence(scope, other, pins)
+                other.rename(peer)
+            (peer / "Judy.Justice.S04E05.mkv").write_bytes(b"video")
+            with self.assertRaises(ValueError):
+                recovery.duplicate_evidence(scope, peer, pins)
+
     def test_eastern_subset_requires_matching_identity_and_actual_coverage(self):
         with tempfile.TemporaryDirectory() as root, patch.object(
                 recovery.sorter, "EASTERN_STAGING", Path(root)), patch.object(recovery, "PinnedPaths") as pins:
