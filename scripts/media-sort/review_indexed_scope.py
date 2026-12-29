@@ -892,6 +892,10 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
         return "review", "No unique season; verify movie, special or series identity"
     number = int(season[0]) if season else (1 if inferred else None)
     aliases, ranges, totals = season_identity(prefix, number)
+    # Gift is also a standalone title. Bind the dated release to this bilingual season only.
+    if number == 1 and {"gift", "gipeuteu"} <= aliases and re.search(
+            r"(?i)\bS0?1\s+2026\s*$", title.partition("[")[0]):
+        aliases.add("gift2026")
     files = regular_files(prefix, number, files)
     if not check_segment_order(prefix, number, files, totals):
         return "review", "Conflicting segment order; match titles before gap recovery"

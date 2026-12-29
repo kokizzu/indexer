@@ -8,6 +8,26 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_gift_dated_episodes_and_queue_owner(self):
+        title = "Gift, Gipeuteu S01 2026 [1-1,4,8of12Ew0]"
+        files = [Path(f"Gift.2026.S01E{ep:02}.720p.HEVC.x265-MeGusta[EZTVx.to].mkv")
+                 for ep in (1, 4, 8)]
+        queue = lambda: [{"name": "Gift.2026.S01E02.720p.HEVC.x265-MeGusta.mkv", "progress": 0.5}]
+        state, reason = review.episodes(title, files, queue)
+        self.assertEqual(state, "review")
+        self.assertIn("Unqueued: 3,5,6,7,9,10,11,12; qB: 2;", reason)
+        for bad in ("Gift.2025.S01E02", "Gift.2026.S02E02", "The.Gift.2026.S01E02"):
+            self.assertIn("Ambiguous", review.episodes(title, [Path(bad + ".mkv")], self.fail)[1])
+        self.assertIn("Ambiguous", review.episodes(title.replace("2026", "2025"), files, self.fail)[1])
+        scope = Path("/east") / title
+        peer = Path("/west/Gift 2026 S01 [4-4of_w0]")
+        with patch.object(review.sorter, "manual_alias_rows", return_value=[]):
+            state, reason = review.episodes(title, files, self.fail, scope,
+                                            lambda keys: [scope, peer] if "gift2026" in keys else [scope],
+                                            on_gaps=self.fail)
+        self.assertEqual(state, "review")
+        self.assertIn("Possible season overlap", reason)
+
     def test_refresh_completed_recovery_only_after_last_arrival(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
             scope = Path(tmp).resolve() / "Anna Pigeon S01 2026 [10Ew0]"
