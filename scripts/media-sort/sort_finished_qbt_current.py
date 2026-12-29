@@ -8180,6 +8180,8 @@ def main(argv: list[str]) -> int:
                         "name": item.get("name"),
                         "size": item.get("size"),
                         "priority": item.get("priority"),
+                        "progress": item.get("progress"),
+                        "availability": item.get("availability"),
                     }
                     for item in client.files(torrent_hash)
                 ],

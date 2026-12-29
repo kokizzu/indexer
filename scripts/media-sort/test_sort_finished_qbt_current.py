@@ -2373,7 +2373,23 @@ def test_direct_episode_without_cleanup_does_not_expand_other_manifests():
             assert source.read_bytes() == b"episode"
 
 
+def test_inspect_hash_shows_partial_members():
+    output = io.StringIO()
+    with patch.object(MODULE, "QbtClient") as client, patch.object(MODULE, "source_for", return_value=None), \
+            redirect_stdout(output):
+        client.return_value.info.return_value = [{"hash": "a"*40, "progress": 0.999}]
+        client.return_value.files.return_value = [
+            dict(name="01.mkv", size=200, priority=1, progress=1, availability=2),
+            dict(name="02.mkv", size=200, priority=1, progress=0.998, availability=0),
+            dict(name="03.mkv", size=200, priority=0),
+        ]
+        assert MODULE.main(["sorter", "inspect-hash", "a"*40]) == 0
+        files = json.loads(output.getvalue())["files"]
+        assert [(f["progress"], f["availability"]) for f in files] == [(1, 2), (0.998, 0), (None, None)]
+
+
 def main() -> None:
+    test_inspect_hash_shows_partial_members()
     test_direct_episode_without_cleanup_does_not_expand_other_manifests()
     test_pending_sibling_in_temp_keeps_existing_season()
     release = "[FckDubs] Lockdown Zone: Level X ( Kankin Kuiki Level X ) - 02 - Reunion [1080p h264][DDP2.0]"
