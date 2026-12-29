@@ -418,6 +418,38 @@ func (d *Domain) runMediaOpsIndexSync(store *mediaops.Store, runID string) strin
 	}
 }
 
+var integrityStagingFolder = regexp.MustCompile(`/(?:_as-new|_ws2sort|_es2sort|_w2sort)/[^/]+`)
+
+func orderIntegrityItems(items []mediaops.PlanItem) {
+	// A season move can be waiting for its last few checks. Count only
+	// this volume's pending bytes, including nested files in the same batch.
+	folders := make(map[string]string)
+	remaining := make(map[string]int64)
+	for _, item := range items {
+		if match := integrityStagingFolder.FindStringIndex(item.SourcePath); match != nil {
+			folder := item.SourcePath[:match[1]]
+			folders[item.SourcePath] = folder
+			remaining[folder] += item.SizeBytes
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := folders[items[i].SourcePath], folders[items[j].SourcePath]
+		if a != b {
+			if a == "" || b == "" {
+				return a != ""
+			}
+			if remaining[a] != remaining[b] {
+				return remaining[a] < remaining[b]
+			}
+			return a < b
+		}
+		if items[i].SizeBytes != items[j].SizeBytes {
+			return items[i].SizeBytes < items[j].SizeBytes
+		}
+		return strings.ToLower(items[i].Title) < strings.ToLower(items[j].Title)
+	})
+}
+
 func (d *Domain) runMediaOpsIntegrity(ctx context.Context, workflow mediaops.Workflow, store *mediaops.Store, runID string) {
 	items, err := store.PendingItems(runID)
 	if err != nil {
@@ -464,12 +496,7 @@ func (d *Domain) runMediaOpsIntegrity(ctx context.Context, workflow mediaops.Wor
 	keys := make([]string, 0, len(groups))
 	for key := range groups {
 		keys = append(keys, key)
-		sort.SliceStable(groups[key], func(i, j int) bool {
-			if groups[key][i].SizeBytes != groups[key][j].SizeBytes {
-				return groups[key][i].SizeBytes < groups[key][j].SizeBytes
-			}
-			return strings.ToLower(groups[key][i].Title) < strings.ToLower(groups[key][j].Title)
-		})
+		orderIntegrityItems(groups[key])
 	}
 	sort.Strings(keys)
 	if err := store.UpdateRun(runID, mediaops.Run{

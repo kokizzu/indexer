@@ -17,6 +17,24 @@ import (
 	"indexer/model"
 )
 
+func TestMediaOpsIntegrityOrder(t *testing.T) {
+	items := []mediaops.PlanItem{
+		{SourcePath: "/disk/_ws/Other/1.mkv", SizeBytes: 1},
+		{SourcePath: "/disk/_as-new/Batch/Extras/1.mkv", SizeBytes: 2},
+		{SourcePath: "/disk/_ws2sort/Kiff S02/54.mkv", SizeBytes: 90},
+		{SourcePath: "/disk/_ws2sort/Kiff S02/27.mkv", SizeBytes: 80},
+		{SourcePath: "/disk/_as-new/Batch/2.mkv", SizeBytes: 200},
+		{SourcePath: "/disk/_es2sort/Single/1.mkv", SizeBytes: 100},
+		{SourcePath: "/disk/_as-new-old/3.mkv", SizeBytes: 3},
+	}
+	orderIntegrityItems(items)
+	for i, want := range []int64{100, 80, 90, 2, 200, 1, 3} {
+		if items[i].SizeBytes != want {
+			t.Fatalf("position %d: got %s, expected size %d", i, items[i].SourcePath, want)
+		}
+	}
+}
+
 func TestStartMediaOpsIntegrityQueueRechecksCurrentInventory(t *testing.T) {
 	root := t.TempDir()
 	library := filepath.Join(root, "library")
