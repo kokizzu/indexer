@@ -57,8 +57,9 @@ class RecoveryTest(unittest.TestCase):
                 resume(token)
             client.request.assert_not_called()
             check.side_effect = gap
-            client.request.side_effect = lambda *_: owner.update(state="downloading")
-            self.assertEqual(resume(token)["state"], "downloading")
+            client.info.side_effect = [[owner], [owner], [owner], [dict(owner, state="stalledDL")]]
+            with patch.object(recovery.time, "sleep"):
+                self.assertEqual(resume(token)["state"], "stalledDL")
             client.request.assert_called_once_with("POST", "/api/v2/torrents/start", {"hashes": digest})
 
     def test_maxton_staging_aliases_veto_peer_episodes(self):

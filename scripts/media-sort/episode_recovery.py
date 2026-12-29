@@ -796,7 +796,7 @@ def resume_single(client, scope, digest, pins, approved=None):
         raise ValueError("Queue changed during review")
     pins.recheck()
     client.request("POST", "/api/v2/torrents/start", {"hashes": digest})
-    live = client.info(digest)
+    live = wait_for_owner(client, digest, started=True)
     if len(live) != 1 or live[0]["save_path"] != str(scope) or live[0]["state"] not in {
             "downloading", "stalledDL", "queuedDL", "checkingDL", "forcedDL"}:
         raise ValueError("Start sent; inspect live owner before retry")
