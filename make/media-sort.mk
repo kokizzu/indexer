@@ -403,6 +403,11 @@ media-movie-plan media-movie-copy media-movie-retire:
 media-movie-test:
 	python3 -B scripts/media-sort/test_movie_transfer.py
 
+# Detached Eastern episode in Western staging; leave sibling files and claims intact.
+.PHONY: media-episode-transfer-plan media-episode-transfer-copy media-episode-transfer-retire
+media-episode-transfer-plan media-episode-transfer-copy media-episode-transfer-retire:
+	python3 -B scripts/media-sort/movie_transfer.py episode $(@:media-episode-transfer-%=%)
+
 media-sort-movie-raw-plan:
 	@test -n "$(MEDIA_MOVIE_RAW_RENAME_SOURCE)" || { printf '%s\n' 'Set MEDIA_MOVIE_RAW_RENAME_SOURCE to the exact movie folder'; exit 2; }
 	@test -n "$(MEDIA_MOVIE_RAW_RENAME_SUBTITLE)" || { printf '%s\n' 'Set MEDIA_MOVIE_RAW_RENAME_SUBTITLE to the verified English SRT'; exit 2; }

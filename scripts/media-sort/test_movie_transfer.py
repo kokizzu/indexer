@@ -67,6 +67,40 @@ class MovieTransfer(unittest.TestCase):
             self.step('copy', plan)
         self.assertTrue(self.source.exists())
 
+    def test_episode_transfer_preserves_siblings_and_checks_content(self):
+        self.dest.parent.mkdir()
+        src = self.source.with_name('Gift.2026.S01E08.720p.mkv')
+        dst = self.dest.with_name(src.name)
+        src.write_bytes(b'episode')
+        self.dest.write_bytes(b'other episode')
+        sha = hashlib.sha256(src.read_bytes()).hexdigest()
+
+        def run(action, key=''):
+            return transfer.transfer(src, dst, sha, action, key, lambda: None, episode=True)
+
+        plan = run('plan')
+        with src.open('rb'), self.assertRaises(ValueError):
+            run('copy', plan)
+        self.busy.return_value = ['active']
+        with self.assertRaises(ValueError):
+            run('copy', plan)
+        self.busy.return_value = []
+        run('copy', plan)
+        self.assertEqual(dst.read_bytes(), src.read_bytes())
+        self.assertEqual(self.busy.call_args.args[0], [src, dst.parent])
+        with self.assertRaises(ValueError):
+            run('retire', plan)
+        dst.write_bytes(b'corrupt')
+        with self.assertRaises(ValueError):
+            run('retire', run('plan'))
+        self.assertTrue(src.exists())
+        dst.write_bytes(src.read_bytes())
+        run('retire', run('plan'))
+        self.assertFalse(src.exists())
+        self.assertEqual(dst.read_bytes(), b'episode')
+        self.assertEqual(self.source.read_bytes(), b'film')
+        self.assertEqual(self.dest.read_bytes(), b'other episode')
+
 
 if __name__ == '__main__':
     unittest.main()
