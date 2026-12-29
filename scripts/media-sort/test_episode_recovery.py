@@ -17,6 +17,29 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_airing_worker_preserves_unreviewed_leading_gap(self):
+        title = "90 Day Fiancé: The Other Way S08 2026 [2-11,13of_w0]"
+        files = [Path(f"90.Day.Fiance.The.Other.Way.S08E{n:02}.mkv")
+                 for n in [*range(2, 12), 13]]
+
+        def check(scope, lane, *, on_gaps):
+            return recovery.review.episodes(title, files, lambda: [], on_gaps=on_gaps)
+
+        output = io.StringIO()
+        result = dict(queued=[dict(episode=12, hash="a"*40, state="downloading")],
+                      unresolved=[], stalled=[], errors=[])
+        with patch.dict(recovery.os.environ, {"MEDIA_REVIEW_SCOPE": "/library/" + title,
+                                               "MEDIA_REVIEW_LANE": "episode-coverage"}, clear=True), \
+                patch.object(recovery.review, "review", side_effect=check), \
+                patch.object(recovery, "queue_cached_gaps", return_value=result) as submit, \
+                redirect_stdout(output):
+            recovery.run_followup()
+        self.assertEqual(submit.call_args.args[-1], {12})
+        report = json.loads(output.getvalue())
+        self.assertEqual(report["state"], "review")
+        self.assertIn("E01", report["reason"])
+        self.assertIn("Queued E12", report["reason"])
+
     def test_followup_guard_failure_is_deferred(self):
         output = io.StringIO()
         job = {"Scope": "/unmounted/title", "Lane": "english-subtitles"}

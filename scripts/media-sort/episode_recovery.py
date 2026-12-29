@@ -195,10 +195,14 @@ def run_followup():
 
     applied = {}
 
-    def on_gaps(queue, season, aliases, ranges, gaps):
+    def on_gaps(queue, season, aliases, ranges, gaps, *, excluded=()):
         outcome = queue_cached_gaps(scope, queue, season, aliases, ranges, gaps)
         applied.update(outcome)
+        applied["excluded"] = excluded
         details = []
+        if excluded:
+            details.append("Outside verified recovery range: " +
+                           ",".join(f"E{ep:02}" for ep in sorted(excluded)[:40]))
         if outcome["queued"]:
             details.append("Queued " + ", ".join(
                 f"E{item['episode']:02} {item['hash']} ({item['state']})"
@@ -216,7 +220,7 @@ def run_followup():
         state, reason = review.review(scope, lane,
                                       on_gaps=on_gaps if lane == "episode-coverage" else None)
         if applied:
-            if not applied["unresolved"] and not applied["stalled"] and not applied["errors"]:
+            if not any(applied[key] for key in ("excluded", "unresolved", "stalled", "errors")):
                 state = "completed"
                 queued = "; ".join(
                     f"E{item['episode']:02} {item['hash']} ({item['state']})"
@@ -382,7 +386,7 @@ def recover(scope, job, target, approved=None):
                 or current[0]["save_path"] != str(scope) or current[0]["progress"] != 0):
             raise ValueError("Expected a stopped, unstarted batch in this scope")
 
-    def match(queue, season, aliases, ranges, gaps):
+    def match(queue, season, aliases, ranges, gaps, *, excluded=()):
         if "MEDIA_BATCH_INDEX" in os.environ:
             index = int(os.environ["MEDIA_BATCH_INDEX"])
             targets = {int(n) for n in os.environ["MEDIA_BATCH_EPISODES"].split(",")}
