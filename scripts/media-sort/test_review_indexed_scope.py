@@ -367,6 +367,16 @@ class FollowUpTest(unittest.TestCase):
         self.assertEqual(check(range(1, 14)), [])
         self.assertEqual(check([*range(1, 13), 15]), [])
 
+    def test_final_table_dated_korean_release(self):
+        stem = "파이널 테이블.E03.261031.720p-NEXT"
+        aliases, ranges, _ = review.season_identity("Final Table", 1)
+        self.assertEqual(review.member_number(stem, 1, aliases, ranges), 3)
+        self.assertIsNone(review.member_number(stem.replace("261031", "251031"), 1, aliases, ranges))
+        self.assertIsNone(review.member_number(stem, 1, {"thefinaltable"}, ranges))
+        self.assertIsNone(review.member_number(stem, 2, aliases, ranges))
+        row = review.queue_coverage([{"name": stem + ".mp4"}], 1, aliases, ranges, {3}, 0)
+        self.assertEqual(row["queued"], {3})
+
     def test_eastern_staging_gaps_require_exact_title_and_season(self):
         for title, season, total, gap in (
             ("A Love Other Than Yours", 1, 14, 14),

@@ -86,6 +86,8 @@ def mixed_story_order(aliases, season):
 def season_identity(title, season):
     # Use exact names, not the sorter's substring hints: a spin-off can share the prefix.
     aliases = title_keys(title)
+    if season == 1 and aliases & {"finaltable", "파이널테이블", "paineolteibeul"}:
+        aliases.update({"finaltable", "파이널테이블", "paineolteibeul"})
     if aliases & OTHER_WAY_TITLES:
         aliases.update(OTHER_WAY_TITLES)
     if norm(title) in ORIGINAL_FIANCE_TITLES:
@@ -230,6 +232,10 @@ def check_segment_order(title, season, files, totals):
 
 
 def member_number(stem, season, aliases, ranges):
+    # JTBC broadcast date distinguishes this release from the competition series.
+    # https://tv.jtbc.co.kr/trailer/pr10011969/pm10072397/vo10951014/view
+    if season == 1 and "파이널테이블" in aliases and stem == "파이널 테이블.E03.261031.720p-NEXT":
+        return 3
     # These dual-audio releases use different numbering in the torrent and payload.
     if season == 1 and "welshshedar" in aliases:
         if stem in sorter.WELSH_SHEDAR_PAYLOADS:
