@@ -1097,6 +1097,20 @@ def subtitles(scope, files):
     return "completed", "Embedded English tracks detected on all videos"
 
 
+def image_only_screens(path, device):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if os.fstat(fd).st_dev != device:
+            return False
+        with os.scandir(fd) as entries:
+            return all(entry.is_file(follow_symlinks=False)
+                       and Path(entry.name).suffix.lower() in {".jpg", ".jpeg", ".png"}
+                       and entry.stat(follow_symlinks=False).st_dev == device
+                       for entry in entries)
+    finally:
+        os.close(fd)
+
+
 def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None):
     # A subtitle receipt applies only to the selected leaf, never its parent season.
     batch = lane == "english-subtitles" and re.search(
@@ -1111,9 +1125,15 @@ def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None)
         before = path.stat()
         files = []
         skipped_extras = False
+        screens = None
         for item in path.iterdir():
             if item.is_symlink() or item.stat().st_dev != before.st_dev:
                 return "review", "Nested or non-regular content; check scope"
+            if lane == "english-subtitles" and item.name == "Screens" and item.is_dir():
+                if not image_only_screens(item, before.st_dev):
+                    return "review", "Unexpected content in Screens"
+                screens = item
+                continue
             if lane == "english-subtitles" and item.name == "Extras" and item.is_dir():
                 skipped_extras = True
                 continue
@@ -1129,6 +1149,9 @@ def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None)
                               on_gaps=on_gaps, duplicate_peer=duplicate_peer)
         elif lane == "english-subtitles":
             result = subtitles(scope, files)
+            # Adding a nested video does not change the season directory's mtime.
+            if screens is not None and not image_only_screens(screens, before.st_dev):
+                return "review", "Screens changed during subtitle check"
             if skipped_extras:
                 result = "review", f"Main videos ({len(files)}): {result[1]}; Extras not checked"
         else:

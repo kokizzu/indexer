@@ -213,6 +213,32 @@ class FollowUpTest(unittest.TestCase):
         self.assertFalse(review.season_overlaps(Path("Golden Kamuy S04"), 4,
                                                 {"goldenkamuy"}, [Path("Golden Kamuy 2018 [62Ew0]")]))
 
+    def test_subtitles_accept_only_stable_image_only_screens(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(review, "PinnedPaths") as pins:
+            scope = Path(temp).resolve() / "The Husband 2026 S01 [1,3-12of_w0]"
+            screens = scope / "Screens"
+            screens.mkdir(parents=True)
+            video = scope / "The.Husband.2026.S01E01.mkv"
+            video.touch()
+            (screens / "screen0001.jpg").touch()
+            pins.return_value.__enter__.return_value.resolve.return_value = scope
+            with patch.object(review, "subtitles", return_value=("completed", "English found")) as check:
+                self.assertEqual(review.review(scope, "english-subtitles")[0], "completed")
+                check.assert_called_once_with(scope, [video])
+                self.assertEqual(review.review(scope, "episode-coverage")[0], "review")
+                (screens / "screen0002.jpg").symlink_to(video)
+                self.assertEqual(review.review(scope, "english-subtitles")[0], "review")
+                (screens / "screen0002.jpg").unlink()
+
+                def changed(*args):
+                    (screens / "bonus.mkv").touch()
+                    return "completed", "English found"
+
+                check.side_effect = changed
+                self.assertEqual(review.review(scope, "english-subtitles")[0], "review")
+                self.assertEqual(review.review(scope, "english-subtitles")[0], "review")
+                self.assertEqual(check.call_count, 2)
+
     def test_extras_preserve_review_without_hiding_main_subtitle_results(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(review, "PinnedPaths") as pins:
             scope = Path(temp).resolve() / "Season [1Ew0]=unc"
