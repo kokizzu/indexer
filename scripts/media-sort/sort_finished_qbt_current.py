@@ -1291,6 +1291,22 @@ def qbt_batch_manifest(
     return manifest
 
 
+def plain_batch_wrapper(members: list[dict[str, Any]], target: Path) -> bool:
+    """One release folder, only selected regular videos, into a new season."""
+    if not members or target.exists() or target.is_symlink():
+        return False
+    sources = {Path(item["source"]) for item in members}
+    wrapper = next(iter(sources)).parent
+    if len({p.name.casefold() for p in sources}) != len(members) or wrapper.is_symlink():
+        return False
+    for item in members:
+        path = Path(item["source"])
+        if (path.parent != wrapper or path.is_symlink() or not path.is_file()
+                or item["name"] != f"{wrapper.name}/{path.name}"):
+            return False
+    return set(wrapper.iterdir()) == sources
+
+
 def qbt_video_entries(client: QbtClient, info: dict[str, Any]) -> list[dict[str, Any]]:
     return [
         entry
@@ -5334,6 +5350,13 @@ def build_plan(
                     if path is not None and path.is_dir()
                 ]
                 append_directory_auxiliary_cleanup(row, auxiliary_dirs)
+                if (episode_batch and rule.kind == "anime_batch" and not auxiliary_dirs
+                        and plain_batch_wrapper(manifest, destination_dir)):
+                    for member in manifest:
+                        member["flat_destination"] = str(destination_dir / Path(member["name"]).name)
+                    row["destination"] = str(destination_dir / source.name)
+                    row["batch_members"] = json.dumps(manifest, separators=(",", ":"))
+                    row["reason"] = "qB batch move, detach and flatten the reviewed video-only wrapper"
             if rule.kind in {
                 "anime_movie_existing", "western_movie_existing", "eastern_movie_existing",
             }:
@@ -6166,6 +6189,12 @@ def apply_qbt_batch_move(
     ]
     if actual != expected:
         raise ValueError("qB batch member layout changed since the plan")
+    flatten = any("flat_destination" in member for member in planned)
+    if flatten and (not plain_batch_wrapper(current, destination_dir) or any(
+        member.get("flat_destination") != str(destination_dir / Path(member["name"]).name)
+        for member in planned
+    )):
+        raise ValueError("reviewed flat batch destination or release folder changed")
     if len({member["name"] for member in planned}) != len(planned):
         raise ValueError("qB batch member names are not unique")
     for member in planned:
@@ -6239,12 +6268,20 @@ def apply_qbt_batch_move(
         time.sleep(1)
     if qbt_has_hash(client, torrent_hash):
         raise QbtError("qB batch content moved and verified, but the torrent record remains")
+    if flatten:
+        keepers = [dict(item, origin="qbt", path=item["destination"]) for item in receipts]
+        with PinnedPaths([destination_dir], write=True) as pins:
+            flatten_mixed_qbt_keepers(client, destination_dir, keepers, torrent_hash, pins=pins)
+            pins.recheck()
+        for receipt, keeper in zip(receipts, keepers):
+            receipt["destination"] = keeper["path"]
     remove_empty_qbt_source_dirs(info, client)
     return receipts
 
 
 def flatten_mixed_qbt_keepers(
     client: QbtClient, destination_dir: Path, receipts: list[dict[str, Any]], torrent_hash: str,
+    *, pins: PinnedPaths | None = None,
 ) -> int:
     """Flatten retained qB episode files after qB has relinquished the batch."""
     if qbt_has_hash(client, torrent_hash):
@@ -6284,6 +6321,10 @@ def flatten_mixed_qbt_keepers(
         actual_files = {child.resolve() for child in children if child.is_file()}
         if actual_files != planned_children or any(child.is_dir() for child in children):
             raise ValueError(f"mixed qB wrapper contains unplanned files: {wrapper}")
+        for child in children:
+            target = destination_dir / child.name
+            if target.exists() or target.is_symlink() or target in managed_paths:
+                raise FileExistsError(f"occupied or managed flat destination: {target}")
 
     flattened = 0
     for receipt in receipts:
@@ -6316,9 +6357,14 @@ def flatten_mixed_qbt_keepers(
                 raise ValueError(f"mixed qB keeper changed before flattening: {current}")
             if receipt.get("sha256") and sha256_file(current) != receipt.get("sha256"):
                 raise ValueError(f"mixed qB keeper failed pre-flatten verification: {current}")
-            if target.exists():
+            if target.exists() or target.is_symlink():
                 raise FileExistsError(f"mixed qB flat destination is occupied: {target}")
-            current.rename(target)
+            if pins:
+                parent = pins.resolve(destination_dir)
+                pins.recheck()
+                (parent / relative).rename(parent / current.name)
+            else:
+                current.rename(target)
         elif not target.is_file():
             raise FileNotFoundError(f"mixed qB keeper missing at wrapper and flat paths: {current}")
 
@@ -6331,7 +6377,11 @@ def flatten_mixed_qbt_keepers(
         ):
             raise OSError(f"mixed qB keeper verification failed after flattening: {target}")
         if wrapper.exists() and not any(wrapper.iterdir()):
-            wrapper.rmdir()
+            if pins:
+                pins.recheck()
+                (pins.resolve(destination_dir) / wrapper.name).rmdir()
+            else:
+                wrapper.rmdir()
         receipt["path"] = str(target)
         flattened += 1
         print(f"FLATTENED_MIXED_QBT_KEEPER\t{torrent_hash}\t{target}", flush=True)
@@ -7731,6 +7781,14 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
                     and len(receipts) == len(planned_members)
                     and not qbt_has_hash(client, row["hash"])
                 )
+                if any("flat_destination" in member for member in planned_members):
+                    ok = ok and all(
+                        receipt.get("destination") == member.get("flat_destination")
+                        and receipt.get("source") == member.get("source")
+                        and receipt.get("size") == member.get("size")
+                        and not Path(member["destination"]).exists()
+                        for receipt, member in zip(receipts, planned_members)
+                    )
                 for receipt in receipts:
                     source_path = Path(str(receipt["source"]))
                     target_path = Path(str(receipt["destination"]))

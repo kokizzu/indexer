@@ -4302,6 +4302,13 @@ def main() -> None:
         assert manifest[0]["destination"] == str(
             target / "Occultic;Nine/[HorribleSubs] Occultic;Nine - 01 [720p].mkv"
         )
+        extra = content / "bonus.srt"
+        extra.write_bytes(b"keep")
+        assert not MODULE.plain_batch_wrapper(manifest, target)
+        extra.unlink()
+        assert MODULE.plain_batch_wrapper(manifest, target)
+        for member in manifest:
+            member["flat_destination"] = str(target / Path(member["name"]).name)
 
         old_verify = MODULE.verify_media_integrity
         old_sha256 = MODULE.sha256_file
@@ -4352,16 +4359,23 @@ def main() -> None:
                 "destination_dir": str(target),
                 "batch_members": json.dumps(manifest),
             }
-            receipts = MODULE.apply_qbt_batch_move(
-                moving_qbt, batch_row, dict(moving_qbt.info_row)
-            )
+            with patch.object(MODULE, "PinnedPaths") as guard:
+                pins = guard.return_value.__enter__.return_value
+                pins.resolve.side_effect = lambda path: path
+                receipts = MODULE.apply_qbt_batch_move(
+                    moving_qbt, batch_row, dict(moving_qbt.info_row)
+                )
+                guard.assert_called_once_with([target], write=True)
+                assert pins.recheck.call_count >= len(manifest)
             assert len(receipts) == 12
             assert integrity_calls == [], "routine qB batch moves must not full-decode videos"
             assert hash_calls == [], "qB-verified routine batch moves must not rehash every media file"
             assert all(not receipt["sha256"] for receipt in receipts)
             assert not moving_qbt.info()
             assert not save.exists()
-            assert all(Path(str(member["destination"])).is_file() for member in manifest)
+            assert not (target / content.name).exists()
+            assert [r["destination"] for r in receipts] == [m["flat_destination"] for m in manifest]
+            assert all(Path(r["destination"]).is_file() for r in receipts)
             verify_row = {
                 **batch_row,
                 "status": "apply",
@@ -4375,6 +4389,9 @@ def main() -> None:
                 "member_receipts": json.dumps(receipts),
             }
             assert MODULE.verify_rows(moving_qbt, [verify_row], [result_row]) == 0
+            receipts[0]["destination"] = receipts[1]["destination"]
+            result_row["member_receipts"] = json.dumps(receipts)
+            assert MODULE.verify_rows(moving_qbt, [verify_row], [result_row]) == 1
         finally:
             MODULE.verify_media_integrity = old_verify
             MODULE.sha256_file = old_sha256
