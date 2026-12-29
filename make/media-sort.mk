@@ -325,6 +325,14 @@ media-sort-qbt-set-category-path:
 QBT_DETACH_HASH ?=
 QBT_DETACH_PATH ?=
 QBT_DETACH_SIZE ?=
+# Detach only a reviewed failed encode with a verified sibling replacement.
+.PHONY: media-sort-replaced-plan media-sort-replaced-apply media-sort-replaced-test
+media-sort-replaced-plan media-sort-replaced-apply:
+	MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -B scripts/media-sort/detach_replaced.py $(@:media-sort-replaced-%=%)
+
+media-sort-replaced-test:
+	python3 -B scripts/media-sort/test_detach_replaced.py
+
 media-sort-qbt-detach-completed-keep-files:
 	@test -n "$(QBT_DETACH_HASH)" || { printf '%s\n' 'Set QBT_DETACH_HASH to one exact torrent hash'; exit 2; }
 	@test -n "$(QBT_DETACH_PATH)" || { printf '%s\n' 'Set QBT_DETACH_PATH to the exact retained file'; exit 2; }
