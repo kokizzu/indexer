@@ -4164,11 +4164,18 @@ def verify_reviewed_directory_extras(path: Path, client: QbtClient) -> dict[str,
     return plan
 
 
+def pending_save_dirs(infos: Iterable[dict[str, Any]]) -> set[Path]:
+    # Incomplete content can be on another disk until qB finishes the transfer.
+    return {path for info in infos if not complete(info)
+            if (path := Path(info.get("save_path") or "")).is_absolute()}
+
+
 def defer_marker(old: Path, target: Path, *, nested_episode: int | None = None,
-                 verified_total: int | None = None) -> bool:
-    """Leave reviewed pending integrity paths stable for a single-season append."""
+                 verified_total: int | None = None, pending_saves=()) -> bool:
+    """Keep reviewed integrity paths and live download destinations stable."""
     reviewed = json.loads(os.getenv("QBT_DEFER_MARKER_DIRS", "[]"))
-    if not isinstance(reviewed, list) or str(old) not in reviewed:
+    reserved = old.parent == target.parent and old in pending_saves
+    if not reserved and (not isinstance(reviewed, list) or str(old) not in reviewed):
         return False
     if target.parent != old.parent:
         # Flatten the last nested gap without relocating active integrity paths.
@@ -4190,7 +4197,7 @@ def defer_marker(old: Path, target: Path, *, nested_episode: int | None = None,
 
 def destination_for(
     rule: Rule, source: Path | None = None, *, additional_episodes: set[int] | None = None,
-    exclude_source_folder: bool = False,
+    exclude_source_folder: bool = False, pending_saves=(),
 ) -> tuple[Path, Path, Path | None, set[int], list[Path]]:
     """Return destination, old primary directory, prior episodes, and merge sources."""
     if rule.kind in {
@@ -4456,6 +4463,7 @@ def destination_for(
     target = target_root / f"{display} S{rule.season:02d}{year_suffix} {marker}{suffix}"
     if old and not merge_sources and old != target and defer_marker(
         old, target,
+        pending_saves=pending_saves,
         verified_total=rule.total,
         nested_episode=rule.episode if (
             western_complete and source is not None and source.parent.parent == old
@@ -4610,6 +4618,7 @@ def row_base(info: dict[str, Any], source: Path | None) -> dict[str, str]:
 def coalesce_new_episode_destinations(
     planned: list[tuple[dict[str, str], Rule, Path]],
     managed_paths: list[Path] | None = None,
+    pending_saves=(),
 ) -> None:
     groups: dict[
         tuple[str, str, str, int, int | None, int | None],
@@ -4654,7 +4663,7 @@ def coalesce_new_episode_destinations(
         additional = set(episodes) - {first_rule.episode}
         try:
             target, _, _, _, _ = destination_for(
-                first_rule, first_source, additional_episodes=additional,
+                first_rule, first_source, additional_episodes=additional, pending_saves=pending_saves,
             )
         except ValueError as exc:
             for row, _, _ in group:
@@ -4809,6 +4818,7 @@ def build_plan(
     library_index_ready: bool = False,
     reset_file_cache: bool = True,
     plan_hashes: str | None = None,
+    pending_saves: set[Path] | None = None,
 ) -> list[dict[str, str]]:
     plan_started = time.perf_counter()
     rows: list[dict[str, str]] = []
@@ -4818,6 +4828,8 @@ def build_plan(
         reset_cache()
     stage_started = time.perf_counter()
     infos = list(infos_override) if infos_override is not None else client.info()
+    if pending_saves is None:
+        pending_saves = pending_save_dirs(infos)
     print(
         f"SORT_PLAN_TIMING stage=qbt_info seconds={time.perf_counter() - stage_started:.3f} "
         f"torrents={len(infos)}",
@@ -4965,7 +4977,7 @@ def build_plan(
                 and len(qbt_video_entries(client, info)) > 1
             )
             destination_dir, destination, rename_from, _, merge_sources = destination_for(
-                rule, source,
+                rule, source, pending_saves=pending_saves if not episode_batch and not multi_video_episode else (),
             )
             if (
                 multi_video_episode
@@ -5469,7 +5481,7 @@ def build_plan(
             row.update(status="review", action="review", delete_files="false")
             row["reason"] = f"review required: {exc}"
             rows.append(row)
-    coalesce_new_episode_destinations(planned_episode_rows, managed_paths)
+    coalesce_new_episode_destinations(planned_episode_rows, managed_paths, pending_saves)
     file_calls = getattr(client, "_files_calls", None)
     file_cache_hits = getattr(client, "_files_cache_hits", None)
     print(
@@ -5566,6 +5578,7 @@ def build_plan_stream(
     cumulative: list[dict[str, str]] = []
     write_rows(PLAN, cumulative)
     managed_by_hash = coarse_qbt_managed_paths(infos)
+    pending_saves = pending_save_dirs(infos)
 
     groups = completed_qbt_title_groups(infos)
     attempted = set(os.environ.get("QBT_SORT_ATTEMPTED", "").split(",")) - {""}
@@ -5619,6 +5632,7 @@ def build_plan_stream(
                 group_sources[torrent_hash] = source_for(client, info)
             rows = build_plan(
                 client, infos_override=group,
+                pending_saves=pending_saves,
                 managed_paths_by_hash_override=dict(managed_by_hash),
                 source_by_hash_override=group_sources,
                 library_index_ready=True,
@@ -7123,6 +7137,12 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                 result["detail"] = "torrent is no longer complete"
                 results.append(result)
                 continue
+            retiring = [Path(value) for value in (row.get("rename_from"), *row.get("merge_sources", "").split(";"))
+                        if value]
+            if retiring:
+                for saved in pending_save_dirs(client.info()):
+                    if any(saved.is_relative_to(folder) for folder in retiring):
+                        raise ValueError(f"pending qB destination would be displaced: {saved}")
             if row.get("action") == "delete_rss_installer":
                 if (source is None or not confirmed_rss_installer(
                         client, info, source, int(row["source_size"]))):

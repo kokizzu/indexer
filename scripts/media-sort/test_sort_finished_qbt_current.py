@@ -2216,7 +2216,52 @@ def test_selected_plan_skips_only_unrelated_incomplete_temp_manifests():
             assert calls == [pending["hash"]]
 
 
+def test_pending_sibling_in_temp_keeps_existing_season():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        season = root / "Lockdown Zone Level X S01 [7-12of_w0]"
+        season.mkdir()
+        source = season / "Lockdown Zone - Level X - S01E02 - Reunion.mkv"
+        source.write_bytes(b"episode")
+        for ep in range(7, 13):
+            (season / f"Lockdown.Zone.Level.X.S01E{ep:02}.mkv").touch()
+        digest = "a" * 40
+        finished = dict(hash=digest, name=source.name, save_path=str(season),
+                        content_path=str(source), progress=1, amount_left=0)
+        sibling = dict(hash="b" * 40, save_path=str(season), progress=0.4,
+                       content_path=str(root / "dlTemp" / "S01E01.mkv"))
+        rule = MODULE.Rule("generic_anime_episode", "anime_episode", root,
+                           "Lockdown Zone Level X", ("Lockdown Zone Level X",), 1, 2)
+        with patch.object(MODULE, "ANIME_STAGING", root), \
+                patch.object(MODULE, "ANIME_FINAL", root / "completed"), \
+                patch.object(MODULE, "rule_for", return_value=rule), \
+                patch.object(MODULE, "manual_alias_rows", return_value=[]), \
+                patch.object(MODULE, "qbt_video_entries", return_value=[{}]), \
+                patch.object(MODULE, "matching_dirs", side_effect=lambda path, *a, **kw: [season] if path == root else []), \
+                patch.dict(os.environ, {"QBT_DEFER_MARKER_DIRS": "[]"}):
+            row, = MODULE.build_plan(object(), [finished, sibling], {}, {digest: source},
+                                     library_index_ready=True, plan_hashes=digest)
+            assert row["status"] == "apply" and row["destination"] == str(source), row
+            assert not row["rename_from"] and not row["merge_sources"]
+            stale, = MODULE.build_plan(object(), [finished], {}, {digest: source},
+                                       library_index_ready=True, plan_hashes=digest)
+            assert stale["rename_from"] == str(season)
+
+            class Client:
+                def info(self, *args, **kwargs):
+                    return [finished, sibling]
+
+            with patch.object(MODULE, "qbt_info_by_hash", return_value=finished), \
+                    patch.object(MODULE, "source_for", side_effect=AssertionError("stale plan accepted")):
+                for key in ("rename_from", "merge_sources"):
+                    changed = dict(stale, rename_from="", merge_sources="")
+                    changed[key] = str(season)
+                    result, = MODULE.apply_rows(Client(), [changed])
+                    assert "pending qB destination" in result["detail"], result
+
+
 def main() -> None:
+    test_pending_sibling_in_temp_keeps_existing_season()
     release = "[FckDubs] Lockdown Zone: Level X ( Kankin Kuiki Level X ) - 02 - Reunion [1080p h264][DDP2.0]"
     keys = MODULE.title_keys(MODULE.display_title(release))
     for title in ("Lockdown Zone Level X", "Kankin Kuiki Level X"):
