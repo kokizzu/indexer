@@ -124,6 +124,12 @@ def main():
     assert MODULE.matches_search_title("You Are My Desire S01", "You Are Desire")
     assert MODULE.matches_search_title("白日梦我 第01集", "白日梦我")
     assert not MODULE.matches_search_title("Spider-Man Brand New Day", "白日梦我")
+    korean = dict(fileName="너의.그라운드.E01.1080p", fileSize=123, nbSeeders=1,
+                  fileUrl="https://example.invalid/episode")
+    assert MODULE.rank_results([korean], "너의 그라운드") == [korean]
+    assert MODULE.matches_search_title("너의그라운드.E01", "너의 그라운드 E01")
+    assert not MODULE.matches_search_title("다른 드라마.E01", "너의 그라운드 E01")
+    assert not MODULE.matches_search_title("너의 그라운드.E02", "너의 그라운드 E01")
     assert client.calls[-1][1] == "/api/v2/search/delete"
 
     # Plugin failures can look like 1 TiB releases with 100 seeders.

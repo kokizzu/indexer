@@ -103,6 +103,11 @@ def plugin_error(name: str) -> bool:
 def matches_search_title(name: str, pattern: str) -> bool:
     if plugin_error(name):
         return False
+    # Korean releases may join title words or separate them with dots.
+    # Keep episode tokens in the match, even when the title has no ASCII.
+    if re.search(r"[가-힣]", pattern):
+        title = re.sub(r"[\W_]", "", pattern.casefold())
+        return title in re.sub(r"[\W_]", "", name.casefold())
     cjk = re.findall(r"[\u3400-\u9fff]+", pattern)
     normalized_name = re.sub(r"[^\w]", "", name.casefold())
     if cjk:
