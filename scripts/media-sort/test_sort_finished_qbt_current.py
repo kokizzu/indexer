@@ -25,6 +25,31 @@ sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
 
 
+def test_review_hold_survives_isolated_plans_and_stale_apply() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        path = root / "qbt-holds.json"
+        source = root / "[Judas] Example - S01E12.mkv"
+        source.write_bytes(b"edition pending")
+        digest = "a" * 40
+        info = dict(hash=digest, name=source.name, content_path=str(source), progress=1, amount_left=0)
+        path.write_text(json.dumps({digest: "verify cut"}))
+        with patch.object(MODULE, "QBT_HOLDS", path, create=True), \
+                patch.object(MODULE, "STATE_DIR", root / "selected"), \
+                patch.object(MODULE, "rule_for", side_effect=AssertionError("routed held item")), \
+                patch.object(MODULE.time, "sleep"):
+            rows = MODULE.build_plan(object(), [info], {digest: [source]}, {digest: source},
+                                     library_index_ready=True, plan_hashes=digest)
+            assert len(rows) == 1 and rows[0]["status"] == "review"
+            assert "verify cut" in rows[0]["reason"] and rows[0]["delete_files"] == "false"
+            stale = dict(rows[0], status="apply", action="delete_qbt_duplicate", delete_files="true")
+            result = MODULE.apply_rows(object(), [stale])[0]
+            assert result["result"] == "error" and "verify cut" in result["detail"]
+            assert source.read_bytes() == b"edition pending"
+            path.write_text('{"partial": "bad hash"}')
+            assert MODULE.apply_rows(object(), [stale])[0]["result"] == "error"
+
+
 def test_mixed_editions_are_not_merge_losers() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -2181,6 +2206,7 @@ def main() -> None:
     assert MODULE.known_anime_aliases("AOTU World")[0] != label
     test_partial_move_samples_exclude_renames_and_preallocation()
     test_previous_as_batch_results_through_full_planner()
+    test_review_hold_survives_isolated_plans_and_stale_apply()
     test_mixed_editions_are_not_merge_losers()
     test_qbt_write_requires_pinned_destination()
     test_selection_refreshes_metadata_and_priorities()

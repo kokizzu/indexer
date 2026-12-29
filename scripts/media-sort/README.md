@@ -16,6 +16,15 @@ the ignored `state/media-sort/` path; current maintained tools live in
 
 ## Planning duplicate cleanup
 
+For an unresolved edition or routing decision, record the full lowercase
+40-character torrent hash and its release condition in the checkout-local
+`state/media-sort/qbt-holds.json` (a JSON object mapping hashes to strings).
+Keep this file out of Git. The completed sorter reports these rows for review,
+keeps their paths managed, and checks again before each apply, including
+isolated selections. It does not pause transfers. Once evidence resolves a
+hold, remove only that key, regenerate the plan and inspect it before apply.
+Never reuse an old selection to release a hold.
+
 Use `make -s media-sort-directory-cleanup-test` to check the selected episode
 case with one existing video, an NFO, a tracker notice and a screenshot.
 Appending the directory review to the video snapshot previously made eight

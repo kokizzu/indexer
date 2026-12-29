@@ -42,6 +42,7 @@ PLAN = STATE_DIR / "sort_finished_qbt_current_plan.tsv"
 RESULTS = STATE_DIR / "sort_finished_qbt_current_results.tsv"
 SELECTION = STATE_DIR / "sort_finished_qbt_current_selection.tsv"
 SORTER_STATE_DB = STATE_DIR / "sorter-state.sqlite"
+QBT_HOLDS = REPO / "state/media-sort/qbt-holds.json"
 _MANUAL_ALIAS_ROWS: list[dict[str, str]] | None = None
 
 ANIME_FINAL = Path("/media/kyz/sshflashtor/_as")
@@ -4780,6 +4781,20 @@ def preserve_reviewed_edition(rows: list[dict[str, str]], selected: str | None, 
     row["reason"] = f"preserve distinct edition pending comparison: {older.name}"
 
 
+def review_holds() -> dict[str, str]:
+    """Use the same local decisions for normal, streamed and isolated plans."""
+    try:
+        holds = json.loads(QBT_HOLDS.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(holds, dict) or any(
+        not re.fullmatch(r"[0-9a-f]{40}", key) or not isinstance(reason, str) or not reason.strip()
+        for key, reason in holds.items()
+    ):
+        raise ValueError("invalid qB review holds; expected full lowercase hashes and reasons")
+    return holds
+
+
 def build_plan(
     client: QbtClient,
     infos_override: Iterable[dict[str, Any]] | None = None,
@@ -4811,6 +4826,21 @@ def build_plan(
         complete_infos = [info for info in complete_infos if str(info.get("hash")).lower() in requested]
         if sorted(str(info["hash"]).lower() for info in complete_infos) != sorted(requested):
             raise ValueError("Selected torrents missing, ambiguous or incomplete")
+    holds = review_holds()
+    if holds:
+        # Leave infos intact: the held torrent still owns its paths.
+        available = []
+        for info in complete_infos:
+            key = str(info.get("hash") or "").lower()
+            if key not in holds:
+                available.append(info)
+                continue
+            row = row_base(info, None)
+            row.update(reason="review required: " + holds[key], source_size=str(info.get("size") or 0))
+            rows.append(row)
+        complete_infos = available
+        if not complete_infos:
+            return rows
     stage_started = time.perf_counter()
     source_by_hash: dict[str, Path | None] = (
         source_by_hash_override
@@ -7049,6 +7079,9 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
         torrent_hash = row["hash"]
         source = Path(row["source"]) if row.get("source") else None
         try:
+            hold = review_holds().get(torrent_hash.lower())
+            if hold:
+                raise ValueError("review required: " + hold)
             mount_paths = row_media_paths([row])
             if MEDIA_MOUNT_PREFLIGHT_ACTIVE and mount_paths:
                 preflight_media_paths(mount_paths, True)
