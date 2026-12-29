@@ -694,6 +694,8 @@ class InventoryTest(unittest.TestCase):
             ("Bookish", 2, "5", 5, 6, [6]),
             ("Colin from Accounts", 3, "7", 7, 8, [8]),
             ("Diarra From Detroit", 2, "7", 7, 8, [8]),
+            ("GET HUGE Looksmaxxing to Death", 1, "2", 2, 3, [3]),
+            ("The Trials of Karen Read", 1, "2", 2, 3, [3]),
             ("Surviving Earth", 1, "7", 7, 8, [8]),
             ("The Traitors AU", 3, "11", 11, 12, [12]),
             ("Urzila", 1, "5", 5, 6, [6]),
