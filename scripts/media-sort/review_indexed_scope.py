@@ -1100,7 +1100,8 @@ def subtitles(scope, files):
                 r"(?i)\b(signs?|songs?|forced|commentary|lyrics|karaoke)\b", s["title"]) for s in streams):
             uncertain.append(file.name)
     if uncertain:
-        return "review", f"Check hardsubs, sidecars or dialogue ({len(uncertain)}/{len(files)}): {uncertain[0]}"
+        sample = ", ".join(uncertain[:3])
+        return "review", f"Check hardsubs, sidecars or dialogue ({len(uncertain)}/{len(files)}): {sample}"
     return "completed", "Embedded English tracks detected on all videos"
 
 
@@ -1208,15 +1209,19 @@ def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None)
         return result
 
 
-def refresh_gap(database, scope, token=None):
+def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
     """Reconcile an existing gap report after direct arrivals, without recovery callbacks."""
+    if lane not in {"episode-coverage", "english-subtitles"}:
+        raise ValueError("Unsupported review lane")
     mode = "ro" if token is None else "rw"
     with sqlite3.connect(database.absolute().as_uri() + "?mode=" + mode, uri=True) as db:
         row = db.execute("""SELECT generation, reason FROM media_ops_followups
-            WHERE scope=? AND lane='episode-coverage' AND state='review'""", (str(scope),)).fetchone()
+            WHERE scope=? AND lane=? AND state='review'""", (str(scope), lane)).fetchone()
         if not row:
             raise ValueError("No eligible gap review")
         generation, old = row
+        if lane == "english-subtitles" and old != NESTED_REVIEW:
+            raise ValueError("No stale nested subtitle review")
         # A failed source search is obsolete only when all episodes are present.
         recovery = re.fullmatch(
             r"Episode recovery: Unqueued: \d+(?:,\d+)*; qB: none; stalled 7d: none; "
@@ -1226,13 +1231,18 @@ def refresh_gap(database, scope, token=None):
         with PinnedPaths([scope], write=token is not None) as pins:
             path = pins.resolve(scope)
             before = gate.stat_identity(scope, path.stat())
-            state, reason = review(scope, "episode-coverage")
+            state, reason = review(scope, lane)
             plan = dict(scope=str(scope), generation=generation, previous=old, reason=reason, state=state)
+            if lane == "english-subtitles":
+                plan["lane"] = lane
             pins.recheck()
             if before != gate.stat_identity(scope, path.stat()):
                 raise ValueError("Scope changed during review")
             eligible = state == "completed" if recovery else state == "review" and reason.startswith("Unqueued: ")
-            if old == NESTED_REVIEW:
+            if lane == "english-subtitles":
+                eligible = state == "completed" or (state == "review" and
+                                                     reason.startswith("Check hardsubs, sidecars or dialogue ("))
+            elif old == NESTED_REVIEW:
                 eligible = state == "completed" and reason.startswith(KNOWN_COVERAGE)
             if not eligible or reason == old:
                 if token is not None:
@@ -1244,8 +1254,8 @@ def refresh_gap(database, scope, token=None):
             if token != digest:
                 raise ValueError("Review changed since preview")
             updated = db.execute("""UPDATE media_ops_followups SET state=?, reason=?, generation=generation+1,
-                updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE scope=? AND lane='episode-coverage'
-                AND state='review' AND generation=? AND reason=?""", (state, reason, str(scope), generation, old))
+                updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE scope=? AND lane=?
+                AND state='review' AND generation=? AND reason=?""", (state, reason, str(scope), lane, generation, old))
             if updated.rowcount != 1:
                 raise ValueError("Concurrent update to gap review")
             pins.recheck()
@@ -1267,9 +1277,11 @@ def run_followup(on_gaps=None):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] in (["gap-plan"], ["gap-apply"]):
+    if sys.argv[1:] in (["gap-plan"], ["gap-apply"], ["subtitle-plan"], ["subtitle-apply"]):
+        lane = "english-subtitles" if sys.argv[1].startswith("subtitle-") else "episode-coverage"
         print(json.dumps(refresh_gap(Path(os.environ["MEDIA_OPS_DB"]), Path(os.environ["MEDIA_REVIEW_SCOPE"]),
-                                     os.environ["MEDIA_REVIEW_TOKEN"] if sys.argv[1] == "gap-apply" else None)))
+                                     os.environ["MEDIA_REVIEW_TOKEN"] if sys.argv[1].endswith("-apply") else None,
+                                     lane=lane)))
     elif sys.argv[1:] == ["edition-probe"]:
         print(json.dumps(edition_probe(Path(os.environ["MEDIA_AUDIT_FILE"]),
                                        video_timing=os.getenv("MEDIA_VIDEO_TIMING") == "1",

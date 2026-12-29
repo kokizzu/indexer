@@ -8,6 +8,37 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_subtitle_refresh_keeps_forced_only_episodes_under_review(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
+            scope = Path(tmp).resolve() / "Boots S01 [-3,5-8of_w0]"
+            scope.mkdir()
+            pins.return_value.__enter__.return_value.resolve.return_value = scope
+            db = scope.parent / "progress.sqlite"
+            lane = "english-subtitles"
+            with sqlite3.connect(db) as conn:
+                conn.executescript((Path(__file__).resolve().parents[2] / "mediaops/schema.sql").read_text())
+                for name in (lane, "episode-coverage"):
+                    conn.execute("INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES "
+                                 "(?,?,'review',?,'old')", (str(scope), name, review.NESTED_REVIEW))
+            for ep in range(1, 9):
+                (scope / f"Boots.S01E{ep:02}.mkv").touch()
+
+            def streams(original, file):
+                return [{"forced": file.stem.endswith(("03", "04")), "title": "English"}]
+
+            with patch.object(review, "tracks", side_effect=streams):
+                plan = review.refresh_gap(db, scope, lane=lane)
+                self.assertEqual(plan["state"], "review")
+                self.assertIn("(2/8): Boots.S01E03.mkv, Boots.S01E04.mkv", plan["reason"])
+                with self.assertRaises(ValueError):
+                    review.refresh_gap(db, scope, "wrong", lane=lane)
+                review.refresh_gap(db, scope, plan["token"], lane=lane)
+                with self.assertRaises(ValueError):
+                    review.refresh_gap(db, scope, plan["token"], lane=lane)
+            with sqlite3.connect(db) as conn:
+                self.assertEqual(conn.execute("SELECT reason FROM media_ops_followups WHERE lane='episode-coverage'")
+                                 .fetchone(), (review.NESTED_REVIEW,))
+
     def test_boots_flattened_wrapper_refresh_requires_complete_known_season(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
             scope = Path(tmp).resolve() / "Boots S01 [-3,5-8of_w0]"
