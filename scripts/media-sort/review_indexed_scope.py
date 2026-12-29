@@ -830,6 +830,7 @@ SEASON_TOTALS = {
     ("100cooks", 1): 9,  # https://www.tvmaze.com/shows/91878/100-cooks/episodeguide (combined premiere)
     ("911didthekillercall", 2): 8,  # https://www.tvmaze.com/shows/86108/911-did-the-killer-call/episodeguide
     ("121212", 1): 8,  # https://images.apple.com/uk/tv-pr/originals/12-12-12/
+    ("headgirl", 1): 6,  # https://www.classificationoffice.govt.nz/find-a-rating/quick-takes/head-girl/
     ("honey", 1): 6,  # https://www.comedy.co.uk/tv/honey-2026/episodes/1/6/
     ("judyjustice", 4): 120,  # https://www.primevideo.com/region/na/detail/0O5QWG1TIHVH9XIKJC9W841SBT
     ("billsincluded", 1): 6,  # https://www.radiotimes.com/tv/comedy/bills-included-bbc-rob-brydon-newsupdate/

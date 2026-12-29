@@ -799,6 +799,12 @@ class InventoryTest(unittest.TestCase):
                 row = inspect_season(folder, files, [], [], [], 0)
                 self.assertEqual((row["known"], row["missing"]), (total, gaps))
 
+    def test_head_girl_single_arrival_includes_final_gap(self):
+        folder = Path("Head Girl S01 [5-5of_w0]")
+        files = [folder / "Head.Girl.S01E05.720p.HEVC.x265-MeGusta[EZTVx.to].mkv"]
+        row = inspect_season(folder, files, [], [], [], 0)
+        self.assertEqual((row["known"], row["missing"]), (6, [1, 2, 3, 4, 6]))
+
     def test_single_episode_with_two_encodes_does_not_hide_edge_gaps(self):
         for title, marker, episode, gaps in (
             ("Bill's Included", "6-6", 6, [1, 2, 3, 4, 5]),
