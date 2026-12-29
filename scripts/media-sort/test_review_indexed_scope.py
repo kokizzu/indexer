@@ -8,6 +8,36 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_refresh_completed_recovery_only_after_last_arrival(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
+            scope = Path(tmp).resolve() / "Anna Pigeon S01 2026 [10Ew0]"
+            self.enterContext(patch.object(review.sorter, "load_library_index", return_value=True))
+            self.enterContext(patch.object(review.sorter, "indexed_children", side_effect=lambda root:
+                              [{"path": str(scope), "is_dir": 1}] if root == review.sorter.WESTERN_FINAL else []))
+            scope.mkdir()
+            pins.return_value.__enter__.return_value.resolve.return_value = scope
+            db = scope.parent / "progress.sqlite"
+            reason = ("Episode recovery: Unqueued: 5; qB: none; stalled 7d: none; "
+                      "No safe fresh cached source for E05")
+            with sqlite3.connect(db) as conn:
+                conn.executescript((Path(__file__).resolve().parents[2] / "mediaops/schema.sql").read_text())
+                conn.execute("INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES "
+                             "(?,'episode-coverage','review',?,'old')", (str(scope), reason))
+            for episode in range(1, 11):
+                (scope / f"Anna.Pigeon.S01E{episode:02d}.mkv").touch()
+            plan = review.refresh_gap(db, scope)
+            self.assertEqual(plan["state"], "completed")
+            with patch.object(review, "review", return_value=("review", "Unqueued: 5")):
+                self.assertNotIn("token", review.refresh_gap(db, scope))
+                with self.assertRaises(ValueError):
+                    review.refresh_gap(db, scope, plan["token"])
+            review.refresh_gap(db, scope, plan["token"])
+            self.assertEqual(conn.execute("SELECT state,generation FROM media_ops_followups").fetchone(),
+                             ("completed", 2))
+            with self.assertRaises(ValueError):
+                review.refresh_gap(db, scope, plan["token"])
+            conn.close()
+
     def test_refresh_covered_gaps_preserves_holds_and_rejects_stale_preview(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
             scope = Path(tmp).resolve() / "AOTU World Reborn S01 [7-7of_w0]"

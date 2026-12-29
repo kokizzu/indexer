@@ -1111,20 +1111,26 @@ def refresh_gap(database, scope, token=None):
     mode = "ro" if token is None else "rw"
     with sqlite3.connect(database.absolute().as_uri() + "?mode=" + mode, uri=True) as db:
         row = db.execute("""SELECT generation, reason FROM media_ops_followups
-            WHERE scope=? AND lane='episode-coverage' AND state='review'
-            AND reason LIKE 'Unqueued: %'""", (str(scope),)).fetchone()
+            WHERE scope=? AND lane='episode-coverage' AND state='review'""", (str(scope),)).fetchone()
         if not row:
             raise ValueError("No eligible gap review")
         generation, old = row
+        # A failed source search is obsolete only when all episodes are present.
+        recovery = re.fullmatch(
+            r"Episode recovery: Unqueued: \d+(?:,\d+)*; qB: none; stalled 7d: none; "
+            r"No safe fresh cached source for E\d+(?:,E\d+)*", old)
+        if not recovery and not old.startswith("Unqueued: "):
+            raise ValueError("No eligible gap review")
         with PinnedPaths([scope], write=token is not None) as pins:
             path = pins.resolve(scope)
             before = gate.stat_identity(scope, path.stat())
             state, reason = review(scope, "episode-coverage")
-            plan = dict(scope=str(scope), generation=generation, previous=old, reason=reason)
+            plan = dict(scope=str(scope), generation=generation, previous=old, reason=reason, state=state)
             pins.recheck()
             if before != gate.stat_identity(scope, path.stat()):
                 raise ValueError("Scope changed during review")
-            if state != "review" or not reason.startswith("Unqueued: ") or reason == old:
+            eligible = state == "completed" if recovery else state == "review" and reason.startswith("Unqueued: ")
+            if not eligible or reason == old:
                 if token is not None:
                     raise ValueError("No changed, unambiguous gap report")
                 return dict(plan, outcome="unchanged" if state == "review" and reason == old else "held")
@@ -1133,9 +1139,9 @@ def refresh_gap(database, scope, token=None):
                 return dict(plan, outcome="changed", token=digest)
             if token != digest:
                 raise ValueError("Review changed since preview")
-            updated = db.execute("""UPDATE media_ops_followups SET reason=?, generation=generation+1,
+            updated = db.execute("""UPDATE media_ops_followups SET state=?, reason=?, generation=generation+1,
                 updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE scope=? AND lane='episode-coverage'
-                AND state='review' AND generation=? AND reason=?""", (reason, str(scope), generation, old))
+                AND state='review' AND generation=? AND reason=?""", (state, reason, str(scope), generation, old))
             if updated.rowcount != 1:
                 raise ValueError("Concurrent update to gap review")
             pins.recheck()
