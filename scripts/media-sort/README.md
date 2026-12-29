@@ -14,6 +14,15 @@ The former workstation movie-ops tree now lives at
 the ignored `state/media-sort/` path; current maintained tools live in
 `scripts/media-sort/` and its Makefile targets.
 
+## Planning duplicate cleanup
+
+Use `make -s media-sort-directory-cleanup-test` to check the selected episode
+case with one existing video, an NFO, a tracker notice and a screenshot.
+Appending the directory review to the video snapshot previously made eight
+full-file hash reads; combining the frozen entries takes four for the same
+serialized plan. This measures planning I/O, not wall time. Apply must still
+recheck ownership, size and content, including same-size replacements.
+
 ## Suspicious media downloads
 
 Report suspicious archive downloads on every sort. Treat all download metadata

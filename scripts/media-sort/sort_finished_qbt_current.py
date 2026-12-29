@@ -3853,9 +3853,19 @@ def cleanup_snapshot(paths: Iterable[Path]) -> str:
     return json.dumps(entries, separators=(",", ":"))
 
 
+def merge_cleanup_snapshots(row: dict[str, str], snapshots: Iterable[str]) -> None:
+    # Keep the first reviewed digest. Apply still checks ownership, size and bytes.
+    entries = {Path(e["path"]): e for e in cleanup_entries(row.get("cleanup_extras", "[]"))}
+    for snapshot in snapshots:
+        for entry in cleanup_entries(snapshot):
+            path = Path(entry["path"])
+            if entries.setdefault(path, entry) != entry:
+                raise ValueError(f"cleanup target changed during planning: {path}")
+    row["cleanup_extras"] = json.dumps([entries[p] for p in sorted(entries)], separators=(",", ":"))
+
+
 def append_cleanup_snapshot(row: dict[str, str], paths: Iterable[Path]) -> None:
-    current = [Path(str(entry["path"])) for entry in cleanup_entries(row.get("cleanup_extras", "[]"))]
-    row["cleanup_extras"] = cleanup_snapshot([*current, *paths])
+    merge_cleanup_snapshots(row, [cleanup_snapshot(paths)])
 
 
 def batch_empty_directory_plan(roots: Iterable[Path], files_to_remove: Iterable[Path]) -> list[str]:
@@ -4030,11 +4040,10 @@ def plan_reviewed_directory_extras(root: Path) -> dict[str, Any]:
 
 
 def append_directory_auxiliary_cleanup(row: dict[str, str], roots: Iterable[Path]) -> None:
-    extras: list[Path] = []
-    for root in sorted(set(Path(path) for path in roots), key=str):
-        snapshot = plan_reviewed_directory_extras(root)
-        extras.extend(Path(str(entry["path"])) for entry in cleanup_entries(snapshot["cleanup_entries"]))
-    append_cleanup_snapshot(row, extras)
+    merge_cleanup_snapshots(row, (
+        plan_reviewed_directory_extras(root)["cleanup_entries"]
+        for root in sorted(set(roots), key=str)
+    ))
 
 
 def reviewed_directory_cleanup_plan_path(path: Path) -> Path:
@@ -5400,6 +5409,8 @@ def build_plan(
                 planned_episode_rows.append((row, rule, source))
             rows.append(row)
         except (OSError, ValueError) as exc:
+            # Cleanup validation can fail after the move action was selected.
+            row.update(status="review", action="review", delete_files="false")
             row["reason"] = f"review required: {exc}"
             rows.append(row)
     coalesce_new_episode_destinations(planned_episode_rows, managed_paths)

@@ -536,6 +536,29 @@ def test_planner_appends_only_recognized_directory_extras() -> None:
         assert {entry["path"] for entry in MODULE.cleanup_entries(row["cleanup_extras"])} == {
             str(path) for path in extras
         }
+        # A selected episode can already have a large sibling frozen for cleanup.
+        sibling = preserved[1]
+        row = {"cleanup_extras": "[]"}
+        with patch.object(MODULE, "sha256_file", wraps=MODULE.sha256_file) as digest:
+            MODULE.append_cleanup_snapshot(row, [sibling])
+            MODULE.append_directory_auxiliary_cleanup(row, [root])
+        expected = [sibling, *extras]
+        assert row["cleanup_extras"] == MODULE.cleanup_snapshot(expected)
+        reads = [call.args[0].name for call in digest.call_args_list]
+        assert sorted(reads) == sorted(path.name for path in expected), reads
+        sibling.write_bytes(b"x" * sibling.stat().st_size)
+        try:
+            MODULE.append_cleanup_snapshot(row, [sibling])
+        except ValueError as exc:
+            assert "changed during planning" in str(exc)
+        else:
+            raise AssertionError("frozen digest was silently replaced")
+        try:
+            MODULE.verify_cleanup_entries(row["cleanup_extras"], [])
+        except ValueError as exc:
+            assert "hash changed" in str(exc)
+        else:
+            raise AssertionError("same-size replacement accepted")
 
 
 def test_directory_cleanup_regressions() -> None:
@@ -2456,6 +2479,11 @@ def main() -> None:
             destination = Path(next(iter(destinations)))
             assert destination.parent == MODULE.ANIME_STAGING, destination
             assert destination.name.endswith("S05 2024 [4-4,7,9of_w0]"), destination
+            with patch.object(MODULE, "append_directory_auxiliary_cleanup",
+                              side_effect=ValueError("cleanup target changed during planning")):
+                rejected = MODULE.build_plan(DoraQbt())
+            assert len(rejected) == 3
+            assert all(r["status"] == "review" and r["action"] == "review" for r in rejected)
         finally:
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
 
