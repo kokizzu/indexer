@@ -17,6 +17,53 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_maxton_staging_aliases_veto_peer_episodes(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(
+                recovery.sorter, "ws_root_for", return_value=Path(root)), patch.object(
+                recovery, "PinnedPaths") as guard, patch.object(
+                recovery.review, "PinnedPaths") as reader, patch.object(
+                recovery.sorter, "manual_alias_rows", return_value=[]), patch.object(
+                recovery.review, "live_queue", return_value=[]), patch.object(
+                recovery.search, "STATE_DIR", Path(root)):
+            for pin in (guard, reader):
+                pin.return_value.__enter__.return_value.resolve.side_effect = lambda p: p
+            scope = Path(root) / "Maxton Hall The World Between Us S02 [5-6of_w0]"
+            peer = Path(root) / "Maxton Hall Die Welt zwischen uns S02 [4-4of_w0]"
+            for folder, episodes in ((scope, [5, 6]), (peer, [4])):
+                folder.mkdir()
+                for n in episodes:
+                    name = folder.name.split(" S02")[0].replace(" ", ".")
+                    (folder / f"{name}.S02E{n:02}.720p.mkv").write_bytes(b"video")
+            rows = [release(f"Maxton Hall Die Welt zwischen uns S02E{n:02} ENG", str(n)) for n in (1, 4)]
+            (Path(root) / "1.json").write_text(json.dumps({"results": rows}))
+            folders = [scope, peer]
+
+            def children(parent):
+                return [dict(path=str(p), is_dir=1) for p in folders if p.parent == parent]
+
+            with patch.object(recovery.sorter, "load_library_index", return_value=True), \
+                    patch.object(recovery.sorter, "indexed_children", side_effect=children), \
+                    patch.dict(recovery.os.environ, MEDIA_RECOVERY_PEER=str(peer)):
+                excluded = recovery.recover(scope, 1, 4)
+                self.assertNotIn("selection", excluded)
+                self.assertIn("Unqueued: 1,2,3;", excluded["reason"])
+                with patch.dict(recovery.os.environ, MEDIA_REVIEW_SCOPE=str(scope)), \
+                        patch.object(recovery, "saved_results", side_effect=AssertionError):
+                    coverage = recovery.main("coverage")
+                    self.assertEqual(coverage["reason"], excluded["reason"])
+                    self.assertNotIn("selection", coverage)
+                with patch.dict(recovery.os.environ, MEDIA_BATCH_INDEX="0", MEDIA_BATCH_EPISODES="1,4"):
+                    with self.assertRaisesRegex(ValueError, "current gaps"):
+                        recovery.recover(scope, 1, 1)
+                self.assertIn("selection", recovery.recover(scope, 1, 1))
+                folders.append(Path(root) / "Maxton Hall The World Between Us S02 [1of_w0]")
+                self.assertNotIn("selection", recovery.recover(scope, 1, 1))
+                folders.pop()
+                for n in (1, 2, 3):
+                    path = peer / f"Maxton.Hall.Die.Welt.zwischen.uns.S02E{n:02}.mkv"
+                    path.write_bytes(b"video")
+                self.assertIn("consolidate before promotion", recovery.recover(scope, None, None)["reason"])
+
     def test_nested_specials(self):
         root = "Example! [Dual Audio-EngSubs]"
         files = [dict(path=f"{root}/Season 1/Example S01E{i:02}.mkv", length=100)

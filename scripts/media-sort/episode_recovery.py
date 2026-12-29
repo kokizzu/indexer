@@ -401,9 +401,14 @@ def duplicate_evidence(scope, peer, pins):
     eastern = scope.parent == peer.parent == sorter.EASTERN_STAGING
     cartoon = scope.parent == sorter.ANIME_STAGING and peer.parent == sorter.ws_root_for(None)
     western = scope.parent == peer.parent == sorter.ws_root_for(None)
+    peer_title, peer_season = review.split_title(peer)
+    # The two undated S02 staging labels split the season across languages.
+    # Both must be exact aliases; this is not permission to merge editions.
+    split = (western and season == peer_season == 2
+             and {title, peer_title} == set(sorter.MAXTON_TITLES))
     if (scope == peer or not (eastern or cartoon or western)
-            or not season or review.split_title(peer) != (title, season)
-            or len(totals) != 1 or ranges or "MEDIA_BATCH_INDEX" in os.environ):
+            or not season or (not split and (peer_title, peer_season) != (title, season))
+            or len(totals) != 1 or ranges or (not split and "MEDIA_BATCH_INDEX" in os.environ)):
         raise ValueError("Expected the same unambiguous season in supported staging folders")
     total = next(iter(totals))
     label = r"(?: (\d{4}))?"
@@ -418,10 +423,12 @@ def duplicate_evidence(scope, peer, pins):
     if western:
         extensions.add(".avi")
     for folder in (scope, peer):
-        marker = re.fullmatch(re.escape(title) + rf" S{season:02}{label} "
+        local_title = title if folder == scope else peer_title
+        marker = re.fullmatch(re.escape(local_title) + rf" S{season:02}{label} "
                               rf"\[[-,0-9]+of(?:_|{total}E)w\d+\](?:=(?:raw|check))*", folder.name)
         path = pins.resolve(folder)
-        if not marker or (western and folder == scope and not marker[1]) or path.resolve(strict=True) != folder:
+        if (not marker or (split and marker[1]) or (western and not split and folder == scope and not marker[1])
+                or path.resolve(strict=True) != folder):
             raise ValueError("Unexpected staging label or alias")
         if marker[1]:
             years.add(marker[1])
@@ -433,7 +440,7 @@ def duplicate_evidence(scope, peer, pins):
                 raise ValueError("Unverified staging member")
             if item.suffix.lower() in {".srt", ".ass", ".vtt"}:
                 continue
-            number = review.member_number(item.stem, season, aliases if eastern else {review.norm(title)}, [])
+            number = review.member_number(item.stem, season, aliases if eastern else {review.norm(local_title)}, [])
             if (item.suffix.lower() not in extensions or not stat.st_size or not number
                     or number > total or not re.search(rf"(?i)\bS{season:02}E\d+", item.stem)):
                 raise ValueError("Ambiguous staging episode")
@@ -442,7 +449,7 @@ def duplicate_evidence(scope, peer, pins):
             raise ValueError("Empty or changing staging folder")
         evidence[str(folder)] = videos
     owned = {row[0] for row in evidence[str(scope)]}
-    if len(years) > 1 or not {row[0] for row in evidence[str(peer)]} <= owned:
+    if len(years) > 1 or (not split and not {row[0] for row in evidence[str(peer)]} <= owned):
         raise ValueError("Peer is not a duplicate subset")
     return evidence
 
@@ -487,7 +494,10 @@ def check_story_order(path, audit, season, aliases, total, batch):
 def recover(scope, job, target, approved=None):
     if scope.parent not in (sorter.ANIME_STAGING, sorter.EASTERN_STAGING, sorter.ws_root_for(None)):
         raise ValueError("Expected an existing staging season")
-    rows = saved_results(job)
+    coverage_only = job is None
+    if coverage_only and (approved is not None or "MEDIA_BATCH_INDEX" in os.environ):
+        raise ValueError("Coverage only; no batch selection or submission")
+    rows = [] if coverage_only else saved_results(job)
     result = dict(scope=str(scope), search=job, episode=target)
     # qB keeps fetched metadata in the API session used to request it.
     batch_client = sorter.QbtClient() if "MEDIA_BATCH_INDEX" in os.environ else None
@@ -527,6 +537,7 @@ def recover(scope, job, target, approved=None):
         if peer:
             result["staging_members"] = duplicate_evidence(scope, peer, pins)
             kwargs["duplicate_peer"] = peer
+            kwargs["peer_episodes"] = {n for n, _, _ in result["staging_members"][str(peer)]}
         audit = json.loads(os.environ["MEDIA_STORY_ORDER"]) if "MEDIA_STORY_ORDER" in os.environ else None
         if audit is not None:
             if not batch_client or peer or resume or scope.parent != sorter.ANIME_STAGING:
@@ -548,7 +559,7 @@ def recover(scope, job, target, approved=None):
             result["story_order"] = audit
             state, reason = "review", "Exact audited story selection"
         else:
-            state, reason = review.review(scope, "episode-coverage", on_gaps=match, **kwargs)
+            state, reason = review.review(scope, "episode-coverage", on_gaps=None if coverage_only else match, **kwargs)
         result.update(state=state, reason=reason)
         candidate = result.get("candidate")
         batch = result.get("batch")
@@ -729,6 +740,8 @@ def recover_specials(approved):
 
 
 def main(mode):
+    if mode == "coverage":
+        return recover(Path(os.environ["MEDIA_REVIEW_SCOPE"]), None, None)
     if mode == "manifest":
         return inspect_manifest(int(os.environ["QBT_SEARCH_ID"]), int(os.environ["MEDIA_BATCH_INDEX"]))
     if mode in ("detach-plan", "detach-apply"):

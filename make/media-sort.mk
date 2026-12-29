@@ -628,7 +628,8 @@ media-ops-followup-test:
 # manifest: QBT_SEARCH_ID and MEDIA_BATCH_INDEX only; inspect names without adding a torrent.
 # After alias and ownership review: specials-plan with MEDIA_SPECIAL_TITLE and
 # MEDIA_SPECIAL_COUNT selects only S00SP01..N. Review before specials-apply.
-MEDIA_EPISODE_RECOVERY_TARGETS := $(addprefix media-episode-recovery-,manifest plan apply detach-plan detach-apply specials-plan specials-apply)
+# coverage: MEDIA_REVIEW_SCOPE and optional MEDIA_RECOVERY_PEER, without a search or add.
+MEDIA_EPISODE_RECOVERY_TARGETS := $(addprefix media-episode-recovery-,coverage manifest plan apply detach-plan detach-apply specials-plan specials-apply)
 .PHONY: $(MEDIA_EPISODE_RECOVERY_TARGETS)
 $(MEDIA_EPISODE_RECOVERY_TARGETS):
 	MEDIA_OPS_URL="$(MEDIA_OPS_URL)" MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" python3 -B scripts/media-sort/episode_recovery.py $(@:media-episode-recovery-%=%)
