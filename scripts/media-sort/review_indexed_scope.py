@@ -883,6 +883,7 @@ NAMED_TOTALS = {
 
 
 KNOWN_COVERAGE = "Local numbering covers known season total "
+UNKNOWN_TOTAL = "Contiguous so far; authoritative total unknown"
 
 
 def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_folders, *,
@@ -964,7 +965,7 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
                               f"{hint or 'verify library aliases and total'}")
         return "review", "Possible gaps (verify aliases, total and qB): " + ",".join(map(str, gaps[:40]))
     if not total and not known:
-        return "review", "Contiguous so far; authoritative total unknown"
+        return "review", UNKNOWN_TOTAL
     if known:
         return "completed", f"{KNOWN_COVERAGE}{known}"
     return "completed", "Local numbering covers recorded total; not a release-count verification"
@@ -1226,7 +1227,7 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
         recovery = re.fullmatch(
             r"Episode recovery: Unqueued: \d+(?:,\d+)*; qB: none; stalled 7d: none; "
             r"No safe fresh cached source for E\d+(?:,E\d+)*", old)
-        if not recovery and old != NESTED_REVIEW and not old.startswith("Unqueued: "):
+        if not recovery and old not in (NESTED_REVIEW, UNKNOWN_TOTAL) and not old.startswith("Unqueued: "):
             raise ValueError("No eligible gap review")
         with PinnedPaths([scope], write=token is not None) as pins:
             path = pins.resolve(scope)
@@ -1242,7 +1243,7 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
             if lane == "english-subtitles":
                 eligible = state == "completed" or (state == "review" and
                                                      reason.startswith("Check hardsubs, sidecars or dialogue ("))
-            elif old == NESTED_REVIEW:
+            elif old in (NESTED_REVIEW, UNKNOWN_TOTAL):
                 eligible = state == "completed" and reason.startswith(KNOWN_COVERAGE)
             if not eligible or reason == old:
                 if token is not None:

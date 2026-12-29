@@ -8,6 +8,30 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_unknown_total_refresh_requires_exact_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
+            scope = Path(tmp).resolve() / "Bookish S02 [6of_w0]"
+            scope.mkdir()
+            pins.return_value.__enter__.return_value.resolve.return_value = scope
+            self.enterContext(patch.object(review.sorter, "load_library_index", return_value=True))
+            self.enterContext(patch.object(review.sorter, "indexed_children", side_effect=lambda root:
+                              [{"path": str(scope), "is_dir": 1}] if root == review.sorter.WESTERN_FINAL else []))
+            db = scope.parent / "progress.sqlite"
+            with sqlite3.connect(db) as conn:
+                conn.executescript((Path(__file__).resolve().parents[2] / "mediaops/schema.sql").read_text())
+                conn.execute("INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES "
+                             "(?,'episode-coverage','review','Contiguous so far; authoritative total unknown','old')",
+                             (str(scope),))
+            for ep in range(1, 7):
+                (scope / f"Bookish.S02E{ep:02}.mkv").touch()
+            plan = review.refresh_gap(db, scope)
+            self.assertEqual(plan["reason"], "Local numbering covers known season total 6")
+            (scope / "Bookish.S02E02.mkv").unlink()
+            with patch.object(review, "live_queue", return_value=[]):
+                self.assertNotIn("token", review.refresh_gap(db, scope))
+                with self.assertRaises(ValueError):
+                    review.refresh_gap(db, scope, plan["token"])
+
     def test_subtitle_refresh_keeps_forced_only_episodes_under_review(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
             scope = Path(tmp).resolve() / "Boots S01 [-3,5-8of_w0]"

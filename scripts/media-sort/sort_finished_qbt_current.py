@@ -118,6 +118,12 @@ EXACT_WESTERN_TOTALS = {
     ("boots", 1): 8,  # https://www.rottentomatoes.com/tv/boots/s01
     ("boarders", 2): 6,  # https://www.thebottleyard.com/boarders-returns-with-second-series-made-in-bristol/
     ("boarders", 3): 6,  # https://www.thebottleyard.com/first-look-boarders-series-three/
+    ("bookish", 2): 6,  # https://corporate.uktv.co.uk/newsroom/teaser-released-for-hit-uandalibi-drama-bookish-ahead-of-return-this-summer
+    ("colinfromaccounts", 3): 8,  # https://www.paramountplus.com/sneak-peak/everything-you-need-to-know-about-colin-from-accounts-season-3/
+    ("diarrafromdetroit", 2): 8,  # https://www.paramountpressexpress.com/bet/shows/diarra-from-detroit/releases/?view=113046-summer-just-got-a-whole-lot-messier-paramount-debuts-trailer-and-key-art-for-season-two-of-diarra-from-detroit
+    ("survivingearth", 1): 8,  # https://www.sky.com/watch/surviving-earth
+    ("thetraitorsau", 3): 12,  # https://tv.apple.com/us/episode/episode-12/umc.cmc.4p5wcm9zzdihgouk9bzgb3big?showId=umc.cmc.5b7dd9kr2bthib8s0t0szsm0u
+    ("urzila", 1): 6,  # https://watch.plex.tv/en-GB/show/urzila-1/season/1
 }
 KNOWN_WESTERN_SEASON_TOTALS = (
     (("supermanandlois", "supermanlois"), 1, 15),
