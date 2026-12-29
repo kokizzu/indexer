@@ -24,12 +24,18 @@ class FollowUpTest(unittest.TestCase):
                 inspect.assert_called_once_with(scope, "episode-coverage")
                 self.assertEqual(conn.execute("SELECT updated_at FROM media_ops_followups").fetchone(), ("old",))
                 inspect.return_value = ("review", "Possible season overlap")
+                held = review.refresh_gap(db, scope)
+                self.assertEqual(held["outcome"], "held")
+                self.assertNotIn("token", held)
                 with self.assertRaises(ValueError):
                     review.refresh_gap(db, scope, plan["token"])
                 inspect.return_value = ("review", reason)
                 review.refresh_gap(db, scope, plan["token"])
                 self.assertEqual(conn.execute("SELECT reason,generation,state FROM media_ops_followups").fetchone(),
                                  (reason, 2, "review"))
+                unchanged = review.refresh_gap(db, scope)
+                self.assertEqual(unchanged["outcome"], "unchanged")
+                self.assertNotIn("token", unchanged)
                 with self.assertRaises(ValueError):
                     review.refresh_gap(db, scope, plan["token"])
                 inspect.reset_mock()

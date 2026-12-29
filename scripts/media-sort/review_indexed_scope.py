@@ -1120,15 +1120,17 @@ def refresh_gap(database, scope, token=None):
             path = pins.resolve(scope)
             before = gate.stat_identity(scope, path.stat())
             state, reason = review(scope, "episode-coverage")
-            if state != "review" or not reason.startswith("Unqueued: ") or reason == old:
-                raise ValueError("No changed, unambiguous gap report")
             plan = dict(scope=str(scope), generation=generation, previous=old, reason=reason)
-            digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
             pins.recheck()
             if before != gate.stat_identity(scope, path.stat()):
                 raise ValueError("Scope changed during review")
+            if state != "review" or not reason.startswith("Unqueued: ") or reason == old:
+                if token is not None:
+                    raise ValueError("No changed, unambiguous gap report")
+                return dict(plan, outcome="unchanged" if state == "review" and reason == old else "held")
+            digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
             if token is None:
-                return dict(plan, token=digest)
+                return dict(plan, outcome="changed", token=digest)
             if token != digest:
                 raise ValueError("Review changed since preview")
             updated = db.execute("""UPDATE media_ops_followups SET reason=?, generation=generation+1,
