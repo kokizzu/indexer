@@ -99,6 +99,12 @@ def main() -> None:
         assert [row["cues"] for row in evidence["thirds"]] == [2, 1, 1]
         assert [row["english_pairs"] for row in evidence["thirds"]] == [2, 0, 0]
         assert "Bonjour" not in str(evidence)
+        broken = MODULE.evidence(media, 10, 2, mixed + b"\n\nmalformed\nare you going to")
+        assert broken["cue_error"] and broken["cue_text_sha256"] is None
+        assert broken["thirds"] == [] and broken["last_cue_start_s"] is None
+        assert broken["diagnostic_timing"]["thirds"] == evidence["thirds"]
+        assert broken["diagnostic_timing"]["skipped_blocks"] == 1
+        assert "malformed" not in str(broken)
         assert MODULE.evidence(media, 10, 2, b"invalid")["thirds"] == []
 
         with patch.object(

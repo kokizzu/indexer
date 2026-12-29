@@ -111,6 +111,15 @@ def evidence(path: Path, size: int, stream_index: int, data: bytes):
         if "\ufffd" not in text and TIMESTAMP.search(text):
             render = " ".join("<time>" if TIMESTAMP.fullmatch(line) else line for line in text.splitlines())
             diagnostics["untimed_render_sha256"] = hashlib.sha256(" ".join(render.split()).encode()).hexdigest()
+            # Some ASS renders contain stray blocks. Keep partial language
+            # evidence separate from the strict timing fields used for approval.
+            blocks = re.split(r"\n[ \t]*\n+", text.replace("\r\n", "\n").strip())
+            valid = [block.strip() for block in blocks if cue_text_digest(block)]
+            if valid:
+                diagnostics["diagnostic_timing"] = {
+                    "skipped_blocks": len(blocks) - len(valid),
+                    **dialogue_distribution("\n\n".join(valid)),
+                }
     return {
         **diagnostics,
         "path": str(path),
