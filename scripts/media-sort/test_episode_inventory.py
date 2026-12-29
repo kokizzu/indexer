@@ -7,6 +7,19 @@ from review_indexed_scope import episodes, member_number
 
 
 class InventoryTest(unittest.TestCase):
+    def test_love_island_us_and_usa_share_season_eight_only(self):
+        from review_indexed_scope import season_identity
+        scope = Path("Love Island US S08 [1,3-27,29-36of_w0]")
+        files = [scope / f"Love.Island.US.S08E{n:02}.720p.mkv"
+                 for n in range(1, 37) if n not in (2, 28)]
+        queue = [{"name": "Love Island USA S08E02 720p"},
+                 {"name": "Love Island Australia S08E28 720p"}]
+        row = inspect_season(scope, files, queue, [], [], 0)
+        self.assertEqual((row["known"], row["queued"], row["missing"]), (36, [2], [28]))
+        self.assertIn("loveislandus", season_identity("Love Island USA", 8)[0])
+        self.assertNotIn("loveislandus", season_identity("Love Island Australia", 8)[0])
+        self.assertNotIn(36, season_identity("Love Island US", 7)[2])
+
     def test_president_curtis_cartoon_gap_and_legacy_staging(self):
         import sort_finished_qbt_current as sorter
         root = sorter.ws_root_for(None)

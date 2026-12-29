@@ -575,6 +575,9 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # Peacock counts Aftersun E28 and the reunion E36 in S08.
+    # https://www.peacocktv.com/watch-online/tv/love-island-usa/7128307173688504112
+    (8, 36, {"loveislandus", "loveislandusa"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29083
     (1, 12, {"iwamotosenpainosuisen", "recommendationsfromiwamotosenpai"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29117
