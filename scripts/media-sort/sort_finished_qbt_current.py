@@ -2746,9 +2746,23 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
         season, episode = loose
         title = display_title(name)
         eastern = staging_root.name == "_es2sort"
+        # A selected pack member can omit the year in the pack's name.
+        # Only reuse a season identity corroborated by its actual parent.
+        parent = source.parent.parent
+        pack = re.fullmatch(r"(.+) (?:19|20)\d{2}", title)
+        nested_gap = (
+            pack is not None and not eastern and parsed is None
+            and parent.parent == ws_root_for(source)
+            and re.search(rf"\bS0*{season}\b", name, re.I) is not None
+            and parse_season_episode(source.name) == loose
+            and norm(display_title(source.name)) == norm(pack[1])
+            and norm(folder_base(parent.name)) == norm(f"{pack[1]} S{season:02d}")
+        )
+        if nested_gap:
+            title = pack[1]
         aliases = OTHER_WAY_TITLES if not eastern and norm(title) in OTHER_WAY_KEYS else (title,)
         return Rule(
-            "generic_live_action_episode",
+            "nested_western_gap" if nested_gap else "generic_live_action_episode",
             "live_action_episode",
             staging_root if eastern else ws_root_for(source),
             aliases[0],
@@ -4304,6 +4318,8 @@ def destination_for(
             matches.extend(matching_dirs(
                 search_root, rule.aliases, rule.season, auxiliary_scope=auxiliary_scope,
             ))
+    if rule.key == "nested_western_gap" and (source is None or matches != [source.parent.parent]):
+        raise ValueError("nested season pack requires exactly one matching parent")
     check_cartoon = not matches and rule.kind == "anime_episode" and rule.root == ANIME_STAGING
     if check_cartoon or rule.key in {"the_husband_2026", "high_korea"}:
         # Legacy seasons can be in Western staging with live integrity claims.

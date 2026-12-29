@@ -1284,6 +1284,37 @@ def test_revision_limit_uses_smallest_release():
     assert MODULE.release_version("Show S10E01.mkv") == 1
 
 
+def test_year_tagged_pack_fills_existing_western_gap():
+    with tempfile.TemporaryDirectory() as folder:
+        final = Path(folder) / "_ws"
+        staging = final.parent / "_ws2sort"
+        season = staging / "Anna Pigeon S01 [-4,6-10of10Ew0]"
+        release = season / "Anna.Pigeon.2026.S01.1080p.10bit.WEBRip.6CH.x265.HEVC-PSA"
+        release.mkdir(parents=True)
+        source = release / "Anna.Pigeon.S01E05.1080p.10bit.WEBRip.6CH.x265.HEVC-PSA.mkv"
+        source.touch()
+        for ep in range(1, 11):
+            if ep != 5:
+                (season / f"Anna.Pigeon.S01E{ep:02}.mkv").touch()
+        info = {"name": release.name.replace(".", " ")}
+        with patch.object(MODULE, "WESTERN_FINAL", final):
+            rule = MODULE.rule_for(None, info, source)
+            assert rule.total == 10, rule
+            assert MODULE.destination_for(rule, source)[0] == final / "Anna Pigeon S01 [10Ew0]"
+            with patch.dict(os.environ, {"QBT_DEFER_MARKER_DIRS": json.dumps([str(season)])}):
+                assert MODULE.destination_for(rule, source)[0] == season
+            for other in (release / "Other.S01E05.mkv", staging / source.name,
+                          release / "Anna.Pigeon.S02E05.mkv"):
+                assert MODULE.rule_for(None, info, other).display == "Anna Pigeon 2026"
+            (staging / "Anna Pigeon 2010 S01 [2of_w0]").mkdir()
+            try:
+                MODULE.destination_for(rule, source)
+            except ValueError as exc:
+                assert "matching parent" in str(exc)
+            else:
+                raise AssertionError("ambiguous year must not trigger a merge")
+
+
 def test_nested_western_gap_uses_audited_total():
     with tempfile.TemporaryDirectory() as folder:
         final = Path(folder) / "_ws"
@@ -2127,6 +2158,7 @@ def main() -> None:
     test_qbt_episode_duplicate_losers_preserves_omake_scope_and_uncertain_editions()
     test_complete_short_judas_titles()
     test_revision_limit_uses_smallest_release()
+    test_year_tagged_pack_fills_existing_western_gap()
     test_nested_western_gap_uses_audited_total()
     test_exact_plan_keeps_other_owner_paths()
     test_hnime_is_held_from_generic_sorter()
