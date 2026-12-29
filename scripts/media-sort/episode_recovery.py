@@ -530,14 +530,12 @@ def repair_selection(folder, original, title, season, target, files):
                 raise ValueError("No current deterministic failure")
     if gate.stat_identity(path, before) != gate.stat_identity(path, local[target].stat()):
         raise ValueError("Original changed during review")
-    # The dated Australian release puts the premiere year before S01.
-    pack_keys = aliases | ({"urzila2026"} if (key, season) == ("urzila", 1) else set())
     if (any(len(Path(f["path"]).parts) != 2 for f in files)
             or len({Path(f["path"]).parent for f in files}) != 1):
         raise ValueError("Expected a flat season pack")
-    if not all(batch_priorities(files, season, pack_keys, [], set(local))):
+    if not all(batch_priorities(files, season, aliases, [], set(local))):
         raise ValueError("Unexpected pack coverage")
-    priorities = batch_priorities(files, season, pack_keys, [], {target})
+    priorities = batch_priorities(files, season, aliases, [], {target})
     if next(f["length"] for f, p in zip(files, priorities) if p) == before.st_size:
         raise ValueError("Replacement has the same size as failed file")
     return priorities

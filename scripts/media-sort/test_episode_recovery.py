@@ -17,6 +17,13 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_dated_repair_is_recognized_after_transfer(self):
+        aliases, ranges, totals = recovery.review.season_identity("Urzila", 1)
+        name = "Urzila (2026) - S01E01 - HDTV-720p - bigilli.mp4"
+        self.assertEqual(totals, {6})
+        self.assertEqual(recovery.episode(name, 1, aliases, ranges), 1)
+        self.assertIsNone(recovery.episode(name.replace("2026", "2025"), 1, aliases, ranges))
+
     def test_failed_single_repair_preserves_complete_season(self):
         with tempfile.TemporaryDirectory() as root, patch.object(
                 recovery.review.gate, "cached_failure_for_identity", return_value={"exit_code": 69}) as failed, \

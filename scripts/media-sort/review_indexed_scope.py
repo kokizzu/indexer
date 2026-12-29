@@ -86,6 +86,8 @@ def mixed_story_order(aliases, season):
 def season_identity(title, season):
     # Use exact names, not the sorter's substring hints: a spin-off can share the prefix.
     aliases = title_keys(title)
+    if season == 1 and aliases == {"urzila"}:
+        aliases.add("urzila2026")
     if season == 1 and aliases & {"finaltable", "파이널테이블", "paineolteibeul"}:
         aliases.update({"finaltable", "파이널테이블", "paineolteibeul"})
     if aliases & OTHER_WAY_TITLES:
