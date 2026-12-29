@@ -5483,13 +5483,16 @@ def completed_qbt_title_groups(
         sorted(group, key=lambda item: str(item.get("name") or "").casefold())
         for group in grouped.values()
     ]
-    return sorted(
-        result,
-        key=lambda group: (
-            sum(max(0, int(item.get("size") or 0)) for item in group),
-            min(norm(display_title(str(item.get("name") or ""))) for item in group),
-        ),
-    )
+    def work_order(group):
+        # Indexer applies one change before refreshing siblings. Rank that
+        # first opportunity, not the combined bytes of the entire season.
+        sizes = [max(0, int(item.get("size") or 0)) for item in group]
+        direct = all(Path(str(item.get("content_path") or "")).suffix.lower() in VIDEO_EXTENSIONS
+                     for item in group)
+        return (not direct, min(sizes), sum(sizes),
+                min(norm(display_title(str(item.get("name") or ""))) for item in group))
+
+    return sorted(result, key=work_order)
 
 
 def coarse_qbt_managed_paths(infos: Iterable[dict[str, Any]]) -> dict[str, list[Path]]:
@@ -5527,7 +5530,12 @@ def build_plan_stream(
     write_rows(PLAN, cumulative)
     managed_by_hash = coarse_qbt_managed_paths(infos)
 
-    index_infos = [info for info in infos if complete(info) and not is_hnime_scope(info)]
+    groups = completed_qbt_title_groups(infos)
+    attempted = set(os.environ.get("QBT_SORT_ATTEMPTED", "").split(",")) - {""}
+    # Never filter individual siblings out of duplicate or ownership checks.
+    skipped = {i for i, group in enumerate(groups, 1)
+               if all(str(item.get("hash") or "").lower() in attempted for item in group)}
+    index_infos = [info for i, group in enumerate(groups, 1) if i not in skipped for info in group]
     source_by_hash: dict[str, Path | None] = {}
     hint_started = time.perf_counter()
     title_hints = library_title_hints(index_infos)
@@ -5537,6 +5545,7 @@ def build_plan_stream(
         reset_library_index()
     print(
         f"SORT_STREAM_LOOKUP completed={len(index_infos)} "
+        f"already_attempted_groups={len(skipped)} "
         f"title_hints={len(title_hints)} hint_seconds={time.perf_counter() - hint_started:.3f} "
         "qbt_file_lists=deferred_per_title",
         flush=True,
@@ -5560,13 +5569,14 @@ def build_plan_stream(
                 rows.append(row)
         emit_plan_group(rows, cumulative)
 
-    groups = completed_qbt_title_groups(infos)
     for group_number, group in enumerate(groups, 1):
         group_started = time.perf_counter()
         group_sources: dict[str, Path | None] = {}
         try:
             exact_paths = qbt_paths_by_hash(group, client)
             managed_by_hash.update(exact_paths)
+            if group_number in skipped:
+                continue
             for info in group:
                 torrent_hash = str(info.get("hash") or "").lower()
                 group_sources[torrent_hash] = source_for(client, info)

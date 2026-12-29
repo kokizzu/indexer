@@ -30,7 +30,24 @@ const (
 )
 
 type Workflow struct {
-	Dir string
+	Dir       string
+	attempted string
+}
+
+// AfterAttempts limits repeat planning to titles with unattempted siblings.
+// The snapshot is scoped to one pass, never shared across runs or retries.
+func (w Workflow) AfterAttempts(items map[string]PlanItem) Workflow {
+	var hashes []string
+	for id := range items {
+		if len(hashes) == 2048 { // Stay below the per-argument OS limit; excess titles replan normally.
+			break
+		}
+		if isTorrentHash(id) {
+			hashes = append(hashes, strings.ToLower(id))
+		}
+	}
+	w.attempted = strings.Join(hashes, ",")
+	return w
 }
 
 type ApplyResult struct {
@@ -85,7 +102,8 @@ func (w Workflow) Plan(ctx context.Context, onLine func(string)) ([]PlanItem, er
 func (w Workflow) PlanGroups(ctx context.Context, onLine func(string), onGroup func([]PlanItem) error) error {
 	groupNumber := 0
 	var groupErr error
-	runErr := w.runTargetWithEnvLines(ctx, "plan-sort-finished-qbt-current-stream", nil, func(line string, stderr bool) error {
+	env := map[string]string{"QBT_SORT_ATTEMPTED": w.attempted}
+	runErr := w.runTargetWithEnvLines(ctx, "plan-sort-finished-qbt-current-stream", env, func(line string, stderr bool) error {
 		if !stderr && strings.HasPrefix(line, planGroupPrefix) {
 			if groupErr != nil {
 				return nil

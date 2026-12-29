@@ -899,7 +899,7 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 		activityMu.Lock()
 		currentPhase, current = "planning", ""
 		activityMu.Unlock()
-		planErr := workflow.PlanGroupsBuffered(ctx, func(line string) { activity("planning", nil, line) }, func(group []mediaops.PlanItem) error {
+		planErr := workflow.AfterAttempts(attempted).PlanGroupsBuffered(ctx, func(line string) { activity("planning", nil, line) }, func(group []mediaops.PlanItem) error {
 			guardPlanItems(group)
 			sort.SliceStable(group, func(left, right int) bool {
 				if group[left].State != group[right].State {

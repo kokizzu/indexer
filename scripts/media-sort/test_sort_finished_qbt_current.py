@@ -1784,6 +1784,33 @@ def test_library_title_hints_drop_per_episode_release_noise() -> None:
     assert hints == ["exampleshow"], hints
 
 
+def test_stream_small_episodes_first_and_skip_only_whole_attempted_groups() -> None:
+    def info(digit, name, size):
+        return dict(hash=digit * 40, name=name, size=size, progress=1, amount_left=0,
+                    content_path="/downloads/" + name)
+
+    pack = info("a", "Batch Show S01 Complete", 90)
+    film = info("b", "Medium Film 2020.mkv", 200)
+    small = info("c", "Example Show S01E01.mkv", 100)
+    large = info("d", "Example Show S01E02.mkv", 600)
+    infos = [pack, film, small, large]
+    assert MODULE.completed_qbt_title_groups(infos) == [[small, large], [film], [pack]]
+    calls = []
+
+    def plan(_client, infos_override, managed_paths_by_hash_override, **kwargs):
+        assert set(managed_paths_by_hash_override) == {item["hash"] for item in infos}
+        calls.append(infos_override)
+        return []
+
+    with patch.dict(os.environ, {"QBT_SORT_ATTEMPTED": film["hash"] + "," + small["hash"]}), \
+            patch.object(MODULE, "write_rows"), patch.object(MODULE, "load_library_index") as lookup, \
+            patch.object(MODULE, "qbt_paths_by_hash", return_value={}), \
+            patch.object(MODULE, "source_for", return_value=None), patch.object(MODULE, "build_plan", plan):
+        MODULE.build_plan_stream(object(), infos)
+        assert calls == [[small, large], [pack]]
+        assert film not in lookup.call_args.args[0]
+
+
 def test_stream_plan_batches_index_fetch_and_persists_each_title_group() -> None:
     infos = [
         {"hash": "show-e01", "name": "Example Show S01E01", "size": 20, "progress": 1, "amount_left": 0,
@@ -2191,6 +2218,7 @@ def main() -> None:
     test_library_title_hints_include_known_aliases()
     test_other_way_accented_scope_and_exact_season()
     test_library_title_hints_drop_per_episode_release_noise()
+    test_stream_small_episodes_first_and_skip_only_whole_attempted_groups()
     test_stream_plan_batches_index_fetch_and_persists_each_title_group()
     test_stream_plan_holds_one_title_failure_and_continues()
     test_stream_plan_holds_one_title_failure_and_continues(fail_lookup=True)

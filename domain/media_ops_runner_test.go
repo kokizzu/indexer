@@ -625,7 +625,7 @@ func TestStartMediaOpsSortRefreshesSiblingsBeforeNextApply(t *testing.T) {
 	independent := planGroupCommand(t, row(other, "Another S01E03", "/media/_as/Another"))
 	refresh := planGroupCommand(t, row(sibling, "Example S01E02", "/media/_as/New"))
 	makefile := "plan-sort-finished-qbt-current-stream:\n" +
-		"\t@if test ! -f applied; then " + initial + "; " + independent + "; else " + refresh + "; fi\n" +
+		"\t@if test ! -f applied; then " + initial + "; " + independent + "; else echo \"$$QBT_SORT_ATTEMPTED\" >> skips; " + refresh + "; fi\n" +
 		"apply-sort-finished-qbt-current-selected:\n" +
 		"\t@echo \"$$QBT_SORT_HASHES\" >> applied\n" +
 		"\t@printf 'hash\\tresult\\tdetail\\n%s\\tmoved_and_qbt_removed\\tverified\\n' \"$$QBT_SORT_HASHES\" > state/media-sort/sorter/sort_finished_qbt_current_results.tsv\n" +
@@ -642,6 +642,11 @@ func TestStartMediaOpsSortRefreshesSiblingsBeforeNextApply(t *testing.T) {
 	order, err := os.ReadFile(filepath.Join(root, "applied"))
 	if err != nil || string(order) != first+"\n"+other+"\n"+sibling+"\n" || snapshot.Run.Moved != 3 {
 		t.Fatalf("apply order %q: %v, run %+v", order, err, snapshot.Run)
+	}
+	skips, err := os.ReadFile(filepath.Join(root, "skips"))
+	secondPass, _, _ := strings.Cut(string(skips), "\n")
+	if err != nil || !strings.Contains(secondPass, first) || !strings.Contains(secondPass, other) || strings.Contains(secondPass, sibling) {
+		t.Fatalf("unexpected second-pass exclusions %q: %v", skips, err)
 	}
 	for _, item := range snapshot.Items {
 		if item.ID == sibling && item.DestinationPath != "/media/_as/New/Example S01E02.mkv" {
