@@ -1319,6 +1319,13 @@ def test_exact_plan_keeps_other_owner_paths():
         assert not MODULE.defer_marker(old, new.with_name(new.name.replace("S02", "S03")))
         assert not MODULE.defer_marker(old, new.with_name(new.name + "=unc"))
         assert not MODULE.defer_marker(old, new.with_name(new.name.replace("13of_", "13E")))
+    old = Path("/staging/Only Murders in the Building S06 2026 [4of10Ew0]")
+    new = old.with_name(old.name.replace("4of", "-4,6of"))
+    assert not MODULE.defer_marker(old, new)
+    with patch.dict(os.environ, {"QBT_DEFER_MARKER_DIRS": json.dumps([str(old)])}):
+        assert MODULE.defer_marker(old, new)
+        for marker in ("-4,6of9Ew0", "-4,6of_w0", "-4,6of10Ew1", "-3,6of10Ew0", "10Ew0"):
+            assert not MODULE.defer_marker(old, new.with_name(new.name.replace("-4,6of10Ew0", marker)))
     selected = "1" * 40
     rows = [dict(hash=h, name="Show S01E01", progress=1, amount_left=0)
             for h in (selected, "2" * 40)]

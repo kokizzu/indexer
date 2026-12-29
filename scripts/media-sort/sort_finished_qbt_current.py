@@ -4110,7 +4110,8 @@ def defer_marker(old: Path, target: Path, *, nested_episode: int | None = None,
             and target == WESTERN_FINAL / f"{folder_base(old.name)} [{total}E{watch}]{suffix}"
             and parse_marker(old.name) == set(range(1, total + 1)) - {nested_episode}
         )
-    pattern = r"\[[-,\d]+of_(w\w+)\]"
+    # Keep the denominator and watch state in the identity; only coverage can grow.
+    pattern = r"\[[-,\d]+(of(?:_|\d+E)w\w+)\]"
     before = re.subn(pattern, r"[\1]", old.name)
     after = re.subn(pattern, r"[\1]", target.name)
     return before == after and before[1] == 1 and parse_marker(old.name) < parse_marker(target.name)
