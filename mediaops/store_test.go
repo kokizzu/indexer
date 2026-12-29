@@ -617,6 +617,34 @@ func TestRunSnapshotTracksPhaseTimeline(t *testing.T) {
 	}
 }
 
+func TestMaintenanceDoesNotRecoverLiveRun(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "progress.sqlite")
+	owner, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	run := Run{ID: "live", Task: "full-video-decode", QueueName: "integrity-check", Status: "running", Phase: "full-decode"}
+	if err := owner.UpsertPlan(run, []PlanItem{{ID: "one", State: "running"}}); err != nil {
+		t.Fatal(err)
+	}
+	maintenance, err := OpenMaintenance(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer maintenance.Close()
+	if err := maintenance.RelocateFollowUps("/incoming/Show", "/final/Show"); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.UpdateItemProgress(run.ID, "one", "FULL DECODE PROGRESS 5%", 60, 2); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := owner.SnapshotForRun(run.ID)
+	if err != nil || snap.Run.Status != "running" || snap.Run.Running != 1 || len(snap.Steps) != 1 || snap.Steps[0].Status != "running" {
+		t.Fatalf("maintenance disturbed active run: %+v, %v", snap.Run, err)
+	}
+}
+
 func TestOpenClosesInterruptedRunStep(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "progress.sqlite")
 	store, err := Open(path)
