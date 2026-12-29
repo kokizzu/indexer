@@ -198,6 +198,38 @@ class UnresolvedMediaOpsReportTests(unittest.TestCase):
                     else:
                         db.execute("UPDATE file_receipt_identities SET size=30")
 
+    def test_moved_receipts_are_hints_not_playback_verdicts(self):
+        from report_unresolved_mediaops import annotate_receipts
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "receipts.sqlite"
+            name = "[celery] Zoku Sayonara Zetsubou Sensei - E03 BD 1080p.mkv"
+            with sqlite3.connect(path) as db:
+                db.executescript("""
+                    CREATE TABLE file_receipt_identities(path, size, sha256);
+                    CREATE TABLE receipts(hash, size, result);
+                """)
+                db.execute("INSERT INTO receipts VALUES ('a',30,?)", (json.dumps({
+                    "sha256": "a", "size": 30, "decode_exit": 0, "probe": {"streams": [{"codec_type": "video"}]},
+                }),))
+                db.executemany("INSERT INTO file_receipt_identities VALUES (?,?,?)", [
+                    ("/old=check/" + name, 30, "a"), ("/old/" + name, 30, "a"),
+                    ("/old/" + name, 31, "b"), ("/old/E03.mkv", 30, "a"),
+                    ("/old/not" + name, 30, "b"),
+                ])
+            items = [dict(source_path="/new/" + n, state="pending", size_bytes=30)
+                     for n in (name, "E03.mkv", "Different Series E03.mkv")]
+            before = digest(path)
+            annotate_receipts(path, items, pending=True)
+            self.assertEqual([i["historical_decode"] for i in items],
+                             ["moved-pass-needs-hash", "no-pass", "no-pass"])
+            self.assertEqual(digest(path), before)
+            with sqlite3.connect(path) as db:
+                db.execute("INSERT INTO file_receipt_identities VALUES (?,30,'b')", ("/other/" + name,))
+            annotate_receipts(path, items, pending=True)
+            self.assertEqual(items[0]["historical_decode"], "ambiguous")
+            self.assertTrue(all(i["state"] == "pending" for i in items))
+
     def test_failed_integrity_only_in_selected_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "progress.sqlite"

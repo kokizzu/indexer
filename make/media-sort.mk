@@ -562,7 +562,8 @@ media-western-transfer-plan media-western-transfer-copy media-western-transfer-r
 # For one unresolved state instead of titles, use MEDIA_REVIEW_STATE=failed with the run ID.
 # Optional MEDIA_REVIEW_RECEIPTS=state/media-sort/full_decode/receipts.sqlite adds historical
 # stage/exit hints for failed items or historical full passes for pending title matches.
-# No media access: pass-needs-identity still requires a pinned check before reuse.
+# No media access: pass-needs-identity requires a pinned check; moved-pass-needs-hash
+# is only a long filename + size match and requires exact content verification.
 media-ops-inventory-review:
 	python3 -B scripts/media-sort/report_unresolved_mediaops.py "$(MEDIA_OPS_DB)"
 

@@ -113,6 +113,7 @@ def annotate_receipts(database: Path, items: list[dict], *, pending: bool) -> No
     """Historical hints only: never issue a playback verdict from path and size."""
     with sqlite3.connect(database.resolve(strict=True).as_uri() + "?mode=ro", uri=True) as db:
         db.execute("BEGIN")
+        missing = {}
         for item in items:
             if pending and item["state"] != "pending":
                 continue
@@ -122,6 +123,9 @@ def annotate_receipts(database: Path, items: list[dict], *, pending: bool) -> No
             """, (item["source_path"], item["size_bytes"])).fetchall()
             if pending:
                 item["historical_decode"] = historical_decode(db, hashes, item["size_bytes"])
+                path = Path(item["source_path"])
+                if not hashes and len(path.stem) >= 10:
+                    missing.setdefault((path.name, item["size_bytes"]), []).append(item)
             elif len(hashes) > 1:
                 item["historical_diagnostics"] = ["ambiguous"]
             elif hashes:
@@ -135,6 +139,25 @@ def annotate_receipts(database: Path, items: list[dict], *, pending: bool) -> No
                 ]
             else:
                 item["historical_diagnostics"] = []
+
+        if not missing:
+            return
+        # One size-filtered scan for moved files. A basename is never proof of identity.
+        sizes = sorted({size for _, size in missing})
+        candidates = {}
+        for path, size, digest in db.execute("""
+            SELECT path, size, sha256 FROM file_receipt_identities
+            WHERE size IN (SELECT value FROM json_each(?))
+        """, (json.dumps(sizes),)):
+            key = (os.path.basename(path), size)
+            if key in missing:
+                hashes = candidates.setdefault(key, set())
+                if len(hashes) < 2:
+                    hashes.add((digest,))
+        for key, hashes in candidates.items():
+            hint = historical_decode(db, list(hashes), key[1])
+            for item in missing[key]:
+                item["historical_decode"] = "moved-pass-needs-hash" if hint == "pass-needs-identity" else hint
 
 
 def history(database_path: Path, filename: str) -> dict[str, object]:
