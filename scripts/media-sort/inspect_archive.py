@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
+import os
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import zipfile
@@ -95,7 +98,49 @@ def inspect(
     return "\n".join(lines)
 
 
+def suspicious_release(path: Path, size: int) -> bool:
+    return (118_557_000 <= size < 118_558_000
+            and path.name.casefold().endswith("-megusta[eztvx.to].zip"))
+
+
+def installer_matches(row, files, digest: str, path: Path, size: int, pinned: Path) -> bool:
+    # Only an explicitly reviewed torrent. Never read the archive, even to list names.
+    return (
+        re.fullmatch("[a-f0-9]{40}", digest) and row.get("hash") == digest
+        and row.get("state") in {"stalledUP", "uploading", "pausedUP", "stoppedUP", "queuedUP", "forcedUP"}
+        and row.get("progress") == 1 and row.get("amount_left") == 0
+        and path.is_absolute() and ".." not in path.parts and suspicious_release(path, size)
+        and row.get("content_path") == str(path) and row.get("save_path") == str(path.parent)
+        and len(files) == 1 and files[0].get("name") == path.name
+        and stat.S_ISREG(pinned.lstat().st_mode)
+        and pinned.stat().st_size == size == files[0].get("size") == row.get("size")
+    )
+
+
+def reviewed_installer(apply: bool) -> None:
+    from sort_finished_qbt_current import QbtClient
+
+    digest = os.environ["QBT_SORT_HASH"]
+    path = Path(os.environ["MEDIA_ARCHIVE"])
+    size = int(os.environ["MEDIA_ARCHIVE_SIZE"])
+    client = QbtClient()
+    with PinnedPaths([path], write=apply) as pins:
+        pinned = pins.resolve(path)
+        rows = client.info(digest)
+        if len(rows) != 1 or not installer_matches(
+            rows[0], client.files(digest), digest, path, size, pinned
+        ):
+            raise ValueError("expected the exact reviewed single suspicious ZIP")
+        print("delete" if apply else "preview", digest, size, path, pinned.resolve(strict=True))
+        pins.recheck()
+        if apply:
+            client.delete(digest, True)
+
+
 def main(argv: list[str]) -> int:
+    if argv[1:] in (["installer-plan"], ["installer-apply"]):
+        reviewed_installer(argv[1] == "installer-apply")
+        return 0
     include_all = len(argv) == 3 and argv[1] == "--all"
     path_arg = argv[2] if include_all else argv[1] if len(argv) == 2 else ""
     if not path_arg:
@@ -103,6 +148,8 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         path = Path(path_arg).expanduser()
+        if path.name.casefold().endswith("-megusta[eztvx.to].zip"):
+            raise ValueError("suspicious release: metadata only; do not list or extract")
         preflight([path], False)
         with PinnedPaths([path]) as pinned:
             output = inspect(

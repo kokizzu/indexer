@@ -31,6 +31,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 from media_integrity_gate import inspect_cached_receipt, verify as verify_media_integrity
 from media_mount_guard import PinnedPaths, preflight as preflight_media_mounts
+from inspect_archive import installer_matches, suspicious_release
 from media_library_roots import EASTERN_MOVIE_ROOT, WESTERN_MOVIE_ROOT, validate_qbt_destination
 
 
@@ -4696,6 +4697,14 @@ FIELDS = [
 RESULT_FIELDS = FIELDS + ["result", "detail", "member_receipts"]
 
 
+def confirmed_rss_installer(client, info, path, size):
+    tags = {tag.strip() for tag in (info.get("tags") or "").split(",")}
+    if "rss-auto" not in tags or not suspicious_release(path, size):
+        return False
+    digest = info["hash"]
+    return installer_matches(info, client.files(digest), digest, path, size, path)
+
+
 def build_plan(
     client: QbtClient,
     infos_override: Iterable[dict[str, Any]] | None = None,
@@ -4798,6 +4807,16 @@ def build_plan(
             if torrent_hash != row_hash
             for path in paths
         ]
+        archive = Path(info.get("content_path") or "")
+        if source is None and archive.suffix.lower() == ".zip":
+            row["reason"] = "suspicious ZIP instead of video; metadata only, verify origin"
+            size = int(info.get("size") or 0)
+            if (archive not in row_managed_paths and archive.is_file()
+                    and confirmed_rss_installer(client, info, archive, size)):
+                row.update(status="apply", action="delete_rss_installer", delete_files="true",
+                           source_size=str(size), reason="automatic RSS suspicious ZIP signature")
+            rows.append(row)
+            continue
         if source is None or not source.exists():
             row["reason"] = "qB reports complete but local single video content was not resolved"
             rows.append(row)
@@ -6919,6 +6938,23 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                 result["detail"] = "torrent is no longer complete"
                 results.append(result)
                 continue
+            if row.get("action") == "delete_rss_installer":
+                if (source is None or not confirmed_rss_installer(
+                        client, info, source, int(row["source_size"]))):
+                    raise ValueError("RSS origin or reviewed ZIP metadata changed")
+                if any(other.get("hash") != torrent_hash and other.get("content_path") == str(source)
+                       for other in client.info()):
+                    raise ValueError("another torrent owns the archive")
+                client.delete(torrent_hash, True)
+                for _ in range(30):
+                    if not qbt_has_hash(client, torrent_hash) and not source.exists():
+                        break
+                    time.sleep(1)
+                else:
+                    raise ValueError("RSS ZIP removal not confirmed")
+                result.update(result="deleted_qbt_and_file", detail="removed suspicious RSS ZIP")
+                results.append(result)
+                continue
             current_source = source_for(client, info)
             if current_source is None and source is not None:
                 recorded_content = Path(str(info.get("content_path") or ""))
@@ -7483,7 +7519,10 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
         action = row.get("action")
         source = Path(row["source"]) if row.get("source") else None
         destination = Path(row["destination"]) if row.get("destination") else None
-        if action == "delete_qbt_duplicate" and row.get("batch_keeper_plan") not in (None, "", "[]"):
+        if action == "delete_rss_installer":
+            ok = (source is not None and result.get("result") == "deleted_qbt_and_file"
+                  and not source.exists() and not qbt_has_hash(client, row["hash"]))
+        elif action == "delete_qbt_duplicate" and row.get("batch_keeper_plan") not in (None, "", "[]"):
             try:
                 planned = json.loads(row.get("batch_members") or "[]")
                 keepers = json.loads(row.get("batch_keeper_plan") or "[]")

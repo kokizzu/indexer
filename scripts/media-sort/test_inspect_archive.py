@@ -91,3 +91,22 @@ with tempfile.TemporaryDirectory() as temporary:
     assert result == 1 and "found 0" in output.getvalue(), output.getvalue()
 
 print("PASS archive listing uses a checked mount pin and stops on offline mounts")
+
+with tempfile.TemporaryDirectory() as temporary:
+    path = Path(temporary) / "episode-MeGusta[EZTVx.to].zip"
+    with path.open("wb") as fixture:
+        fixture.truncate(118557093)
+    size = path.stat().st_size
+    row = dict(hash="a"*40, content_path=str(path), save_path=temporary, size=size,
+               progress=1, amount_left=0, state="stalledUP")
+    files = [dict(name=path.name, size=size)]
+    with patch.object(zipfile, "ZipFile", side_effect=AssertionError("archive opened")):
+        assert MODULE.installer_matches(row, files, row["hash"], path, size, path)
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert MODULE.main(["inspect_archive.py", "--all", str(path)]) == 1
+    for changes in (dict(progress=0), dict(hash="b"*40), dict(state="moving"),
+                    dict(content_path="/other"), dict(size=size+1)):
+        assert not MODULE.installer_matches(row | changes, files, row["hash"], path, size, path)
+    assert not MODULE.installer_matches(row, files*2, row["hash"], path, size, path)
+    assert not MODULE.suspicious_release(path, 118558000)
+    assert not MODULE.suspicious_release(Path("other.zip"), size)

@@ -238,6 +238,11 @@ media-sort-archive-inspect-all:
 media-sort-archive-test:
 	python3 -B scripts/media-sort/test_inspect_archive.py
 
+# Review a single qB hash, absolute MEDIA_ARCHIVE and MEDIA_ARCHIVE_SIZE before removal.
+.PHONY: media-sort-archive-installer-plan media-sort-archive-installer-apply
+media-sort-archive-installer-plan media-sort-archive-installer-apply:
+	python3 -B scripts/media-sort/inspect_archive.py $(@:media-sort-archive-%=%)
+
 QBT_SORT_PATH ?=
 media-sort-sorter-inspect-path:
 	@test -n "$(QBT_SORT_PATH)" || { printf '%s\n' 'Set QBT_SORT_PATH to an absolute path'; exit 2; }

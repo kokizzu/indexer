@@ -2000,7 +2000,48 @@ def test_preferred_episode_in_stale_marker_folder():
             assert row["destination"] == str(keeper)
 
 
+def test_suspicious_zip_requires_rss_provenance():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "Episode-MeGusta[EZTVx.to].zip"
+        with path.open("wb") as fixture:
+            fixture.truncate(118557093)
+        digest = "a" * 40
+        info = dict(hash=digest, content_path=str(path), save_path=tmp, size=118557093,
+                    progress=1, amount_left=0, state="stalledUP", name="Episode")
+
+        class Client:
+            removed = False
+
+            def info(self):
+                return [] if self.removed else [info]
+
+            def files(self, key):
+                assert key == digest
+                return [dict(name=path.name, size=info["size"])]
+
+            def delete(self, key, delete_files):
+                assert key == digest and delete_files
+                self.removed = True
+                path.unlink()
+
+        client = Client()
+        def plan():
+            return MODULE.build_plan(client, source_by_hash_override={digest: None},
+                                     managed_paths_by_hash_override={}, library_index_ready=True)
+        assert "suspicious" in plan()[0]["reason"]
+        info["tags"] = "rss-auto"
+        rows = plan()
+        assert rows[0]["action"] == "delete_rss_installer"
+        info["tags"] = "not-rss-auto"
+        assert MODULE.apply_rows(client, rows)[0]["result"] == "error"
+        assert path.exists()
+        info["tags"] = "rss-auto"
+        results = MODULE.apply_rows(client, rows)
+        assert client.removed and MODULE.verify_rows(client, rows, results) == 0
+
+
 def main() -> None:
+    test_suspicious_zip_requires_rss_provenance()
     focused_case = os.environ.get("MEDIA_SORT_TEST_CASE", "").strip()
     if focused_case == "kanata":
         test_kanata_batch_stays_in_existing_incomplete_season()
