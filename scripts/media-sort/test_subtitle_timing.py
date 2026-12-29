@@ -1,4 +1,5 @@
 import random
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -8,11 +9,25 @@ import subtitle_timing as timing
 
 
 class TimingTest(unittest.TestCase):
+    def test_fractional_seek_yields_three_thousand_real_samples(self):
+        with tempfile.TemporaryFile() as audio:
+            subprocess.run([
+                "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                "sine=frequency=100:sample_rate=48000:duration=4",
+                "-c:a", "aac", "-f", "matroska", "pipe:1",
+            ], stdout=audio, check=True)
+            samples = timing.audio_sample(audio.fileno(), 0.416)
+            self.assertEqual(len(samples), 3000)
+            self.assertGreater(max(samples), 0)
+            with self.assertRaises(ValueError):
+                timing.audio_sample(audio.fileno(), 1.416)
+
     def test_audio_probe_rejects_audio_errors_and_short_reads(self):
         with patch.object(timing.subprocess, "run") as run:
             run.return_value.stdout = bytes(6000)
             run.return_value.stderr = b"[h264 @ 0xabc] mmco: unref short failure\n"
             self.assertEqual(len(timing.audio_sample(5, 28)), 3000)
+            self.assertIn("aresample=1000,atrim=end_sample=3000", run.call_args.args[0])
             run.return_value.stderr += b"[aac @ 0xabc] invalid data\n"
             with self.assertRaises(ValueError):
                 timing.audio_sample(5, 28)

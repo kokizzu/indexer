@@ -66,7 +66,9 @@ def audio_sample(fd, at):
         "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "1", "-filter_threads", "1",
         "-protocol_whitelist", "file", "-discard:v", "all", "-probesize", "32768", "-analyzeduration", "1",
         "-vn", "-sn", "-ss", str(at), "-i", f"/proc/self/fd/{fd}",
-        "-map", "0:a:0", "-t", "3", "-ac", "1", "-ar", "1000", "-f", "s16le", "pipe:1",
+        # A timestamp cutoff can round down to 2999 samples after a fractional seek.
+        "-map", "0:a:0", "-af", "aresample=1000,atrim=end_sample=3000",
+        "-ac", "1", "-f", "s16le", "pipe:1",
     ], pass_fds=(fd,), capture_output=True, check=True, timeout=30)
     # Stream discovery can still report this video-only diagnostic before -discard:v.
     if len(result.stdout) != 6000 or any(not re.fullmatch(
