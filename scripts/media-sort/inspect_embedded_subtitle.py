@@ -130,9 +130,16 @@ def evidence(path: Path, size: int, stream_index: int, data: bytes, *, hints=())
             blocks = re.split(r"\n[ \t]*\n+", text.replace("\r\n", "\n").strip())
             valid = [block.strip() for block in blocks if cue_text_digest(block)]
             if valid:
+                # Compare only parseable cues. Never let this partial evidence
+                # populate the strict track digest or authorize a replacement.
+                parsed = "\n\n".join(valid)
+                times = "\n".join(block.split("\n", 2)[1] for block in valid)
                 diagnostics["diagnostic_timing"] = {
                     "skipped_blocks": len(blocks) - len(valid),
-                    **dialogue_distribution("\n\n".join(valid)),
+                    "valid_cues": len(valid),
+                    "valid_text_sha256": cue_text_digest(parsed),
+                    "valid_times_sha256": hashlib.sha256(times.encode()).hexdigest(),
+                    **dialogue_distribution(parsed),
                 }
     return {
         **diagnostics,

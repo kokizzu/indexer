@@ -89,6 +89,16 @@ def main() -> None:
         assert extra["cue_error"].startswith("block 3: invalid index")
         assert extra["cue_text_sha256"] is None
         hint = extra["untimed_render_sha256"]
+        partial = extra["diagnostic_timing"]
+        assert partial["valid_cues"] == 2 and partial["skipped_blocks"] == 1
+        assert partial["valid_text_sha256"] == result["cue_text_sha256"]
+        offset = MODULE.evidence(media, 10, 2, shifted + b"\n\nother text")["diagnostic_timing"]
+        assert offset["valid_text_sha256"] == partial["valid_text_sha256"]
+        assert offset["valid_times_sha256"] != partial["valid_times_sha256"]
+        changed = MODULE.evidence(media, 10, 2, english.replace(b"story", b"truth") + b"\n\nbad")
+        assert changed["diagnostic_timing"]["valid_text_sha256"] != partial["valid_text_sha256"]
+        assert changed["diagnostic_timing"]["valid_times_sha256"] == partial["valid_times_sha256"]
+        assert changed["cue_text_sha256"] is None and not changed["thirds"]
         assert hint == MODULE.evidence(media, 10, 2, shifted + b"\n\ntrailing text")["untimed_render_sha256"]
         assert hint != MODULE.evidence(media, 10, 2, english + b"\n\nother text")["untimed_render_sha256"]
         assert "untimed_render_sha256" not in MODULE.evidence(media, 10, 2, b"\xff")
