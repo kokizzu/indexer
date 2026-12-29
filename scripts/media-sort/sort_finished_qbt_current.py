@@ -4974,6 +4974,16 @@ def build_plan(
                 rows.append(row)
                 continue
             rule = expand_manual_rule_aliases(rule)
+            # A recovery torrent's advertised range includes disabled episodes.
+            # Moving the selection alone would split the shared staging season.
+            if (rule.kind == "anime_batch" and source.parent.parent == ANIME_STAGING
+                    and archive == source.parent == Path(info.get("save_path") or "")
+                    and any(entry.get("priority", 1) == 0
+                            and Path(entry["name"]).suffix.lower() in VIDEO_EXTENSIONS
+                            for entry in client.files(row_hash))):
+                row["reason"] = "selective season recovery; verify via media-episode-recovery-detach-plan"
+                rows.append(row)
+                continue
             duplicate_keeper = duplicate_losers.get(str(info.get("hash") or "").lower())
             if duplicate_keeper is not None:
                 row["action"] = "delete_qbt_duplicate"

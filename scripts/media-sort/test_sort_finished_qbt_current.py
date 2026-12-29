@@ -276,6 +276,31 @@ def test_kanata_batch_stays_in_existing_incomplete_season() -> None:
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
 
 
+def test_flat_recovery_does_not_promote_a_single_batch_member():
+    with tempfile.TemporaryDirectory() as root:
+        final, staging = Path(root) / "_as", Path(root) / "_as-new"
+        title = "I-Chu - Halfway Through the Idol"
+        folder = staging / f"{title} [-8,10-12of_w0]"
+        folder.mkdir(parents=True)
+        entries = [dict(name=f"[SubsPlease] {title} - {ep:02} (1080p) [B2188FC2].mkv",
+                        priority=int(ep == 9), progress=int(ep == 9), size=7) for ep in range(1, 13)]
+        source = folder / entries[8]["name"]
+        source.write_bytes(b"episode")
+        info = dict(name=f"[SubsPlease] {title} (01-12) (1080p) [Batch]",
+                    hash="b"*40, progress=1, amount_left=0, size=7,
+                    content_path=str(folder), save_path=str(folder))
+
+        class Client:
+            def files(self, digest):
+                return entries
+
+        with patch.object(MODULE, "ANIME_FINAL", final), patch.object(MODULE, "ANIME_STAGING", staging), \
+                patch.object(MODULE, "manual_alias_rows", return_value=[]):
+            row, = MODULE.build_plan(Client(), infos_override=[info], managed_paths_by_hash_override={},
+                                     source_by_hash_override={info["hash"]: source}, library_index_ready=True)
+            assert row["status"] != "apply" and "detach-plan" in row["reason"], row
+
+
 def test_wonder_egg_special_is_not_an_extra_regular_episode():
     with tempfile.TemporaryDirectory() as root:
         final, staging = Path(root) / "_as", Path(root) / "_as-new"
@@ -2364,6 +2389,7 @@ def main() -> None:
     test_ludwig_special_keeps_regular_coverage()
     test_animal_oddballs_untagged_default()
     test_gift_forced_default_is_not_dialogue()
+    test_flat_recovery_does_not_promote_a_single_batch_member()
     test_wonder_egg_special_is_not_an_extra_regular_episode()
     test_gift_season_year_not_repeated()
     test_ace_finale_cross_group()
