@@ -7856,13 +7856,16 @@ def main(argv: list[str]) -> int:
             if not target.is_absolute():
                 print(f"target path must be absolute: {target}", file=sys.stderr)
                 return 2
-            preflight_media_paths([target], True)
-            client = QbtClient()
-            managed_paths = qbt_content_paths(client.info())
-            remove_empty_source_directory(target, managed_paths, qbt_media_paths([]))
+            with PinnedPaths([target], write=True) as pins:
+                pinned = pins.resolve(target)
+                if target.is_symlink() or pinned.resolve(strict=True) != target:
+                    raise ValueError("refusing an aliased source directory")
+                managed_paths = qbt_content_paths(QbtClient().info())
+                pins.recheck()
+                remove_empty_source_directory(pinned, managed_paths, qbt_media_paths([]))
             print(json.dumps({"removed": True, "path": str(target)}, ensure_ascii=False))
             return 0
-        except (QbtError, OSError, ValueError) as exc:
+        except (QbtError, OSError, ValueError, RuntimeError) as exc:
             print(f"empty source directory retained: {exc}", file=sys.stderr)
             return 1
     if len(argv) == 3 and argv[1] == "inspect-title":

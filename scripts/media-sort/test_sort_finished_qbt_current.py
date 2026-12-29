@@ -1837,6 +1837,23 @@ def test_stream_plan_holds_one_title_failure_and_continues(fail_lookup=False) ->
 def test_remove_empty_qbt_source_directory_is_non_recursive_and_scoped() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
+        guarded = root / "guarded"
+        guarded.mkdir()
+        with patch.object(MODULE, "preflight_media_paths"), patch.object(MODULE, "QbtClient") as client, \
+                patch.object(MODULE, "qbt_media_paths", return_value=[root]), \
+                patch.object(MODULE, "PinnedPaths") as guard, patch.object(sys, "stderr", io.StringIO()):
+            client.return_value.info.return_value = []
+            pins = guard.return_value.__enter__.return_value
+            pins.resolve.return_value = guarded
+            pins.recheck.side_effect = RuntimeError("mount changed during qB query")
+            assert MODULE.main(["sort", "remove-empty-dir", str(guarded)]) == 1
+            assert guarded.is_dir()
+            guard.assert_called_once_with([guarded], write=True)
+            pins.recheck.side_effect = None
+            with patch.object(sys, "stdout", io.StringIO()):
+                assert MODULE.main(["sort", "remove-empty-dir", str(guarded)]) == 0
+            pins.resolve.assert_called_with(guarded)
+            assert not guarded.exists()
         empty = root / "empty-source"
         empty.mkdir()
         assert MODULE.remove_empty_source_directory(empty, [], [root]) is True
