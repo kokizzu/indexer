@@ -54,6 +54,9 @@ ORIGINAL_FIANCE_TITLES = frozenset({"90dayfiance", "90dayfiancé"})
 # Published episodes, not final counts. Never use these to promote a season.
 # https://whenitsout.com/tv/90-day-fiance-the-other-way-season-8/
 AIRED_THROUGH = {(title, 8): 13 for title in OTHER_WAY_TITLES}
+# Only independently dated entries, not the undated season placeholders.
+# https://thetvdb.com/series/the-1-club-au/seasons/official/4
+AIRED_EPISODES = {("the1percentclubau", 4): {1, 3, 4}}
 
 
 def scheduled_holds(aliases, season, now):
@@ -962,9 +965,11 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
             scheduled = outstanding & scheduled_holds(aliases, number, now)
             eligible = outstanding - releases - scheduled
             if not known:
-                aired = AIRED_THROUGH.get((norm(prefix), number), 0)
+                key = (norm(prefix), number)
+                aired = AIRED_THROUGH.get(key, 0)
+                dated = AIRED_EPISODES.get(key, ())
                 first, last = min(seen), max(seen)
-                eligible = {ep for ep in eligible if first < ep < last <= aired}
+                eligible = {ep for ep in eligible if ep in dated or first < ep < last <= aired}
             if (known or eligible) and on_gaps is not None:
                 excluded = outstanding - eligible
                 hint = on_gaps(queue, number, aliases, ranges, eligible,

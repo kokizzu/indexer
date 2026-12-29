@@ -272,6 +272,22 @@ class FollowUpTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "changed"):
                     review.edition_probe(video, payloads=True)
 
+    def test_dated_gaps_do_not_imply_a_full_season(self):
+        def check(region, owned, queue=()):
+            title = f"The 1 Percent Club {region}"
+            files = [Path(f"{title} S04E{n:02}.mkv") for n in owned]
+            gaps = set()
+            state, reason = review.episodes(f"{title} S04 [2-3,5of_w0]", files, lambda: list(queue),
+                                            on_gaps=lambda *args, **kw: gaps.update(args[-1]))
+            self.assertEqual(state, "review", reason)
+            return gaps
+
+        self.assertEqual(check("AU", [2, 3, 5]), {1, 4})
+        self.assertEqual(check("AU", [2, 3, 5], [{"name": "The 1 Percent Club AU S04E01"}]), {4})
+        self.assertEqual(check("AU", [1, 3, 4, 6]), set())
+        self.assertEqual(check("US", [2, 3, 5]), set())
+        self.assertEqual(check("AU", range(1, 6)), set())
+
     def test_airing_gap_recovery_does_not_infer_final_count(self):
         title = "90 Day Fiancé: The Other Way S08 2026 [10of_w0]=check"
         def check(numbers, queued=()):
