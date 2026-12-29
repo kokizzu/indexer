@@ -422,6 +422,36 @@ def saved_results(job):
     return json.loads(path.read_text())["results"]
 
 
+def check_story_order(path, audit, season, aliases, total, batch):
+    """Compare a reviewed local production order against explicitly titled batch members."""
+    local = audit["local"]
+    members = list(path.iterdir())
+    if not local or {p.name for p in members} != set(local):
+        raise ValueError("Reviewed season membership changed")
+    ids = []
+    for p in members:
+        size, story = local[p.name]
+        if (p.is_symlink() or not p.is_file() or p.stat().st_dev != path.stat().st_dev
+                or p.stat().st_size != size or size <= 0 or p.suffix.lower() not in sorter.VIDEO_EXTENSIONS
+                or not episode(p.name, season, aliases, [])):
+            raise ValueError("Reviewed local member changed")
+        ids.append(story)
+    selected = set()
+    for row, wanted in zip(batch["files"], batch["priorities"], strict=True):
+        if not wanted:
+            continue
+        name = Path(row["path"]).name
+        ep = episode(name, season, aliases, [])
+        story, label = audit["wanted"][str(ep)]
+        title = re.search(rf"(?i)S{season:02}E{ep:02}[ ._-]+(.+?)[ ._-]+\d{{3,4}}p\b", name)
+        if not title or not review.norm(label) or review.norm(title[1]) != review.norm(label):
+            raise ValueError("Batch title differs from reviewed story")
+        selected.add(str(ep))
+        ids.append(story)
+    if selected != set(audit["wanted"]) or sorted(ids) != list(range(1, total + 1)):
+        raise ValueError("Expected disjoint and complete story coverage")
+
+
 def recover(scope, job, target, approved=None):
     if scope.parent not in (sorter.ANIME_STAGING, sorter.EASTERN_STAGING, sorter.ws_root_for(None)):
         raise ValueError("Expected an existing staging season")
@@ -465,7 +495,28 @@ def recover(scope, job, target, approved=None):
         if peer:
             result["staging_members"] = duplicate_evidence(scope, peer, pins)
             kwargs["duplicate_peer"] = peer
-        state, reason = review.review(scope, "episode-coverage", on_gaps=match, **kwargs)
+        audit = json.loads(os.environ["MEDIA_STORY_ORDER"]) if "MEDIA_STORY_ORDER" in os.environ else None
+        if audit is not None:
+            if not batch_client or peer or resume or scope.parent != sorter.ANIME_STAGING:
+                raise ValueError("Expected a new reviewed animation batch")
+            title, season = review.split_title(scope)
+            aliases, ranges, totals = review.season_identity(title, season)
+            if not review.mixed_story_order(aliases, season) or len(totals) != 1 or ranges:
+                raise ValueError("Expected a verified mixed-order season")
+            owner_keys = aliases | {"miraculous", "ladybug"}
+            folders = review.indexed_folders(owner_keys)
+            if scope not in folders or review.season_overlaps(scope, season, aliases, folders):
+                raise ValueError("Unexpected or overlapping season")
+            queue = other_owners()
+            if any(any(key in review.norm(item["name"]) for key in owner_keys)
+                   or item.get("save_path") == str(scope) for item in queue):
+                raise ValueError("Possible active series owner")
+            match(queue, season, aliases, ranges, {int(n) for n in audit["wanted"]})
+            check_story_order(pins.resolve(scope), audit, season, aliases, next(iter(totals)), result["batch"])
+            result["story_order"] = audit
+            state, reason = "review", "Exact audited story selection"
+        else:
+            state, reason = review.review(scope, "episode-coverage", on_gaps=match, **kwargs)
         result.update(state=state, reason=reason)
         candidate = result.get("candidate")
         batch = result.get("batch")
@@ -493,6 +544,8 @@ def recover(scope, job, target, approved=None):
                        "filePriorities": ",".join(map(str, batch["priorities"]))}
         if peer and duplicate_evidence(scope, peer, pins) != result["staging_members"]:
             raise ValueError("Staging coverage changed before submission")
+        if audit is not None:
+            check_story_order(pins.resolve(scope), audit, season, aliases, next(iter(totals)), batch)
         pins.recheck()
         preflight([scope], True)
         try:

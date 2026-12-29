@@ -69,6 +69,10 @@ def scheduled_holds(aliases, season, now):
     return set()
 
 
+def mixed_story_order(aliases, season):
+    return season == 6 and bool(aliases & {"miraculoustalesofladybugandcatnoir", "miraculoustalesofladybugcatnoir"})
+
+
 def season_identity(title, season):
     # Use exact names, not the sorter's substring hints: a spin-off can share the prefix.
     aliases = title_keys(title)
@@ -80,6 +84,11 @@ def season_identity(title, season):
         aliases.update(LOCKDOWN_TITLES)
     totals = set()
     ranges = []
+    # https://en.wikipedia.org/wiki/Miraculous:_Tales_of_Ladybug_&_Cat_Noir_season_6
+    # Different distributors use different orders: never infer gaps numerically.
+    if mixed_story_order(aliases, season):
+        aliases.update({"miraculoustalesofladybugandcatnoir", "miraculoustalesofladybugcatnoir"})
+        totals.add(26)
     # https://tv.bluelock-pr.com/tv2nd/news/623/ ends the second season at 38.
     if season == 2 and "bluelock" in aliases:
         ranges.append((25, 38, 2, 24))
@@ -910,6 +919,8 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
         return "review", "No unique season; verify movie, special or series identity"
     number = int(season[0]) if season else (1 if inferred else None)
     aliases, ranges, totals = season_identity(prefix, number)
+    if mixed_story_order(aliases, number):
+        return "review", "Mixed episode orders; verify by story title"
     # Gift is also a standalone title. Bind the dated release to this bilingual season only.
     if number == 1 and {"gift", "gipeuteu"} <= aliases and re.search(
             r"(?i)\bS0?1\s+2026\s*$", title.partition("[")[0]):

@@ -17,6 +17,36 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_miraculous_s06_blocks_numeric_recovery(self):
+        for title in ("Miraculous Tales of Ladybug and Cat Noir", "Miraculous Tales of Ladybug Cat Noir"):
+            state, reason = recovery.review.episodes(
+                title + " S06 [1-1,3of26Ew0]", [Path(title + " S06E03.mkv")], self.fail, on_gaps=self.fail)
+            self.assertEqual(state, "review")
+            self.assertIn("story title", reason)
+            self.assertEqual(recovery.review.season_identity(title, 6)[2], {26})
+            self.assertFalse(recovery.review.mixed_story_order({recovery.review.norm(title)}, 5))
+
+    def test_audited_order_preserves_different_stories_with_same_number(self):
+        old = "Show.S06E14.720p.mkv"
+        audit = {"local": {old: [5, 2]}, "wanted": {"14": [1, "Noe"]}}
+        batch = {"files": [{"path": "Season/Show.S06E14.Noe.1080p.mkv"}], "priorities": [1]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            (path / old).write_bytes(b"video")
+            def check():
+                recovery.check_story_order(path, audit, 6, {"show"}, 2, batch)
+            check()
+            audit["wanted"]["14"][0] = 2
+            with self.assertRaises(ValueError):
+                check()
+            audit["wanted"]["14"] = [1, "Different"]
+            with self.assertRaises(ValueError):
+                check()
+            audit["wanted"]["14"] = [1, "Noe"]
+            (path / old).write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                check()
+
     def test_manifest_inspection_never_submits_mixed_order_pack(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(recovery.search, "STATE_DIR", Path(tmp)), \
                 patch.dict(recovery.os.environ, QBT_SEARCH_ID="42", MEDIA_BATCH_INDEX="0"), \
