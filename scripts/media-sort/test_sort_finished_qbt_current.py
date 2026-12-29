@@ -1327,6 +1327,23 @@ def test_exact_plan_keeps_other_owner_paths():
         for marker in ("-4,6of9Ew0", "-4,6of_w0", "-4,6of10Ew1", "-3,6of10Ew0", "10Ew0"):
             assert not MODULE.defer_marker(old, new.with_name(new.name.replace("-4,6of10Ew0", marker)))
     selected = "1" * 40
+    season = Path("/staging/Other Way S08 [10of_w0]=check")
+    older = season / "Other.Way.S08E13.1080p.mkv"
+    cleanup = dict(path=str(older), size=100, sha256="a" * 64)
+    row = dict(hash=selected, status="apply", action="move_remove_qbt", delete_files="false",
+               destination_dir=str(season), destination=str(season / "Other.Way.S08E13.720p.mkv"),
+               cleanup_extras=json.dumps([cleanup]))
+    for unsafe in (dict(hash="2" * 40), dict(rename_from=str(season)), dict(merge_sources="another"),
+                   dict(action="delete_qbt_duplicate"), dict(destination=str(older)),
+                   dict(cleanup_extras=json.dumps([cleanup, cleanup])),
+                   dict(cleanup_extras=json.dumps([dict(cleanup, path="/other")]))):
+        try:
+            MODULE.preserve_reviewed_edition([dict(row, **unsafe)], selected, older)
+        except ValueError:
+            continue
+        raise AssertionError(unsafe)
+    MODULE.preserve_reviewed_edition([row], selected, older)
+    assert row["cleanup_extras"] == "[]" and row["delete_files"] == "false"
     rows = [dict(hash=h, name="Show S01E01", progress=1, amount_left=0)
             for h in (selected, "2" * 40)]
     with patch.object(MODULE, "source_for", return_value=None) as source, \

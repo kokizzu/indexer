@@ -4734,6 +4734,24 @@ def confirmed_rss_installer(client, info, path, size):
     return installer_matches(info, client.files(digest), digest, path, size, path)
 
 
+def preserve_reviewed_edition(rows: list[dict[str, str]], selected: str | None, older: Path) -> None:
+    """Narrow one reviewed append to a recording-only detach, never a merge or replacement."""
+    if len(rows) != 1 or not re.fullmatch("[a-f0-9]{40}", selected or ""):
+        raise ValueError("preserving an edition requires one selected hash")
+    row = rows[0]
+    destination = Path(row.get("destination", ""))
+    if (row.get("hash") != selected or row.get("status") != "apply"
+            or row.get("action") != "move_remove_qbt" or row.get("delete_files") != "false"
+            or any(row.get(key) for key in ("rename_from", "merge_sources", "merge_plan", "cleanup_path"))
+            or row.get("batch_members", "[]") != "[]"
+            or not older.is_absolute() or older == destination or older.parent != destination.parent
+            or str(older.parent) != row.get("destination_dir")
+            or [e["path"] for e in cleanup_entries(row.get("cleanup_extras", "[]"))] != [str(older)]):
+        raise ValueError("expected an append with exactly the reviewed sibling as cleanup target")
+    row["cleanup_extras"] = "[]"
+    row["reason"] = f"preserve distinct edition pending comparison: {older.name}"
+
+
 def build_plan(
     client: QbtClient,
     infos_override: Iterable[dict[str, Any]] | None = None,
@@ -8037,6 +8055,8 @@ def main(argv: list[str]) -> int:
                 raise ValueError("QBT_PLAN_HASHES requires plan mode and isolated MEDIA_SORT_STATE_DIR")
             rows = (build_plan(client, infos_override=infos, plan_hashes=selected)
                     if mode == "plan" else build_plan_stream(client, infos))
+            if "QBT_PRESERVE_EDITION" in os.environ:
+                preserve_reviewed_edition(rows, selected, Path(os.environ["QBT_PRESERVE_EDITION"]))
             write_rows(PLAN, rows)
             apply_rows_count = sum(row.get("status") == "apply" for row in rows)
             review_count = len(rows) - apply_rows_count

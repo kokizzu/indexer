@@ -186,6 +186,8 @@ media-sort-anime-marker-verify:
 media-sort-anime-marker-apply:
 	MEDIA_SORT_ALIAS_RECONCILE_STATE="$(MEDIA_SORT_ALIAS_RECONCILE_STATE)" python3 -u scripts/media-sort/reconcile_anime_alias_folders.py marker-apply
 
+# With one QBT_PLAN_HASHES value, QBT_PRESERVE_EDITION names the exact sibling
+# to retain instead of deleting. Use a fresh isolated plan and review before apply.
 media-sort-sorter-plan:
 	MEDIA_OPS_URL="$(MEDIA_OPS_URL)" MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -u scripts/media-sort/sort_finished_qbt_current.py plan
 
