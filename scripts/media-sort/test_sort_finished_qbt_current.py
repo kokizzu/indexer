@@ -1810,6 +1810,10 @@ def test_miraculous_megusta_is_animation_in_western_staging():
     rule = MODULE.rule_for(None, {"name": title}, source)
     assert rule.kind == "anime_episode" and rule.root == MODULE.ANIME_STAGING, rule
     assert (rule.season, rule.episode) == (6, 21)
+    alias = source.with_name("Miraculous.Tales.Of.Ladybug.Cat.Noir.S06E24.Queen.of.the.Dreadzone.mkv")
+    assert MODULE.merge_member_matches_rule(alias, rule)
+    assert not MODULE.merge_member_matches_rule(Path(alias.name.replace("S06", "S05")), rule)
+    assert MODULE.rule_for(None, {"name": alias.stem}, alias).key == rule.key
     other = source.with_name(source.name.replace("E21", "E23"))
     mismatch = MODULE.rule_for(None, {"name": title}, other)
     assert not mismatch or mismatch.key != rule.key

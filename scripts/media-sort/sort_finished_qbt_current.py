@@ -1871,12 +1871,13 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
 
     if parsed and lower.startswith("miraculous"):
         title = "Miraculous Tales of Ladybug and Cat Noir"
-        prefix = r"[ ._-]+".join(title.split()) + r"[ ._-]+"
+        aliases = (title, "Miraculous Tales of Ladybug Cat Noir")
+        prefix = "(?:" + "|".join(r"[ ._-]+".join(alias.split()) for alias in aliases) + r")[ ._-]+"
         if re.match(prefix + r"S\d+E", name, re.I):
             episode = rf"S{parsed[0]:02}E{parsed[1]:02}(?![\dE]|-\d)"
             if not all(re.match(prefix + episode, value, re.I) for value in (name, source.name)):
                 return None
-            return Rule("miraculous", "anime_episode", ANIME_STAGING, title, (title,), *parsed)
+            return Rule("miraculous", "anime_episode", ANIME_STAGING, title, aliases, *parsed)
 
     # Western release labels do not make this Adult Swim cartoon live action.
     if (parsed and parsed[0] == 1 and 1 <= parsed[1] <= PRESIDENT_CURTIS_S01_TOTAL
