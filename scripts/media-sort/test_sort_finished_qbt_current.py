@@ -2641,6 +2641,24 @@ def main() -> None:
         original_final, original_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
         MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = anime_final, anime_staging
         try:
+            release = "[Judas] Watashi ni Tenshi ga Maiorita (Season 1 + OVA) [BD 1080p][HEVC x265 10bit][Multi-Subs]"
+            wataten = "Watashi ni Tenshi ga Maiorita!, Wataten! An Angel Flew Down to Me S01 2019"
+            source = anime_staging / (wataten + " [0of12Ew0]") / release / "[Judas] Watashi ni Tenshi ga Maiorita - S01E01.mkv"
+            bonus = anime_staging / "Watashi ni Tenshi ga Maiorita! [13-13of_w0]"
+            bonus.mkdir()
+            (bonus / "[HorribleSubs] Watashi ni Tenshi ga Maiorita! - 13.mkv").write_bytes(b"OVA")
+            entries = [{"name": f"{release}/[Judas] Watashi ni Tenshi ga Maiorita - S01E{i:02d}.mkv",
+                        "priority": 1} for i in range(1, 13)]
+            entries.append({"name": f"{release}/S01OVA.mkv", "priority": 0})
+            class WatatenClient:
+                def files(self, digest):
+                    return entries
+            for count in (12, 11):
+                entries[11]["priority"] = int(count == 12)
+                rule = MODULE.rule_for(WatatenClient(), {"name": release, "hash": "a"*40}, source)
+                destination, _, old, _, peers = MODULE.destination_for(rule, source)
+                expected = anime_final / (wataten+" [12Ew0]") if count == 12 else anime_staging / (wataten+" [11of12Ew0]")
+                assert destination == expected and not old and not peers, (destination, old, peers)
             legacy_cases = (
                 (
                     "Paripi Koumei, Ya Boy Kongming! S01 2022 [12Ew0]",

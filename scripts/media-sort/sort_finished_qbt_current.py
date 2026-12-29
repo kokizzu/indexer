@@ -979,9 +979,15 @@ def display_title(name: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+WATATEN_ALIASES = ("Watashi ni Tenshi ga Maiorita!", "Wataten! An Angel Flew Down to Me", "Wataten")
+
+
 def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     lower = title.casefold()
     normalized = norm(title)
+    if normalized in {"watashinitenshigamaiorita", "wataten", "watatenanangelflewdowntome",
+                      "watashinitenshigamaioritawatatenanangelflewdowntome"}:
+        return ", ".join(WATATEN_ALIASES[:2]), WATATEN_ALIASES
     if "kanata kara" in lower or "from far away" in lower:
         aliases = ("From Far Away", "Kanata kara")
         return ", ".join(aliases), aliases
@@ -2676,6 +2682,9 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
         if batch_end is not None:
             title, aliases = known_anime_aliases(display_title(name))
             total = global_anime_season_total(f"{name} {source.parent.name}", season)
+            wataten = aliases == WATATEN_ALIASES and season == 1
+            if wataten:
+                total = 12  # AniList 102680; HorribleSubs 13 is the separate OVA.
             batch_episodes = {
                 parsed[1]
                 for entry in qbt_video_entries(client, info)
@@ -2687,13 +2696,14 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
                 and batch_episodes == set(range(1, total + 1))
             )
             return Rule(
-                "generic_anime_batch",
+                "wataten_s01" if wataten else "generic_anime_batch",
                 "anime_batch",
                 ANIME_FINAL if total is None or complete_known_batch else ANIME_STAGING,
                 title,
                 aliases,
                 season,
                 batch_end,
+                year=2019 if wataten else None,
                 total=total,
                 episodes=tuple(sorted(batch_episodes)),
             )
@@ -4201,6 +4211,8 @@ def destination_for(
         )
         if source is not None:
             matches = [path for path in matches if not path_under(source, path)]
+        if rule.key == "wataten_s01":
+            matches = [path for path in matches if episode_set(path, 1, rule.aliases) != {13}]
         old = None
         merge_sources: list[Path] = []
         if matches:
@@ -4227,6 +4239,7 @@ def destination_for(
                 "zan_sayonara_zetsubou_sensei_s03",
                 "the_girl_who_leapt_through_space_s01",
                 "robot_girls_z_plus_s01",
+                "wataten_s01",
             } and rule.year is not None
             else ""
         )
