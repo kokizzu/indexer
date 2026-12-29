@@ -147,6 +147,35 @@ class FollowUpTest(unittest.TestCase):
         self.assertEqual(state, "review")
         self.assertIn("Possible season overlap", reason)
 
+    def test_refresh_queued_recovery_is_not_completed_until_arrival(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
+            scope = Path(tmp).resolve() / "Head Girl S01 [3-3,5-6of_w0]"
+            scope.mkdir()
+            pins.return_value.__enter__.return_value.resolve.return_value = scope
+            db = scope.parent / "progress.sqlite"
+            old = ("Episode recovery: Unqueued: 1,2,4; qB: none; stalled 7d: none; "
+                   "No safe fresh cached source for E01,E02,E04")
+            queued = "Unqueued: none; qB: 1,2,4; stalled 7d: none; verify library aliases and total"
+            with sqlite3.connect(db) as conn:
+                conn.executescript((Path(__file__).resolve().parents[2] / "mediaops/schema.sql").read_text())
+                conn.execute("INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES "
+                             "(?,'episode-coverage','review',?,'old')", (str(scope), old))
+            with patch.object(review, "review", return_value=("review", queued)) as inspect:
+                plan = review.refresh_gap(db, scope)
+                self.assertEqual(plan["outcome"], "changed")
+                inspect.return_value = ("review", queued.replace("none; qB: 1,2,4", "4; qB: 1,2"))
+                with self.assertRaises(ValueError):
+                    review.refresh_gap(db, scope, plan["token"])
+                inspect.return_value = ("review", queued)
+                review.refresh_gap(db, scope, plan["token"])
+                self.assertEqual(conn.execute("SELECT state,reason FROM media_ops_followups").fetchone(),
+                                 ("review", queued))
+                inspect.return_value = ("completed", review.KNOWN_COVERAGE + "6")
+                final = review.refresh_gap(db, scope)
+                review.refresh_gap(db, scope, final["token"])
+                self.assertEqual(conn.execute("SELECT state FROM media_ops_followups").fetchone(), ("completed",))
+            conn.close()
+
     def test_refresh_completed_recovery_only_after_last_arrival(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
             scope = Path(tmp).resolve() / "Anna Pigeon S01 2026 [10Ew0]"

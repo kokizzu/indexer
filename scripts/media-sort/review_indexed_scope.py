@@ -1237,7 +1237,7 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
         generation, old = row
         if lane == "english-subtitles" and old != NESTED_REVIEW:
             raise ValueError("No stale nested subtitle review")
-        # A failed source search is obsolete only when all episodes are present.
+        # A failed search also becomes stale when qB owns all remaining gaps.
         recovery = re.fullmatch(
             r"Episode recovery: Unqueued: \d+(?:,\d+)*; qB: none; stalled 7d: none; "
             r"No safe fresh cached source for E\d+(?:,E\d+)*", old)
@@ -1253,7 +1253,12 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
             pins.recheck()
             if before != gate.stat_identity(scope, path.stat()):
                 raise ValueError("Scope changed during review")
-            eligible = state == "completed" if recovery else state == "review" and reason.startswith("Unqueued: ")
+            eligible = state == "review" and reason.startswith("Unqueued: ")
+            if recovery:
+                eligible = state == "completed" or (eligible and bool(re.match(
+                    r"Unqueued: none; qB: \d+(?:,\d+)*; stalled 7d: none; ", reason)))
+            elif old.startswith("Unqueued: ") and state == "completed":
+                eligible = reason.startswith(KNOWN_COVERAGE)
             if lane == "english-subtitles":
                 eligible = state == "completed" or (state == "review" and
                                                      reason.startswith("Check hardsubs, sidecars or dialogue ("))
