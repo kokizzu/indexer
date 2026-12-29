@@ -312,9 +312,10 @@ def fetch_members(client, url, digest):
     return data["info"]["files"]
 
 
-def inspect_manifest(job, index):
+def inspect_manifest(job, index, *, client=None, rows=None):
     """Read names and sizes only. Never infer episode identity or return a selection."""
-    rows = saved_results(job)
+    if rows is None:
+        rows = saved_results(job)
     if not 0 <= index < len(rows):
         raise ValueError("Expected an existing search result")
     row = rows[index]
@@ -324,7 +325,8 @@ def inspect_manifest(job, index):
             or int(row["nbSeeders"]) < 1 or UNSAFE.search(row["fileName"])
             or search.plugin_error(row["fileName"])):
         raise ValueError("Expected a seeded season magnet")
-    client = sorter.QbtClient()
+    if client is None:
+        client = sorter.QbtClient()
     if client.info(digest):
         raise ValueError("Already owned; use the existing qB manifest")
     files = fetch_members(client, url, digest)
@@ -341,8 +343,38 @@ def inspect_manifest(job, index):
     return dict(search=job, index=index, hash=digest, files=members)
 
 
-def verify_batch_selection(batch, actual):
-    expected = [(Path(f["path"]).name, f["length"], priority)
+def special_priorities(files, title, total):
+    if not 1 <= total <= 99 or not title.strip():
+        raise ValueError("Expected title and verified positive special count")
+    root = Path(files[0]["path"]).parts[0]
+    if not root.startswith(title + " ") or "engsub" not in root.casefold():
+        raise ValueError("Missing matching title or English subtitle label")
+    pattern = re.compile(r"(?:\[[^/]+\] )?" + re.escape(title) + r" - S00SP(\d{2})\.mkv")
+    numbers, priorities, seen = set(), [], set()
+    for f in files:
+        path = Path(f["path"])
+        if (len(path.parts) != 3 or path.parts[0] != root or path.parts[1] in (".", "..")
+                or str(path) != f["path"] or str(path).casefold() in seen or "\\" in str(path)):
+            raise ValueError("Ambiguous batch layout")
+        seen.add(str(path).casefold())
+        number = 0
+        if path.parent.name == "Specials":
+            match = pattern.fullmatch(path.name)
+            if not match:
+                raise ValueError("Unknown special filename")
+            number = int(match[1])
+            if number:
+                if number in numbers:
+                    raise ValueError("Duplicate special")
+                numbers.add(number)
+        priorities.append(int(number > 0))
+    if numbers != set(range(1, total + 1)):
+        raise ValueError("Unexpected special coverage")
+    return priorities
+
+
+def verify_batch_selection(batch, actual, *, nested=False):
+    expected = [(f["path"] if nested else Path(f["path"]).name, f["length"], priority)
                 for f, priority in zip(batch["files"], batch["priorities"], strict=True)]
     received = [(f["name"], f["size"], f["priority"]) for f in actual]
     if sorted(received) != sorted(expected):
@@ -651,6 +683,51 @@ def detach_batch(client, scope, digest, pins, approved=None):
     return dict(result, detached=True)
 
 
+def recover_specials(approved):
+    title = os.environ["MEDIA_SPECIAL_TITLE"]
+    job, index = int(os.environ["QBT_SEARCH_ID"]), int(os.environ["MEDIA_BATCH_INDEX"])
+    rows = saved_results(job)
+    client = sorter.QbtClient()
+    batch = inspect_manifest(job, index, client=client, rows=rows)
+    batch["priorities"] = special_priorities(batch["files"], title, int(os.environ["MEDIA_SPECIAL_COUNT"]))
+    scope = sorter.ANIME_STAGING
+    root = Path(batch["files"][0]["path"]).parts[0]
+    digest = batch["hash"]
+    result = dict(destination=str(scope / root), batch=batch)
+    token = hashlib.sha256(json.dumps([result, rows[index]], sort_keys=True).encode()).hexdigest()
+    key = re.sub(r"[\W_]", "", title.casefold())
+    if len(key) < 4 or any(key in re.sub(r"[\W_]", "", row["name"].casefold())
+                          or row["hash"] == digest for row in client.info()):
+        raise ValueError("Short title or existing owner; review manually")
+    with PinnedPaths([scope], write=approved is not None) as pins:
+        if any(p.name.casefold() == root.casefold() for p in pins.resolve(scope).iterdir()):
+            raise ValueError("Batch destination occupied")
+        if approved is None:
+            return dict(result, selection=token)
+        if approved != token:
+            raise ValueError("Changed selection")
+        pins.recheck()
+        preflight([scope], True)
+        client.request("POST", "/api/v2/torrents/add", {
+            "urls": rows[index]["fileUrl"], "savepath": str(scope), "autoTMM": "false",
+            "stopped": "true", "contentLayout": "Original",
+            "filePriorities": ",".join(map(str, batch["priorities"])),
+        })
+        owner = wait_for_owner(client, digest)
+        if (len(owner) != 1 or owner[0]["save_path"] != str(scope)
+                or owner[0]["state"] != "stoppedDL"):
+            raise ValueError("Inspect existing hash; do not re-add")
+        client.invalidate_files(digest)
+        verify_batch_selection(batch, client.files(digest), nested=True)
+        pins.recheck()
+        preflight([scope], True)
+        client.request("POST", "/api/v2/torrents/start", {"hashes": digest})
+        owner = wait_for_owner(client, digest, started=True)
+        if len(owner) != 1 or owner[0]["state"] not in ("downloading", "stalledDL", "queuedDL", "forcedDL"):
+            raise ValueError("Start not confirmed; inspect existing hash")
+        return dict(result, state=owner[0]["state"])
+
+
 def main(mode):
     if mode == "manifest":
         return inspect_manifest(int(os.environ["QBT_SEARCH_ID"]), int(os.environ["MEDIA_BATCH_INDEX"]))
@@ -662,14 +739,16 @@ def main(mode):
         with PinnedPaths([scope], write=approved is not None) as pins:
             return detach_batch(sorter.QbtClient(), scope, os.environ["QBT_DETACH_HASH"], pins, approved)
     approved = None
-    if mode == "apply":
+    if mode in ("apply", "specials-apply"):
         approved = os.environ["MEDIA_RECOVERY_SELECTION"]
-    elif mode != "plan":
+    elif mode not in ("plan", "specials-plan"):
         raise ValueError("Expected plan or apply")
     # Serialize recovery submissions without a persistent lock file.
     fd = os.open(search.STATE_DIR, os.O_DIRECTORY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if mode.startswith("specials-"):
+            return recover_specials(approved)
         return recover(Path(os.environ["MEDIA_REVIEW_SCOPE"]), int(os.environ["QBT_SEARCH_ID"]),
                        int(os.environ["MEDIA_EPISODE"]), approved)
     finally:

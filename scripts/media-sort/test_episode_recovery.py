@@ -17,6 +17,27 @@ def release(name, digest="a", seeds=5, size=200):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_nested_specials(self):
+        root = "Example! [Dual Audio-EngSubs]"
+        files = [dict(path=f"{root}/Season 1/Example S01E{i:02}.mkv", length=100)
+                 for i in range(1, 13)]
+        files += [dict(path=f"{root}/Extras/{name}.mkv", length=1)
+                  for name in ("NCOP", "NCED 01", "NCED 02")]
+        files += [dict(path=f"{root}/Specials/[Group] Example! - S00SP{i:02}.mkv", length=20)
+                  for i in range(7)]
+        priorities = recovery.special_priorities(files, "Example!", 6)
+        self.assertEqual(priorities, [0]*16 + [1]*6)
+        actual = [dict(name=f["path"], size=f["length"], priority=p)
+                  for f, p in zip(files, priorities)]
+        batch = dict(files=files, priorities=priorities)
+        recovery.verify_batch_selection(batch, actual, nested=True)
+        actual[0]["priority"] = 1
+        with self.assertRaises(ValueError):
+            recovery.verify_batch_selection(batch, actual, nested=True)
+        for changed in (files[:-1], files + [files[-1]], files + [dict(files[-1], path="../bad.mkv")]):
+            with self.assertRaises(ValueError):
+                recovery.special_priorities(changed, "Example!", 6)
+
     def test_miraculous_s06_blocks_numeric_recovery(self):
         for title in ("Miraculous Tales of Ladybug and Cat Noir", "Miraculous Tales of Ladybug Cat Noir"):
             state, reason = recovery.review.episodes(
