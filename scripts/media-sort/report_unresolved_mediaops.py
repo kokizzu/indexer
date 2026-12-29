@@ -109,7 +109,7 @@ def historical_decode(db: sqlite3.Connection, hashes: list, size: int) -> str:
     return "no-pass"
 
 
-def annotate_receipts(database: Path, items: list[dict], *, pending: bool) -> None:
+def annotate_receipts(database: Path, items: list[dict], *, pending: bool, by_size: bool = False) -> None:
     """Historical hints only: never issue a playback verdict from path and size."""
     with sqlite3.connect(database.resolve(strict=True).as_uri() + "?mode=ro", uri=True) as db:
         db.execute("BEGIN")
@@ -159,6 +159,24 @@ def annotate_receipts(database: Path, items: list[dict], *, pending: bool) -> No
             for item in missing[key]:
                 item["historical_decode"] = "moved-pass-needs-hash" if hint == "pass-needs-identity" else hint
 
+        # Legacy receipts may predate file identities. Scan once, never per path.
+        if by_size:
+            unmatched = {}
+            for rows in missing.values():
+                for item in rows:
+                    if item["historical_decode"] == "no-pass" and item["size_bytes"] > 0:
+                        unmatched.setdefault(item["size_bytes"], []).append(item)
+            if not unmatched:
+                return
+            for size, digest in db.execute("""
+                SELECT size, min(hash) FROM receipts
+                WHERE size IN (SELECT value FROM json_each(?))
+                GROUP BY size HAVING count(*) = 1
+            """, (json.dumps(list(unmatched)),)):
+                if historical_decode(db, [(digest,)], size) == "pass-needs-identity":
+                    for item in unmatched[size]:
+                        item["historical_decode"] = "size-only-needs-hash"
+
 
 def history(database_path: Path, filename: str) -> dict[str, object]:
     """Report recorded events, not inferred file disposition."""
@@ -198,7 +216,8 @@ def main(argv: list[str]) -> int:
             raise ValueError("receipt hints require MEDIA_REVIEW_STATE=failed or scoped titles")
         data = history(Path(argv[0]), filename) if filename is not None else report(Path(argv[0]), run, titles, state)
         if receipts is not None:
-            annotate_receipts(Path(receipts), data["items"], pending=bool(titles))
+            annotate_receipts(Path(receipts), data["items"], pending=bool(titles),
+                              by_size=os.getenv("MEDIA_REVIEW_LEGACY_SIZES") == "1")
         print(json.dumps(data, ensure_ascii=False, indent=2))
     except (OSError, sqlite3.Error, ValueError) as exc:
         print(f"read-only Media Ops report failed: {exc}", file=sys.stderr)

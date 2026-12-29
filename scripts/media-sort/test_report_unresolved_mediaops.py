@@ -237,6 +237,32 @@ class UnresolvedMediaOpsReportTests(unittest.TestCase):
             self.assertEqual(items[0]["historical_decode"], "ambiguous")
             self.assertTrue(all(i["state"] == "pending" for i in items))
 
+    def test_legacy_receipt_without_identity_requires_hash(self):
+        from report_unresolved_mediaops import annotate_receipts
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "receipts.sqlite"
+            with sqlite3.connect(path) as db:
+                db.executescript("""
+                    CREATE TABLE file_receipt_identities(path, size, sha256);
+                    CREATE TABLE receipts(hash, size, result);
+                """)
+                db.execute("INSERT INTO receipts VALUES ('a',584560452,?)", (json.dumps({
+                    "sha256": "a", "size": 584560452, "decode_exit": 0,
+                    "probe": {"streams": [{"codec_type": "video"}]},
+                }),))
+                db.execute("INSERT INTO receipts VALUES ('b',405973283,'{}')")
+            items = [dict(source_path=f"/new/Nocturne.S01E{ep}.720p.mkv", state="pending",
+                          size_bytes=size) for ep, size in [(1, 584560452), (9, 405973283)]]
+            before = digest(path)
+            annotate_receipts(path, items, pending=True)
+            self.assertEqual(items[0]["historical_decode"], "no-pass")
+            annotate_receipts(path, items, pending=True, by_size=True)
+            self.assertEqual([i["historical_decode"] for i in items],
+                             ["size-only-needs-hash", "no-pass"])
+            self.assertTrue(all(i["state"] == "pending" for i in items))
+            self.assertEqual(digest(path), before)
+
     def test_failed_integrity_only_in_selected_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "progress.sqlite"

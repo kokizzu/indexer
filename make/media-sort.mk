@@ -575,6 +575,8 @@ media-western-transfer-plan media-western-transfer-copy media-western-transfer-r
 # full passes for failed or pending items and stage/exit hints for failures.
 # No media access: pass-needs-identity requires a pinned check; moved-pass-needs-hash
 # is only a long filename + size match and requires exact content verification.
+# MEDIA_REVIEW_LEGACY_SIZES=1 also scans receipts once for missing identities.
+# size-only-needs-hash is a candidate, never proof of playback or title identity.
 media-ops-inventory-review:
 	python3 -B scripts/media-sort/report_unresolved_mediaops.py "$(MEDIA_OPS_DB)"
 
