@@ -3979,6 +3979,8 @@ def rebase_cleanup_snapshot(raw: str, old_root: Path, new_root: Path, require_un
 
 def delete_cleanup_entries(raw: str, client: QbtClient, *,
                            receipts: list[dict[str, Any]] | None = None) -> list[Path]:
+    if not cleanup_entries(raw):
+        return []
     entries = verify_cleanup_entries(raw, current_qbt_paths(client))
     removed: list[Path] = []
     for entry in entries:
@@ -7378,9 +7380,9 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
             destination_dir = Path(row["destination_dir"])
             destination = Path(row["destination"])
             rename_from = Path(row["rename_from"]) if row.get("rename_from") else None
-            all_paths = current_qbt_paths(client, exclude_hash=torrent_hash)
             qbt_source_in_primary = bool(rename_from and path_under(current_source, rename_from))
             if rename_from and rename_from.exists():
+                all_paths = current_qbt_paths(client, exclude_hash=torrent_hash)
                 if any(path_under(path, rename_from) for path in all_paths):
                     result["detail"] = "existing destination directory is still qB-managed"
                     results.append(result)
@@ -7515,18 +7517,11 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                 result["detail"] = "qB move did not verify; torrent record retained"
                 results.append(result)
                 continue
-            if row.get("cleanup_extras") and rename_from and not qbt_source_in_primary:
-                result["cleanup_extras"] = rebase_cleanup_snapshot(
-                    row["cleanup_extras"], rename_from, destination_dir
-                )
-            elif row.get("cleanup_extras") and qbt_source_in_primary:
-                result["cleanup_extras"] = row["cleanup_extras"]
-            elif row.get("cleanup_extras"):
-                old_save_path = Path(str(info.get("save_path") or ""))
-                result["cleanup_extras"] = rebase_cleanup_snapshot(
-                    row["cleanup_extras"], old_save_path, destination_dir
-                )
-            if row.get("cleanup_extras"):
+            if cleanup_entries(row.get("cleanup_extras", "[]")):
+                if not qbt_source_in_primary:
+                    result["cleanup_extras"] = rebase_cleanup_snapshot(
+                        row["cleanup_extras"], rename_from or save_path, destination_dir
+                    )
                 result["cleanup_extras"] = exclude_cleanup_keeper(
                     result.get("cleanup_extras", row["cleanup_extras"]), destination
                 )

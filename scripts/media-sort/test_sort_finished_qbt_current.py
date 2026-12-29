@@ -14,7 +14,7 @@ import tempfile
 import time
 import zlib
 from contextlib import redirect_stdout
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 SCRIPT = Path(__file__).with_name("sort_finished_qbt_current.py")
@@ -2260,7 +2260,29 @@ def test_pending_sibling_in_temp_keeps_existing_season():
                     assert "pending qB destination" in result["detail"], result
 
 
+def test_direct_episode_without_cleanup_does_not_expand_other_manifests():
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "Example S01E01.mkv"
+        source.write_bytes(b"episode")
+        info = dict(hash="a" * 40, name=source.name, progress=1, amount_left=0,
+                    save_path=tmp, content_path=str(source))
+        row = dict(MODULE.row_base(info, source), status="apply", action="move_remove_qbt",
+                   destination=str(source), destination_dir=tmp)
+        with patch.object(MODULE, "qbt_info_by_hash", return_value=info), \
+                patch.object(MODULE, "source_for", return_value=source), \
+                patch.object(MODULE, "qbt_has_hash", return_value=False), \
+                patch.object(MODULE, "current_qbt_paths", return_value=[]) as owners, \
+                patch.object(MODULE.time, "sleep"):
+            client = Mock(spec=MODULE.QbtClient)
+            result, = MODULE.apply_rows(client, [row])
+            assert result["result"] == "moved_and_qbt_removed", result
+            client.delete.assert_called_once_with(info["hash"], False)
+            assert owners.call_count == 0, owners.call_count
+            assert source.read_bytes() == b"episode"
+
+
 def main() -> None:
+    test_direct_episode_without_cleanup_does_not_expand_other_manifests()
     test_pending_sibling_in_temp_keeps_existing_season()
     release = "[FckDubs] Lockdown Zone: Level X ( Kankin Kuiki Level X ) - 02 - Reunion [1080p h264][DDP2.0]"
     keys = MODULE.title_keys(MODULE.display_title(release))
