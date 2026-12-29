@@ -799,6 +799,19 @@ class InventoryTest(unittest.TestCase):
                 row = inspect_season(folder, files, [], [], [], 0)
                 self.assertEqual((row["known"], row["missing"]), (total, gaps))
 
+    def test_single_episode_with_two_encodes_does_not_hide_edge_gaps(self):
+        for title, marker, episode, gaps in (
+            ("Bill's Included", "6-6", 6, [1, 2, 3, 4, 5]),
+            ("Hunting Alice Bell", "1", 1, [2, 3, 4, 5, 6]),
+        ):
+            with self.subTest(title=title):
+                folder = Path(f"{title} S01 2026 [{marker}of6Ew0]=check")
+                stem = title.replace("'", "").replace(" ", ".")
+                files = [folder / f"{stem}.S01E{episode:02}.{size}p.HEVC.x265-MeGusta[EZTVx.to].mkv"
+                         for size in (720, 1080)]
+                row = inspect_season(folder, files, [], [], [], 0)
+                self.assertEqual((row["known"], row["missing"], row["repeated"]), (6, gaps, [episode]))
+
     def test_south_africa_reunion_is_episode_ten(self):
         def inventory(marker):
             folder = Path(f"Love Is Blind: South Africa S01 2026 [{marker}]")

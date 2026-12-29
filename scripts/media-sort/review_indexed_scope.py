@@ -831,6 +831,8 @@ SEASON_TOTALS = {
     ("911didthekillercall", 2): 8,  # https://www.tvmaze.com/shows/86108/911-did-the-killer-call/episodeguide
     ("121212", 1): 8,  # https://images.apple.com/uk/tv-pr/originals/12-12-12/
     ("honey", 1): 6,  # https://www.comedy.co.uk/tv/honey-2026/episodes/1/6/
+    ("billsincluded", 1): 6,  # https://www.radiotimes.com/tv/comedy/bills-included-bbc-rob-brydon-newsupdate/
+    ("huntingalicebell", 1): 6,  # https://www.channel4.com/press/news/channel-4-announces-psychological-thriller-hunting-alice-bell-clapperboard-studios
     ("loveisblindsouthafrica", 1): 10,  # https://thetvdb.com/series/love-is-blind-south-africa/allseasons/official
     ("thegoldenlife", 1): 10,  # https://www.tvmaze.com/episodes/3838320/the-golden-life-1x10-tequila-for-world-peace
     ("beastgames", 1): 10,  # https://www.primevideo.com/detail/0TC47K49HUJK01R9FA42BAO22A
