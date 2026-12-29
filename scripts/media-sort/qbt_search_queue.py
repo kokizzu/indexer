@@ -50,6 +50,15 @@ def _magnet_info_hash(url: str) -> str:
 
 def search(client: Any, pattern: str, *, timeout: float = 120,
            sleep: Callable[[float], None] = time.sleep) -> tuple[int, list[dict[str, Any]]]:
+    job, rows, partial = search_snapshot(client, pattern, timeout=timeout, sleep=sleep)
+    if partial:
+        raise TimeoutError(f"qBittorrent search {job} exceeded {timeout:g}s")
+    return job, rows
+
+
+def search_snapshot(client: Any, pattern: str, *, timeout: float = 120,
+                    sleep: Callable[[float], None] = time.sleep) -> tuple[int, list[dict[str, Any]], bool]:
+    """Keep available matches for manual review if a slow plugin misses the deadline."""
     if not pattern.strip():
         raise ValueError("search pattern cannot be empty")
     plugins = client.json("/api/v2/search/plugins")
@@ -65,23 +74,35 @@ def search(client: Any, pattern: str, *, timeout: float = 120,
     job_id = int(job["id"])
     deadline = time.monotonic() + timeout
     try:
+        partial = False
         while time.monotonic() < deadline:
             statuses = client.json("/api/v2/search/status", {"id": job_id})
             status = next((row for row in statuses if int(row.get("id", -1)) == job_id), None)
             if status is None:
                 raise sorter.QbtError(f"qBittorrent search {job_id} disappeared")
             if status.get("status") == "Stopped":
-                response = client.json("/api/v2/search/results", {
-                    "id": job_id, "limit": 0, "offset": 0,
-                })
-                return job_id, rank_results(response.get("results", []), pattern)
+                break
             sleep(1)
-        raise TimeoutError(f"qBittorrent search {job_id} exceeded {timeout:g}s")
+        else:
+            partial = True
+        response = client.json("/api/v2/search/results", {
+            "id": job_id, "limit": 0, "offset": 0,
+        })
+        rows = rank_results(response.get("results", []), pattern)
+        if partial and not rows:
+            raise TimeoutError(f"qBittorrent search {job_id} exceeded {timeout:g}s without matches")
+        return job_id, rows, partial
     finally:
         client.request("POST", "/api/v2/search/delete", {"id": job_id})
 
 
+def plugin_error(name: str) -> bool:
+    return bool(re.search(r"\[error\]\s*:", name, re.IGNORECASE))
+
+
 def matches_search_title(name: str, pattern: str) -> bool:
+    if plugin_error(name):
+        return False
     cjk = re.findall(r"[\u3400-\u9fff]+", pattern)
     normalized_name = re.sub(r"[^\w]", "", name.casefold())
     if cjk:
@@ -323,13 +344,13 @@ def rank_results(rows: list[dict[str, Any]], pattern: str) -> list[dict[str, Any
     ))
 
 
-def save_search_plan(job_id: int, pattern: str, rows: list[dict[str, Any]]) -> Path:
+def save_search_plan(job_id: int, pattern: str, rows: list[dict[str, Any]], *, partial: bool = False) -> Path:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     path = STATE_DIR / f"{job_id}.json"
     fd, temporary = tempfile.mkstemp(prefix=f".{job_id}.", suffix=".tmp", dir=STATE_DIR)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump({"pattern": pattern, "results": rows}, stream, ensure_ascii=False)
+            json.dump({"pattern": pattern, "results": rows, "partial": partial}, stream, ensure_ascii=False)
         os.replace(temporary, path)
     except BaseException:
         try:
@@ -782,10 +803,11 @@ def main(argv: list[str]) -> int:
     if len(argv) >= 3 and argv[1] == "search":
         try:
             client = sorter.QbtClient()
-            job_id, rows = search(client, " ".join(argv[2:]))
-            path = save_search_plan(job_id, " ".join(argv[2:]), rows)
+            job_id, rows, partial = search_snapshot(client, " ".join(argv[2:]))
+            path = save_search_plan(job_id, " ".join(argv[2:]), rows, partial=partial)
             print(json.dumps({
                 "search_id": job_id,
+                "partial": partial,
                 "plan": str(path),
                 "results": [{
                     "index": i,

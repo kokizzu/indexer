@@ -52,7 +52,7 @@ def select(rows, queue, season, target, aliases, ranges):
         if not isinstance(row, dict) or not isinstance(row.get("fileName"), str):
             continue
         name = row["fileName"]
-        if UNSAFE.search(name) or episode(name, season, aliases, ranges) != target:
+        if search.plugin_error(name) or UNSAFE.search(name) or episode(name, season, aliases, ranges) != target:
             continue
         if not segment_matches(name, season, target, aliases):
             continue
@@ -258,7 +258,8 @@ def batch_preview(client, row, season, aliases, ranges, targets, resume=""):
     # English-release hint only. Still check actual subtitle tracks after download.
     group = "[SubsPlease] "
     group_hint = row["fileName"].startswith(group)
-    if (len(digest) != 40 or len(parse_qs(urlparse(url).query).get("xt", [])) != 1
+    if (search.plugin_error(row["fileName"]) or len(digest) != 40
+            or len(parse_qs(urlparse(url).query).get("xt", [])) != 1
             or int(row["nbSeeders"]) < 1 or not (group_hint or search.ENGLISH_MARKERS.search(row["fileName"]))
             or (resume and resume != digest) or (not resume and client.info(digest))):
         raise ValueError("Expected unowned seeded English batch")

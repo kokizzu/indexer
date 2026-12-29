@@ -126,6 +126,23 @@ def main():
     assert not MODULE.matches_search_title("Spider-Man Brand New Day", "白日梦我")
     assert client.calls[-1][1] == "/api/v2/search/delete"
 
+    # Plugin failures can look like 1 TiB releases with 100 seeders.
+    failure = {"fileName": "[Win the Mall][Error]: upstream is not response!",
+               "fileSize": 1 << 40, "nbSeeders": 100, "fileUrl": "https://example.invalid/error"}
+    assert not MODULE.matches_search_title(failure["fileName"], "Win the Mall")
+    assert MODULE.rank_results([failure], "Win the Mall") == []
+    assert MODULE.matches_search_title("Human Error S01E02", "Human Error")
+    delayed = FakeQbt()
+    job, partial, incomplete = MODULE.search_snapshot(delayed, "Drama", timeout=0)
+    assert job == 7 and incomplete and partial == rows
+    assert delayed.calls[-1][1] == "/api/v2/search/delete"
+    try:
+        MODULE.search_snapshot(delayed, "No matches", timeout=0)
+    except TimeoutError:
+        assert delayed.calls[-1][1] == "/api/v2/search/delete"
+    else:
+        raise AssertionError("timeout without matches must not imply a complete empty search")
+
     primary_root = Path("/media/kyz/sshflashtor/_hnime")
     old_root = Path("/media/kyz/sshhlashtor/_hnime")
     client.categories = {
