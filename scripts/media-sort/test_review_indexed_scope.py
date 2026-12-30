@@ -146,6 +146,29 @@ class FollowUpTest(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT reason FROM media_ops_followups WHERE lane='episode-coverage'")
                                  .fetchone(), (review.NESTED_REVIEW,))
 
+    def test_confirmed_seasons_offer_only_stale_gaps(self):
+        for title, folder, total, stale, recent in (
+            ("Beyond the Bar", "S01 2025 KOREAN [-3,5-12of12Ew0]=check", 12, 4, ()),
+            ("The Romanoffs", "S01 2018 [2-5,7of8Ew0]", 8, 1, (6, 8)),
+        ):
+            with self.subTest(title=title):
+                prefix = title.replace(" ", ".") + ".S01E"
+                files = [Path(f"{prefix}{n:02}.720p.WEB.mkv") for n in range(1, total + 1)
+                         if n not in (stale, *recent)]
+                queue = [dict(name=f"{prefix}{stale:02}.720p.WEB", added_on=1, last_activity=1,
+                              state="metaDL" if not recent else "stalledDL", progress=0,
+                              num_seeds=0, dlspeed=0, size=0, content_path="")]
+                queue.extend(dict(name=f"{prefix}{n:02}.2160p.WEB", state="stalledDL",
+                                  progress=.99, added_on=1, last_activity=999999)
+                             for n in recent)
+                offered = []
+                with patch.object(review.time, "time", return_value=1000000):
+                    review.episodes(f"{title} {folder}", files, lambda: queue,
+                                    on_gaps=lambda *args: offered.append(args[-1]))
+                self.assertEqual(offered, [{stale}])
+                self.assertEqual(review.season_identity(title, 1)[2], {total})
+                self.assertFalse(review.season_identity(title, 2)[2])
+
     def test_buried_hearts_recovery_excludes_active_owners(self):
         title = "Buried Hearts S01 2025 [-6,9,11-13,15-16of16Ew0]=check"
         gaps = {7, 8, 10, 14}

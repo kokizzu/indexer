@@ -252,8 +252,7 @@ def member_number(stem, season, aliases, ranges):
     if season == 1 and "welshshedar" in aliases:
         if stem in sorter.WELSH_SHEDAR_PAYLOADS:
             return sorter.WELSH_SHEDAR_PAYLOADS[stem]
-    if stem.startswith("[DeadFish] "):
-        stem = re.sub(r"(?<=\[720p\])\[AAC\]$", "", stem)
+    deadfish = stem.startswith("[DeadFish] ")
     stem = re.sub(r"^\[[^]]+\]\s*", "", stem)
     # A collision suffix identifies a copy, not an additional episode.
     stem = re.sub(r"(?i)(?<=\])\.dup-[0-9a-f]{12}$", "", stem)
@@ -321,6 +320,9 @@ def member_number(stem, season, aliases, ranges):
             return None
         mapped = sorter.global_anime_episode(stem) if season > 1 and ranges else None
         return mapped[3] if mapped and mapped[2] == season else int(ep)
+    # Preserve exact release tags for season-specific matchers above (e.g. 12-sai).
+    if deadfish:
+        stem = re.sub(r"(?<=\[720p\])\[AAC\]$", "", stem)
     plain = re.fullmatch(
         r"(?i)(.+?)\s+[-–—]\s+(\d{1,4})(?:\s*v\d+)?"
         r"(?:\s*(?:\[(?:[a-f0-9]{8}|MultiSub|Multiple Subtitles?|\d{3,4}p[^]]*)\]|\(\d{3,4}p\)))*"
@@ -859,6 +861,8 @@ SEASON_TOTALS = {
     ("aloveotherthanyours", 1): 14,  # https://www.tvmaze.com/shows/91451/a-love-other-than-yours
     ("thehusband2026", 1): 12,  # https://www.disneyplus.com/en-nz/explore/articles/the-husband
     ("gyeolhonuiwanseong", 1): 12,
+    ("beyondthebar", 1): 12,  # https://www.tvmaze.com/shows/85770/beyond-the-bar
+    ("theromanoffs", 1): 8,  # https://www.primevideo.com/detail/0RJN9699FIGNF1P89GVO34ABBO
     ("buriedhearts", 1): 16,  # https://programs.sbs.co.kr/drama/buriedhearts/vod/84567/22000592070
     ("finaltable", 1): 12,  # https://www.primevideo.com/detail/0N3OHMS8K24DKH0IKMV9A7BS5U
     ("lollastonelaughingphilippines", 2): 6,  # https://www.primevideo.com/detail/0KJBDA1XBBCGLLRSIOAISFT4Y7
