@@ -164,7 +164,7 @@ class FollowUpTest(unittest.TestCase):
                 (scope / f"Boots.S01E{ep:02}.mkv").touch()
 
             def streams(original, file):
-                return [{"forced": file.stem.endswith(("03", "04")), "title": "English"}]
+                return [{"forced": file.stem.endswith(("03", "04")), "title": "English"}], False
 
             with patch.object(review, "tracks", side_effect=streams):
                 plan = review.refresh_gap(db, scope, lane=lane)
@@ -838,6 +838,41 @@ class FollowUpTest(unittest.TestCase):
         self.assertEqual(review.episodes("Example S02 [4of_w0]", files)[0], "review")
         self.assertEqual(review.episodes("Example S02 [4Ew0]", [Path("Example.S02E01-04.mkv")])[0], "review")
 
+    def test_hardsub_receipt_requires_current_content_and_visual_confirmation(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
+            root = Path(tmp).resolve()
+            pins.return_value.__enter__.return_value.resolve.side_effect = lambda path: path
+            scope = root / "Show Specials [1Ew0]"
+            scope.mkdir()
+            video = scope / "Special.mp4"
+            video.write_bytes(b"test")
+            digest = "a" * 64
+            raw = review.json.dumps(dict(sha256=digest, size=4, decode_exit=0,
+                                        probe={"streams": [{"codec_type": "video"}]}))
+            with sqlite3.connect(root / "receipts.sqlite") as db:
+                review.gate.ensure_receipt_schema(db)
+                db.execute("INSERT INTO receipts VALUES (?,4,?)", (digest, raw))
+                db.execute("INSERT INTO file_receipt_identities VALUES (?,?,?,?,?,?,?)",
+                           (*review.gate.stat_identity(video, video.stat()), digest))
+            progress = root / "progress.sqlite"
+            with patch.object(review.gate, "ROOT", root), patch.object(review.subprocess, "run") as probe:
+                state, old = review.review(scope, "english-subtitles")
+                self.assertEqual(state, "review")
+                with sqlite3.connect(progress) as db:
+                    db.executescript((Path(__file__).resolve().parents[2] / "mediaops/schema.sql").read_text())
+                    db.execute("INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES "
+                               "(?,'english-subtitles','review',?,'old')", (str(scope), old))
+                with self.assertRaises(ValueError):
+                    review.record_english_hardsub(video, "b" * 64, 54)
+                review.record_english_hardsub(video, digest, 54)
+                plan = review.refresh_gap(progress, scope, lane="english-subtitles")
+                self.assertEqual(plan["state"], "completed")
+                self.assertIn("hardsub", plan["reason"])
+                probe.assert_not_called()
+                video.write_bytes(b"swap")
+                with patch.object(review, "tracks", return_value=([], False)), self.assertRaises(ValueError):
+                    review.refresh_gap(progress, scope, plan["token"], lane="english-subtitles")
+
     def test_exact_receipt_skips_probe(self):
         metadata = {"streams": [{"codec_type": "subtitle", "tags": {"language": "eng"}}]}
         with patch.object(review, "cached_probe", return_value=metadata), patch.object(review.subprocess, "run") as probe:
@@ -846,9 +881,9 @@ class FollowUpTest(unittest.TestCase):
 
     def test_signs_are_not_dialogue(self):
         files = [Path("Example.mkv")]
-        with patch.object(review, "tracks", return_value=[{"forced": False, "title": "Signs & Songs"}]):
+        with patch.object(review, "tracks", return_value=([{"forced": False, "title": "Signs & Songs"}], False)):
             self.assertEqual(review.subtitles(Path("/scope"), files)[0], "review")
-        with patch.object(review, "tracks", return_value=[{"forced": False, "title": "Full English"}]):
+        with patch.object(review, "tracks", return_value=([{"forced": False, "title": "Full English"}], False)):
             self.assertEqual(review.subtitles(Path("/scope"), files)[0], "completed")
 
     def test_standard_release_suffix_and_unknown_total(self):

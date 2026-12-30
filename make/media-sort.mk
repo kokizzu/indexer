@@ -610,7 +610,13 @@ media-episode-inventory-test:
 media-ops-followup:
 	MEDIA_OPS_URL="$(MEDIA_OPS_URL)" MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" python3 -B scripts/media-sort/episode_recovery.py followup
 
-# Refresh a stale gap or nested subtitle reason only; apply with the preview's MEDIA_REVIEW_TOKEN.
+# Only after visual confirmation of English dialogue at MEDIA_SAMPLE_PERCENT:
+# pass the inspected MEDIA_AUDIT_FILE and its verified MEDIA_REVIEW_SHA256.
+.PHONY: media-ops-record-english-hardsub
+media-ops-record-english-hardsub:
+	MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -B scripts/media-sort/review_indexed_scope.py record-english-hardsub
+
+# Refresh a stale gap or subtitle reason; apply with the preview's MEDIA_REVIEW_TOKEN.
 .PHONY: media-ops-gap-plan media-ops-gap-apply media-ops-subtitle-plan media-ops-subtitle-apply
 media-ops-gap-plan media-ops-gap-apply media-ops-subtitle-plan media-ops-subtitle-apply:
 	MEDIA_OPS_DB="$(MEDIA_OPS_DB)" MEDIA_OPS_URL="$(MEDIA_OPS_URL)" python3 -B scripts/media-sort/review_indexed_scope.py $(@:media-ops-%=%)

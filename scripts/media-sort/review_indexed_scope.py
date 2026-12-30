@@ -1142,17 +1142,50 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
     return "completed", "Local numbering covers recorded total; not a release-count verification"
 
 
+def bound_receipt(db, original, info):
+    hit = db.execute("""
+        SELECT i.sha256,r.result FROM file_receipt_identities i JOIN receipts r ON r.hash=i.sha256
+        WHERE i.path=? AND i.device=? AND i.inode=? AND i.size=? AND i.mtime_ns=? AND i.ctime_ns=?
+    """, gate.stat_identity(original, info)).fetchone()
+    if hit and gate.valid_cached_receipt(hit[1], hit[0], info.st_size):
+        return hit
+
+
+def record_english_hardsub(original, digest, percent):
+    """Record a visually reviewed English dialogue sample, never infer it from a release group."""
+    if not re.fullmatch("[a-f0-9]{64}", digest) or not 0 < percent < 100:
+        raise ValueError("Expected reviewed SHA256 and sample percentage")
+    database = gate.ROOT / "receipts.sqlite"
+    with PinnedPaths([original]) as pins, sqlite3.connect(database.absolute().as_uri() + "?mode=rw", uri=True) as db:
+        path = pins.resolve(original)
+        before = path.stat()
+        if not stat.S_ISREG(before.st_mode) or path.resolve(strict=True) != original:
+            raise ValueError("Expected exact file path")
+        db.execute("BEGIN IMMEDIATE")
+        hit = bound_receipt(db, original, before)
+        if not hit or hit[0] != digest:
+            raise ValueError("Review does not match a current playback receipt")
+        db.execute("""CREATE TABLE IF NOT EXISTS english_hardsubs (
+            sha256 TEXT PRIMARY KEY, sample_percent INTEGER NOT NULL, reviewed_at REAL NOT NULL)""")
+        db.execute("INSERT OR IGNORE INTO english_hardsubs VALUES (?,?,?)", (digest, percent, time.time()))
+        pins.recheck()
+        if gate.stat_identity(original, before) != gate.stat_identity(original, path.stat()):
+            raise ValueError("File changed during review")
+
+
 def cached_probe(original, info):
     database = gate.ROOT / "receipts.sqlite"
     if not database.is_file():
         return None
     with sqlite3.connect(database.absolute().as_uri() + "?mode=ro", uri=True) as db:
-        hit = db.execute("""
-            SELECT i.sha256,r.result FROM file_receipt_identities i JOIN receipts r ON r.hash=i.sha256
-            WHERE i.path=? AND i.device=? AND i.inode=? AND i.size=? AND i.mtime_ns=? AND i.ctime_ns=?
-        """, gate.stat_identity(original, info)).fetchone()
-    if hit and gate.valid_cached_receipt(hit[1], hit[0], info.st_size):
-        return json.loads(hit[1])["probe"]
+        hit = bound_receipt(db, original, info)
+        if hit:
+            metadata = json.loads(hit[1])["probe"]
+            metadata.pop("reviewed_english_hardsub", None)
+            if (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='english_hardsubs'").fetchone()
+                    and db.execute("SELECT 1 FROM english_hardsubs WHERE sha256=?", (hit[0],)).fetchone()):
+                metadata["reviewed_english_hardsub"] = True
+            return metadata
     return None
 
 
@@ -1174,8 +1207,9 @@ def probe_metadata(original, file):
 
 
 def tracks(original, file):
-    metadata, _ = probe_metadata(original, file)
-    return gate.subtitle_stream_summary(metadata)["english_subtitle_streams"]
+    metadata, cached = probe_metadata(original, file)
+    return (gate.subtitle_stream_summary(metadata)["english_subtitle_streams"],
+            cached and metadata.get("reviewed_english_hardsub") is True)
 
 
 def video_packet_end(file):
@@ -1266,14 +1300,20 @@ def edition_probe(original, *, video_timing=False, payloads=False):
 
 def subtitles(scope, files):
     uncertain = []
+    sampled = 0
     for file in files:
-        streams = tracks(scope / file.name, file)
+        streams, hardsub = tracks(scope / file.name, file)
+        if hardsub:
+            sampled += 1
+            continue
         if not any(not s["forced"] and not re.search(
                 r"(?i)\b(signs?|songs?|forced|commentary|lyrics|karaoke)\b", s["title"]) for s in streams):
             uncertain.append(file.name)
     if uncertain:
         sample = ", ".join(uncertain[:3])
         return "review", f"Check hardsubs, sidecars or dialogue ({len(uncertain)}/{len(files)}): {sample}"
+    if sampled:
+        return "completed", f"English hardsub samples verified on {sampled}/{len(files)}; embedded English on {len(files)-sampled}"
     return "completed", "Embedded English tracks detected on all videos"
 
 
@@ -1460,7 +1500,8 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
         if not row:
             raise ValueError("No eligible gap review")
         generation, old = row
-        if lane == "english-subtitles" and old != NESTED_REVIEW:
+        sample_review = lane == "english-subtitles" and old.startswith("Check hardsubs, sidecars or dialogue (")
+        if lane == "english-subtitles" and old != NESTED_REVIEW and not sample_review:
             raise ValueError("No stale nested subtitle review")
         # A failed search also becomes stale when qB owns all remaining gaps.
         recovery = re.fullmatch(
@@ -1468,7 +1509,7 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
             r"No safe fresh cached source for E\d+(?:,E\d+)*", old)
         ambiguous = old.startswith("Ambiguous title or numbering: ")
         overlap = re.fullmatch(r"Possible season overlap \(1\); verify editions: (/.+)", old)
-        if not (overlap or recovery or ambiguous or old in (NESTED_REVIEW, UNKNOWN_TOTAL, NO_SEASON)
+        if not (sample_review or overlap or recovery or ambiguous or old in (NESTED_REVIEW, UNKNOWN_TOTAL, NO_SEASON)
                 or old.startswith("Unqueued: ")):
             raise ValueError("No eligible gap review")
         with PinnedPaths([scope], write=token is not None) as pins:
@@ -1512,7 +1553,7 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
             elif old.startswith("Unqueued: ") and state == "completed":
                 eligible = reason.startswith(KNOWN_COVERAGE)
             if lane == "english-subtitles":
-                eligible = state == "completed" or (state == "review" and
+                eligible = state == "completed" or (not sample_review and state == "review" and
                                                      reason.startswith("Check hardsubs, sidecars or dialogue ("))
             elif old in (NESTED_REVIEW, UNKNOWN_TOTAL):
                 eligible = state == "completed" and reason.startswith(KNOWN_COVERAGE)
@@ -1556,6 +1597,9 @@ if __name__ == "__main__":
         print(json.dumps(refresh_gap(Path(os.environ["MEDIA_OPS_DB"]), Path(os.environ["MEDIA_REVIEW_SCOPE"]),
                                      os.environ["MEDIA_REVIEW_TOKEN"] if sys.argv[1].endswith("-apply") else None,
                                      lane=lane)))
+    elif sys.argv[1:] == ["record-english-hardsub"]:
+        record_english_hardsub(Path(os.environ["MEDIA_AUDIT_FILE"]), os.environ["MEDIA_REVIEW_SHA256"],
+                               int(os.environ["MEDIA_SAMPLE_PERCENT"]))
     elif sys.argv[1:] == ["edition-probe"]:
         print(json.dumps(edition_probe(Path(os.environ["MEDIA_AUDIT_FILE"]),
                                        video_timing=os.getenv("MEDIA_VIDEO_TIMING") == "1",
