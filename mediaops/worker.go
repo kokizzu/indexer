@@ -87,6 +87,86 @@ WHERE p.run_id=? AND i.state='pending' ORDER BY i.size_bytes,p.item_id`, run)
 	return ids, rows.Err()
 }
 
+// Retain the original queue key, including any priority, across folder renames.
+type IntegrityRename struct {
+	Before, After PlanItem
+}
+
+func (s *Store) FollowIntegrityRenames(changes []IntegrityRename) error {
+	if len(changes) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, change := range changes {
+		old, next := change.Before, change.After
+		if old.ID == "" || next.ID == "" || old.SizeBytes <= 0 || old.FileModifiedAt <= 0 ||
+			old.SizeBytes != next.SizeBytes || old.FileModifiedAt != next.FileModifiedAt ||
+			filepath.Base(old.SourcePath) != filepath.Base(next.SourcePath) ||
+			filepath.Dir(filepath.Dir(old.SourcePath)) != filepath.Dir(filepath.Dir(next.SourcePath)) {
+			return fmt.Errorf("invalid integrity rename")
+		}
+		var run, id string
+		err := tx.QueryRow(`SELECT i.run_id,i.item_id FROM media_ops_runs r
+CROSS JOIN media_ops_items i ON i.run_id=r.id
+WHERE r.task='full-video-decode' AND r.queue_name='integrity-check'
+AND r.status IN ('queued','running','interrupted') AND i.state='pending'
+AND i.item_id=COALESCE((SELECT item_id FROM media_ops_integrity_alias WHERE identity=? AND run_id=r.id),?)
+AND i.source_path=? AND i.size_bytes=? AND i.file_modified_at=?`, old.ID, old.ID, old.SourcePath, old.SizeBytes, old.FileModifiedAt).Scan(&run, &id)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var conflict bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM media_ops_runs r
+CROSS JOIN media_ops_items i ON i.run_id=r.id AND i.item_id=COALESCE(
+  (SELECT item_id FROM media_ops_integrity_alias WHERE identity=? AND run_id=r.id),?)
+WHERE (i.run_id<>? OR i.item_id<>?) AND (r.id=? OR
+(r.status IN ('queued','running','interrupted') AND i.state IN ('pending','running'))))`, next.ID, next.ID, run, id, run).Scan(&conflict); err != nil {
+			return err
+		}
+		if conflict {
+			return fmt.Errorf("destination integrity identity already claimed: %s", next.SourcePath)
+		}
+		if _, err := tx.Exec(`UPDATE media_ops_items SET source_path=? WHERE run_id=? AND item_id=? AND state='pending'`, next.SourcePath, run, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO media_ops_integrity_alias(run_id,item_id,identity) VALUES(?,?,?)
+ON CONFLICT(run_id,item_id) DO UPDATE SET identity=excluded.identity`, run, id, next.ID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// A volume worker may have loaded its list hours before a sibling rename.
+func (s *Store) ClaimIntegrityItem(run string, item PlanItem) (PlanItem, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return item, err
+	}
+	defer tx.Rollback()
+	now := time.Now().UTC().Format(timeLayout)
+	err = tx.QueryRow(`UPDATE media_ops_items SET state='running',error='',updated_at=?,
+active_started_at=CASE WHEN active_started_at='' THEN ? ELSE active_started_at END
+WHERE run_id=? AND item_id=? AND state='pending' AND size_bytes=? AND file_modified_at=?
+AND EXISTS(SELECT 1 FROM media_ops_runs WHERE id=? AND task='full-video-decode'
+AND queue_name='integrity-check' AND status IN ('queued','running'))
+RETURNING source_path`, now, now, run, item.ID, item.SizeBytes, item.FileModifiedAt, run).Scan(&item.SourcePath)
+	if err != nil {
+		return item, err
+	}
+	if _, err := tx.Exec("UPDATE media_ops_runs SET updated_at=? WHERE id=?", now, run); err != nil {
+		return item, err
+	}
+	return item, tx.Commit()
+}
+
 // ActiveItem uses the run/item primary key to avoid walking the library.
 func (s *Store) ActiveItem(id string) (bool, error) {
 	var active bool
@@ -94,6 +174,18 @@ func (s *Store) ActiveItem(id string) (bool, error) {
 SELECT 1 FROM media_ops_runs r WHERE r.status IN ('queued','running','interrupted')
 AND EXISTS (SELECT 1 FROM media_ops_items i WHERE i.run_id=r.id
 AND i.item_id=? AND i.state IN ('pending','running')))`, id).Scan(&active)
+	if err != nil || active {
+		return active, err
+	}
+	// AttachWorker may be reading an older service database before deployment.
+	var aliases bool
+	if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='media_ops_integrity_alias')").Scan(&aliases); err != nil || !aliases {
+		return false, err
+	}
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM media_ops_integrity_alias a
+CROSS JOIN media_ops_items i ON i.run_id=a.run_id AND i.item_id=a.item_id
+JOIN media_ops_runs r ON r.id=a.run_id WHERE a.identity=? AND i.state IN ('pending','running')
+AND r.status IN ('queued','running','interrupted'))`, id).Scan(&active)
 	return active, err
 }
 

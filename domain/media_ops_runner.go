@@ -589,8 +589,8 @@ func (d *Domain) runMediaOpsIntegrityGroup(
 			log.Printf("media-ops integrity %s: using ordinary order on %s: %v", runID, device, err)
 			warned = true
 		}
-		item := next(priority)
-		if err := store.UpdateItem(runID, item.ID, "running", "", ""); err != nil {
+		item, err := store.ClaimIntegrityItem(runID, next(priority))
+		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s: could not persist running state: %v", item.Title, err))
 			continue
 		}

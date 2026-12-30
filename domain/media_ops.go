@@ -120,6 +120,23 @@ func (d *Domain) mediaOpsStore() (*mediaops.Store, error) {
 	return store, nil
 }
 
+func followIntegrityRename(store *mediaops.Store, src, dst string, rows []model.FileEntry) error {
+	if filepath.Dir(src) != filepath.Dir(dst) || src == dst {
+		return nil
+	}
+	var changes []mediaops.IntegrityRename
+	for _, row := range rows {
+		if row.IsDir != 0 || row.Size <= 0 || row.ModifiedAt.UnixMilli() <= 0 || filepath.Dir(row.Path) != dst {
+			continue
+		}
+		makeItem := func(path string) mediaops.PlanItem {
+			return mediaops.PlanItem{ID: mediaIntegrityItemID(path, row.Size, row.ModifiedAt.UnixMilli()), SourcePath: path, SizeBytes: row.Size, FileModifiedAt: row.ModifiedAt.UnixMilli()}
+		}
+		changes = append(changes, mediaops.IntegrityRename{Before: makeItem(filepath.Join(src, filepath.Base(row.Path))), After: makeItem(row.Path)})
+	}
+	return store.FollowIntegrityRenames(changes)
+}
+
 // The filesystem and index have already committed. Surface a reconciliation
 // failure in manage history without inviting a second filesystem move.
 func (d *Domain) relocateManageFollowUps(task *ManageTask) {
@@ -127,6 +144,15 @@ func (d *Domain) relocateManageFollowUps(task *ManageTask) {
 		return
 	}
 	store, err := d.mediaOpsStore()
+	if err == nil && task.Action == "rename" && d.Store != nil && d.Cfg.ClickHouseURL != "" && filepath.Dir(task.SrcPath) == filepath.Dir(task.DstPath) {
+		rows, lookupErr := d.Store.LoadEntriesUnder(task.DstPath)
+		if lookupErr == nil {
+			lookupErr = followIntegrityRename(store, task.SrcPath, task.DstPath, rows)
+		}
+		if lookupErr != nil {
+			task.Message += "; integrity reconciliation needed: " + lookupErr.Error()
+		}
+	}
 	if err == nil {
 		err = store.RelocateFollowUps(task.SrcPath, task.DstPath)
 	}

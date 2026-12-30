@@ -17,6 +17,71 @@ import (
 	"indexer/model"
 )
 
+func TestIntegrityPendingFolderRename(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ops.sqlite")
+	s, err := mediaops.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	run := mediaops.Run{ID: "run", Task: mediaOpsIntegrityTask, QueueName: mediaOpsIntegrityQueue}
+	src := "/tv/Show S01 [2of_w0]"
+	dst := "/tv/Show S01 [3of_w0]"
+	var items []mediaops.PlanItem
+	var rows []model.FileEntry
+	for _, name := range []string{"/pending.mkv", "/running.mkv", "/verified.mkv", "/changed.mkv"} {
+		items = append(items, mediaops.PlanItem{ID: mediaIntegrityItemID(src+name, 100, 123), State: "pending", SourcePath: src + name, SizeBytes: 100, FileModifiedAt: 123})
+		rows = append(rows, model.FileEntry{Path: dst + name, Size: 100, ModifiedAt: time.UnixMilli(123)})
+	}
+	rows[3].Size++
+	collision := "/tv/other/pending.mkv"
+	items = append(items, mediaops.PlanItem{ID: mediaIntegrityItemID(collision, 100, 123), State: "pending", SourcePath: collision, SizeBytes: 100, FileModifiedAt: 123})
+	if _, ok, err := s.EnqueueRunWithItemsUnique(run, items); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	for i, state := range []string{"running", "verified"} {
+		if err := s.UpdateItem(run.ID, items[i+1].ID, state, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.PrioritizeIntegrity(run.ID, []string{items[0].ID}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := followIntegrityRename(s, src, dst, rows); err != nil {
+		t.Fatal(err)
+	}
+	worker, err := mediaops.AttachWorker(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.Close()
+	for i, row := range rows {
+		if active, err := worker.ActiveItem(mediaIntegrityItemID(row.Path, 100, 123)); err != nil || active != (i == 0) {
+			t.Fatalf("item %d active=%v err=%v", i, active, err)
+		}
+	}
+	ids, err := s.IntegrityPriorities(run.ID)
+	if err != nil || len(ids) != 1 || ids[0] != items[0].ID {
+		t.Fatal(ids, err)
+	}
+	row := rows[0]
+	row.Path = collision
+	if err := followIntegrityRename(s, dst, filepath.Dir(collision), []model.FileEntry{row}); err == nil {
+		t.Fatal("accepted occupied destination")
+	}
+	row.Path = "/tv/Show S01 [4of_w0]/pending.mkv"
+	if err := followIntegrityRename(s, dst, filepath.Dir(row.Path), []model.FileEntry{row}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ClaimIntegrityItem(run.ID, items[0])
+	if err != nil || got.SourcePath != row.Path {
+		t.Fatal(got, err)
+	}
+	if _, err := s.ClaimIntegrityItem(run.ID, items[0]); err == nil {
+		t.Fatal("reclaimed running item")
+	}
+}
+
 func TestIntegrityPriorityBetweenFiles(t *testing.T) {
 	store, err := mediaops.Open(filepath.Join(t.TempDir(), "ops.sqlite"))
 	if err != nil {
