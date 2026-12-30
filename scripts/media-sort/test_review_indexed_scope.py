@@ -216,6 +216,22 @@ class FollowUpTest(unittest.TestCase):
                 review.refresh_gap(db, scope, plan["token"], lane=lane)
                 with self.assertRaises(ValueError):
                     review.refresh_gap(db, scope, plan["token"], lane=lane)
+                (scope / "Boots.S01E09.mkv").touch()
+                grown = review.refresh_gap(db, scope, lane=lane)
+                self.assertEqual(grown["outcome"], "changed")
+                self.assertIn("(2/9):", grown["reason"])
+                self.assertEqual(grown["state"], "review")
+                (scope / "Boots.S01E10.mkv").touch()
+                with self.assertRaises(ValueError):
+                    review.refresh_gap(db, scope, grown["token"], lane=lane)
+                current = review.refresh_gap(db, scope, lane=lane)
+                review.refresh_gap(db, scope, current["token"], lane=lane)
+                self.assertEqual(review.refresh_gap(db, scope, lane=lane)["outcome"], "unchanged")
+                (scope / "Boots.S01E10.mkv").unlink()
+                self.assertEqual(review.refresh_gap(db, scope, lane=lane)["outcome"], "held")
+                (scope / "Boots.S01E03.mkv").unlink()
+                (scope / "Boots.S01E04.mkv").unlink()
+                self.assertEqual(review.refresh_gap(db, scope, lane=lane)["outcome"], "held")
             with sqlite3.connect(db) as conn:
                 self.assertEqual(conn.execute("SELECT reason FROM media_ops_followups WHERE lane='episode-coverage'")
                                  .fetchone(), (review.NESTED_REVIEW,))

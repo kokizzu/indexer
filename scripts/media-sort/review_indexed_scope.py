@@ -1407,7 +1407,7 @@ def flattened_extras(wrapper, stems, device):
 
 
 def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None, peer_episodes=(),
-           on_existing_gap=None):
+           on_existing_gap=None, minimum_videos=0):
     # A subtitle receipt applies only to the selected leaf, never its parent season.
     batch = lane == "english-subtitles" and re.search(
         r"\[\d+Ew(?:\d+|X|E)\]", scope.parent.name)
@@ -1457,6 +1457,8 @@ def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None,
                               on_gaps=on_gaps, duplicate_peer=duplicate_peer, peer_episodes=peer_episodes,
                               on_existing_gap=on_existing_gap)
         elif lane == "english-subtitles":
+            if len(files) < minimum_videos:
+                return "review", "Fewer videos than previous subtitle review; check scope"
             result = subtitles(scope, files)
             # Adding a nested video does not change the season directory's mtime.
             if screens is not None and not image_only_screens(screens, before.st_dev):
@@ -1541,7 +1543,8 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage", stories
         if not row:
             raise ValueError("No eligible gap review")
         generation, old = row
-        sample_review = lane == "english-subtitles" and old.startswith("Check hardsubs, sidecars or dialogue (")
+        sample = re.compile(r"Check hardsubs, sidecars or dialogue \(\d+/(\d+)\): ")
+        sample_review = lane == "english-subtitles" and sample.match(old)
         if lane == "english-subtitles" and old != NESTED_REVIEW and not sample_review:
             raise ValueError("No stale nested subtitle review")
         # A failed search also becomes stale when qB owns all remaining gaps.
@@ -1564,6 +1567,8 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage", stories
                         raise ValueError("Overlapping seasons not resolved")
                     return dict(scope=str(scope), state="review", reason=old, outcome="held")
                 state, reason = review(scope, lane, duplicate_peer=peer)
+            elif sample_review:
+                state, reason = review(scope, lane, minimum_videos=int(sample_review[1]))
             else:
                 state, reason = review(scope, lane)
             plan = dict(scope=str(scope), generation=generation, previous=old, reason=reason, state=state)
@@ -1605,8 +1610,7 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage", stories
             elif old.startswith("Unqueued: ") and state == "completed":
                 eligible = reason.startswith(KNOWN_COVERAGE)
             if lane == "english-subtitles":
-                eligible = state == "completed" or (not sample_review and state == "review" and
-                                                     reason.startswith("Check hardsubs, sidecars or dialogue ("))
+                eligible = state == "completed" or (state == "review" and sample.match(reason) is not None)
             elif old in (NESTED_REVIEW, UNKNOWN_TOTAL):
                 eligible = state == "completed" and reason.startswith(KNOWN_COVERAGE)
                 if old == UNKNOWN_TOTAL and state == "review" and reason.startswith("Unqueued: "):
