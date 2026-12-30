@@ -1933,6 +1933,23 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
     lower = name.lower()
     parsed = parse_season_episode(name)
 
+    if lower == "ko seiki beast sanjuushi (ko century beast warriors) (k.o. beast)":
+        if client is None or source.parent != ANIME_STAGING / "KO Seiki Beast Sanjuushi":
+            return None
+        # The combined OVA release uses continuous numbering from 01 to 07.
+        episodes = []
+        for member in qbt_video_entries(client, info):
+            match = re.fullmatch(r"KO Seiki Beast Sanjuushi/KO_Century_Beast_0([1-7])(?:\[[^/\]]+\])+\.mkv",
+                                 member["name"])
+            if not match:
+                return None
+            episodes.append(int(match[1]))
+        if sorted(episodes) != list(range(1, 8)):
+            return None
+        aliases = ("K.O. Beast", "KO Seiki Beast Sanjuushi", "KO Century Beast Warriors", "KO Century Beast")
+        return Rule("ko_beast_ova", "anime_batch", ANIME_STAGING, ", ".join(aliases[:3]) + " OVA",
+                    aliases, 1, 7, year=1992, total=7, episodes=tuple(sorted(episodes)))
+
     if parsed and lower.startswith("miraculous"):
         title = "Miraculous Tales of Ladybug and Cat Noir"
         aliases = (title, "Miraculous Tales of Ladybug Cat Noir")
@@ -4534,6 +4551,7 @@ def destination_for(
                 "the_girl_who_leapt_through_space_s01",
                 "robot_girls_z_plus_s01",
                 "wataten_s01",
+                "ko_beast_ova",
             } and rule.year is not None
             else ""
         )

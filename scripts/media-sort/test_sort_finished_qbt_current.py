@@ -2851,7 +2851,28 @@ def test_inspect_hash_shows_partial_members():
         assert [(f["progress"], f["availability"]) for f in files] == [(1, 2), (0.998, 0), (None, None)]
 
 
+def test_ko_beast_exact_ova():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        info = {"name": "KO Seiki Beast Sanjuushi (KO Century Beast Warriors) (K.O. Beast)"}
+        members = [{"name": f"KO Seiki Beast Sanjuushi/KO_Century_Beast_{n:02d}[10bit][SSP-Corp].mkv"}
+                   for n in range(1, 8)]
+        source = root / members[1]["name"]
+        with patch.object(MODULE, "ANIME_STAGING", root), patch.object(MODULE, "ANIME_FINAL", root / "final"), \
+                patch.object(MODULE, "matching_dirs", return_value=[]), \
+                patch.object(MODULE, "qbt_video_entries", return_value=members) as files:
+            rule = MODULE.rule_for(object(), info, source)
+            assert rule and rule.episodes == tuple(range(1, 8)), rule
+            assert MODULE.destination_for(rule, source)[0] == root / "final" / (
+                "K.O. Beast, KO Seiki Beast Sanjuushi, KO Century Beast Warriors OVA S01 1992 [7Ew0]"
+            )
+            for bad in (members[:-1], members[:-1] + members[:1], members + [{"name": "Other.mkv"}]):
+                files.return_value = bad
+                assert MODULE.rule_for(object(), info, source) is None
+
+
 def main() -> None:
+    test_ko_beast_exact_ova()
     test_batch_keeper_digest_reuses_exact_receipt_only()
     test_romelia_first_cour_batches_share_staging_target()
     test_title_named_batch_is_not_its_own_keeper()
