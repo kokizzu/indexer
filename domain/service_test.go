@@ -144,6 +144,7 @@ func TestDoMoveUpdatesClickHousePathsAndRootKind(t *testing.T) {
 	var queries []string
 	failInsertOnce := false
 	failDeleteOnce := false
+	failStatsOnce := false
 	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -152,6 +153,17 @@ func TestDoMoveUpdatesClickHousePathsAndRootKind(t *testing.T) {
 			return
 		}
 		queries = append(queries, string(query))
+		if failStatsOnce && strings.HasPrefix(string(query), "ALTER TABLE entries UPDATE subtree_size") {
+			failStatsOnce = false
+			http.Error(w, "stats failed", http.StatusInternalServerError)
+			return
+		}
+		if strings.HasPrefix(string(query), "SELECT ancestor,") {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ancestor": destination, "subtreeSize": 7, "subtreeFiles": 1, "subtreeDirs": 0,
+			})
+			return
+		}
 		if failInsertOnce && strings.HasPrefix(string(query), "INSERT INTO entries") {
 			failInsertOnce = false
 			http.Error(w, "insert failed", http.StatusInternalServerError)
@@ -215,8 +227,17 @@ func TestDoMoveUpdatesClickHousePathsAndRootKind(t *testing.T) {
 	if _, err := os.Stat(source); !os.IsNotExist(err) {
 		t.Fatalf("source folder remains after move: err=%v", err)
 	}
-	if len(queries) != 2 {
-		t.Fatalf("expected insert and delete path updates, got %d requests: %#v", len(queries), queries)
+	if len(queries) != 4 {
+		t.Fatalf("expected path updates and directory stats refresh, got %d requests", len(queries))
+	}
+	for _, path := range []string{sourceRoot, destinationRoot, destination} {
+		if !strings.Contains(queries[2], "'"+path+"'") {
+			t.Fatalf("missing stats for %s: %s", path, queries[2])
+		}
+	}
+	if !strings.Contains(queries[3], "subtree_files = multiIf(path = '"+destination+"', 1,") ||
+		!strings.Contains(queries[3], "subtree_size = multiIf(path = '"+destination+"', 7,") {
+		t.Fatalf("moved folder retained stale stats: %s", queries[3])
 	}
 	for _, expected := range []string{"INSERT INTO entries", destination, destinationRoot, "'sorted'"} {
 		if !strings.Contains(queries[0], expected) {
@@ -228,6 +249,7 @@ func TestDoMoveUpdatesClickHousePathsAndRootKind(t *testing.T) {
 			t.Fatalf("source index cleanup missing %q: %s", expected, queries[1])
 		}
 	}
+	queries = nil
 	failDeleteOnce = true
 	if err := dom.executeManageTask(&ManageTask{Action: "move", SrcPath: destination, DstDir: sourceRoot, DstPath: source}); err == nil {
 		t.Fatal("expected a ClickHouse delete failure during the reverse move")
@@ -238,12 +260,12 @@ func TestDoMoveUpdatesClickHousePathsAndRootKind(t *testing.T) {
 	if _, err := os.Stat(source); !os.IsNotExist(err) {
 		t.Fatalf("failed partial index update left a folder at the unindexed destination: err=%v", err)
 	}
-	if len(queries) != 6 {
+	if len(queries) != 4 {
 		t.Fatalf("expected failed update and compensating insert/delete, got %d requests: %#v", len(queries), queries)
 	}
-	if !strings.HasPrefix(queries[4], "INSERT INTO entries") || !strings.Contains(queries[4], destination) ||
-		!strings.HasPrefix(queries[5], "ALTER TABLE entries DELETE WHERE") || !strings.Contains(queries[5], source) {
-		t.Fatalf("expected compensating index move back to the original path, got %#v", queries[4:])
+	if !strings.HasPrefix(queries[2], "INSERT INTO entries") || !strings.Contains(queries[2], destination) ||
+		!strings.HasPrefix(queries[3], "ALTER TABLE entries DELETE WHERE") || !strings.Contains(queries[3], source) {
+		t.Fatalf("expected compensating index move back to the original path, got %#v", queries[2:])
 	}
 
 	failInsertOnce = true
@@ -256,8 +278,18 @@ func TestDoMoveUpdatesClickHousePathsAndRootKind(t *testing.T) {
 	if _, err := os.Stat(source); !os.IsNotExist(err) {
 		t.Fatalf("failed index insert left a folder at the unindexed destination: err=%v", err)
 	}
-	if len(queries) != 9 {
+	if len(queries) != 7 {
 		t.Fatalf("expected failed insert and compensating index move, got %d requests: %#v", len(queries), queries)
+	}
+	failStatsOnce = true
+	if err := dom.doMove(destination, sourceRoot, source); err == nil || failStatsOnce {
+		t.Fatal("expected a failed stats update during the reverse move")
+	}
+	if _, err := os.Stat(filepath.Join(destination, "Show S01E01.mkv")); err != nil {
+		t.Fatalf("stats failure did not restore the moved file: %v", err)
+	}
+	if _, err := os.Stat(source); !os.IsNotExist(err) {
+		t.Fatalf("stats failure left an unexpected second path: %v", err)
 	}
 	checkScope(destination)
 	renamed := filepath.Join(destinationRoot, "Show S01 2025 [12Ew0]")

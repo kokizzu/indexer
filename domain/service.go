@@ -860,12 +860,16 @@ func (d *Domain) doMove(srcPath, dstDir, dstPath string) error {
 		}
 	}
 	if updateIndex {
-		if err := d.Store.RenameEntriesMany([]model.PathMove{{
+		err := d.Store.RenameEntriesMany([]model.PathMove{{
 			SourcePath:          srcPath,
 			DestinationPath:     dstPath,
 			DestinationRoot:     destinationRoot.Path,
 			DestinationRootKind: destinationRoot.Kind,
-		}}); err != nil {
+		}})
+		if err == nil {
+			err = d.Store.RefreshMoveStats(srcPath, dstPath)
+		}
+		if err != nil {
 			indexRollbackErr := d.Store.RenameEntriesMany([]model.PathMove{{
 				SourcePath:          dstPath,
 				DestinationPath:     srcPath,

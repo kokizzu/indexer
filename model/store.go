@@ -227,7 +227,22 @@ func (s *Store) ReplaceSubtree(path string, entries []FileEntry) error {
 }
 
 func (s *Store) RefreshDirectoryStats(paths []string) error {
+	return s.refreshDirectoryStats(paths, nil)
+}
+
+// RefreshMoveStats repairs the moved directory itself as well as both parent
+// chains. For a file destination the directory-only UPDATE ignores that row.
+func (s *Store) RefreshMoveStats(source, destination string) error {
+	return s.refreshDirectoryStats([]string{source, destination}, []string{destination})
+}
+
+func (s *Store) refreshDirectoryStats(paths, directories []string) error {
 	ancestors := make(map[string]struct{})
+	for _, dir := range directories {
+		if filepath.IsAbs(dir) && filepath.Clean(dir) != string(filepath.Separator) {
+			ancestors[filepath.Clean(dir)] = struct{}{}
+		}
+	}
 	for _, path := range paths {
 		path = filepath.Clean(strings.TrimSpace(path))
 		if !filepath.IsAbs(path) || path == string(filepath.Separator) || path == "." {
