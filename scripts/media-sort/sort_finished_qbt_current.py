@@ -1355,8 +1355,26 @@ def reviewed_specials_wrapper(members: list[dict[str, Any]], target: Path) -> bo
             and all(m["name"] == str(Path(m["source"]).relative_to(root.parent)) for m in members))
 
 
+def batch_with_cover(client: QbtClient, info: dict[str, Any], videos: list[dict[str, Any]],
+                     target: Path) -> list[dict[str, Any]]:
+    """Include the selected cover in move receipts, never episode counts or decode jobs."""
+    if not videos:
+        return videos
+    wrapper = Path(videos[0]["source"]).parent
+    cover = wrapper / "folder.jpg"
+    if wrapper.is_symlink() or cover.is_symlink() or not cover.is_file():
+        return videos
+    name = f"{wrapper.name}/folder.jpg"
+    matches = [entry for entry in client.files(info["hash"]) if entry.get("name") == name]
+    size = cover.stat().st_size
+    if (len(matches) != 1 or matches[0].get("priority", 0) <= 0
+            or matches[0].get("progress") != 1 or not size or matches[0].get("size") != size):
+        return videos
+    return [*videos, dict(name=name, source=str(cover), destination=str(target / name), size=size)]
+
+
 def plain_batch_wrapper(members: list[dict[str, Any]], target: Path) -> bool:
-    """One release folder, only selected regular videos, into a new season."""
+    """One release folder, only selected regular members, into a new season."""
     if not members or target.exists() or target.is_symlink():
         return False
     sources = {Path(item["source"]) for item in members}
@@ -5607,13 +5625,14 @@ def build_plan(
                     if path is not None and path.is_dir()
                 ]
                 append_directory_auxiliary_cleanup(row, auxiliary_dirs)
-                if (episode_batch and rule.kind == "anime_batch" and not auxiliary_dirs
-                        and plain_batch_wrapper(manifest, destination_dir)):
-                    for member in manifest:
+                flat_members = (batch_with_cover(client, info, manifest, destination_dir)
+                                if episode_batch and rule.kind == "anime_batch" and not auxiliary_dirs else [])
+                if plain_batch_wrapper(flat_members, destination_dir):
+                    for member in flat_members:
                         member["flat_destination"] = str(destination_dir / Path(member["name"]).name)
                     row["destination"] = str(destination_dir / source.name)
-                    row["batch_members"] = json.dumps(manifest, separators=(",", ":"))
-                    row["reason"] = "qB batch move, detach and flatten the reviewed video-only wrapper"
+                    row["batch_members"] = json.dumps(flat_members, separators=(",", ":"))
+                    row["reason"] = "qB batch move, detach and flatten the reviewed release folder"
             if rule.kind in {
                 "anime_movie_existing", "western_movie_existing", "eastern_movie_existing",
             }:
@@ -6474,6 +6493,9 @@ def apply_qbt_batch_move(
     if not planned:
         raise ValueError("qB batch member manifest is empty")
     current = qbt_batch_manifest(client, info, destination_dir)
+    with_cover = any("flat_destination" in m and Path(m["name"]).name == "folder.jpg" for m in planned)
+    if with_cover:
+        current = batch_with_cover(client, info, current, destination_dir)
     expected = [
         {key: member[key] for key in ("name", "source", "destination", "size")}
         for member in planned
@@ -6529,6 +6551,8 @@ def apply_qbt_batch_move(
             break
         try:
             observed = qbt_batch_manifest(client, latest, destination_dir)
+            if with_cover:
+                observed = batch_with_cover(client, latest, observed, destination_dir)
         except (OSError, QbtError, ValueError):
             observed = []
         if len(observed) == len(planned) and all(
@@ -7559,7 +7583,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                     raise OSError("planned batch alias directories were not emptied after duplicate removal")
                 result["result"] = "moved_and_qbt_removed"
                 result["detail"] = (
-                    f"qB native batch move path/size-verified for {len(member_receipts)} videos; "
+                    f"qB native batch move path/size-verified for {len(member_receipts)} members; "
                     "qB's completed-torrent piece verification is trusted; "
                     "full decode is reserved for actual episode collisions; "
                     f"removed {len(deleted_extras)} hash-frozen duplicate(s) and empty alias directories"

@@ -4713,6 +4713,29 @@ def main() -> None:
         assert not MODULE.plain_batch_wrapper(manifest, target)
         extra.unlink()
         assert MODULE.plain_batch_wrapper(manifest, target)
+        cover = content / "folder.jpg"
+        cover.write_bytes(b"art")
+        info = {"hash": "occultic-batch", "save_path": str(save), "content_path": str(content)}
+
+        def covered():
+            return MODULE.batch_with_cover(OcculticManifestQbt(), info, manifest, target)
+
+        assert not MODULE.plain_batch_wrapper(covered(), target)
+        entries.append({"name": "Occultic;Nine/folder.jpg", "size": 3, "priority": 1, "progress": 1})
+        assert MODULE.plain_batch_wrapper(covered(), target)
+        assert covered()[-1] == dict(name="Occultic;Nine/folder.jpg", source=str(cover),
+                                    destination=str(target / "Occultic;Nine/folder.jpg"), size=3)
+        assert len(manifest) == 12
+        for field, value in (("priority", 0), ("progress", 0.5), ("size", 4)):
+            original = entries[-1][field]
+            entries[-1][field] = value
+            assert not MODULE.plain_batch_wrapper(covered(), target)
+            entries[-1][field] = original
+        cover.unlink()
+        cover.symlink_to(content / Path(manifest[0]["name"]).name)
+        assert not MODULE.plain_batch_wrapper(covered(), target)
+        cover.unlink()
+        entries.pop()
         release = "Ladies versus Butlers! [Season 1 + Specials + Extras] [Uncensored] [Dual Audio-EngSubs]"
         specials = save / release / "Specials"
         specials.mkdir(parents=True)
