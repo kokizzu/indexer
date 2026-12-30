@@ -27,6 +27,27 @@ SPEC.loader.exec_module(MODULE)
 
 
 def main() -> None:
+    # Upgrade a populated legacy database without changing same-size candidates.
+    with contextlib.closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE receipts(hash TEXT PRIMARY KEY,size INTEGER,result TEXT)")
+        db.executemany("INSERT INTO receipts VALUES(?,?,?)",
+                       ((str(i), i // 2, "x" * 512) for i in range(30000)))
+        query = "SELECT size,result FROM receipts WHERE size=?"
+
+        def sample():
+            started = time.perf_counter()
+            rows = [db.execute(query, (size,)).fetchall() for size in range(14990, 15010)]
+            return rows, time.perf_counter() - started
+
+        before, baseline = sample()
+        MODULE.ensure_receipt_schema(db)
+        MODULE.ensure_receipt_schema(db)
+        after, indexed = sample()
+        assert before == after and len(after[0]) == 2 and not after[-1]
+        plan = db.execute("EXPLAIN QUERY PLAN " + query, (14990,)).fetchone()[3]
+        print(f"20 receipt lookups: legacy={baseline:.6f}s upgraded={indexed:.6f}s {plan}")
+        assert "SEARCH receipts" in plan, plan
+
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         first = root / "Series S01E03.mkv"

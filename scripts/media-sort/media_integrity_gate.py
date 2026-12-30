@@ -73,6 +73,8 @@ def decode_work_key(path, stat_result):
 
 def ensure_receipt_schema(connection):
     connection.execute('CREATE TABLE IF NOT EXISTS receipts(hash TEXT PRIMARY KEY,size INTEGER,result TEXT)')
+    # Identity misses fall back to size before checking path, mtime and profile.
+    connection.execute('CREATE INDEX IF NOT EXISTS receipts_by_size ON receipts(size)')
     connection.execute('''CREATE TABLE IF NOT EXISTS file_receipt_identities (
         path TEXT NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL,
         size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL,
