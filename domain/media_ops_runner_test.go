@@ -17,6 +17,72 @@ import (
 	"indexer/model"
 )
 
+func TestIntegrityPendingFolderExtras(t *testing.T) {
+	const dir = "/disk/_as/Show"
+	rows := []model.FileEntry{
+		{Path: dir, IsDir: 1},
+		{Path: dir + "/Show.mkv", Fingerprint: "abc", Size: 123},
+		{Path: dir + "/Extras", IsDir: 1},
+		{Path: dir + "/Extras/Show.mkv", Fingerprint: "xyz", Size: 123},
+	}
+	if err := checkRenamedVideos(dir, dir, rows, rows); err == nil {
+		t.Fatal("flat review accepted nested inventory")
+	}
+	files := directIntegrityEntries(dir, rows)
+	if len(files) != 2 || files[1].Path != dir+"/Show.mkv" {
+		t.Fatal(files)
+	}
+	if err := checkRenamedVideos(dir, dir, files, files); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIntegrityPendingFolderHistory(t *testing.T) {
+	s, err := mediaops.Open(filepath.Join(t.TempDir(), "ops.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	run := mediaops.Run{ID: "run", Task: mediaOpsIntegrityTask, QueueName: mediaOpsIntegrityQueue}
+	chain := []string{"/disk/_ws2sort/Show [2of_w0]", "/disk/_ws2sort/Show [2Ew0]", "/disk/_ws/Show [2Ew0]"}
+	file := "/Show S01E01.mkv"
+	path := chain[0] + file
+	item := mediaops.PlanItem{ID: mediaIntegrityItemID(path, 7, 123), SourcePath: path, SizeBytes: 7, FileModifiedAt: 123, State: "pending"}
+	if _, ok, err := s.EnqueueRunWithItemsUnique(run, []mediaops.PlanItem{item}); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	row := model.FileEntry{Path: chain[2] + file, Size: 7, ModifiedAt: time.UnixMilli(123)}
+	repair := func(apply bool) error {
+		return repairIntegrityPaths(s, run.ID, []string{item.ID}, chain, []model.FileEntry{row}, apply)
+	}
+	if err := repair(false); err != nil {
+		t.Fatal(err)
+	}
+	row.Size++
+	if err := repair(true); err == nil {
+		t.Fatal("accepted changed file")
+	}
+	row.Size--
+	// A stale second hop must roll back the first, including its alias.
+	hop := item
+	hop.SourcePath = chain[1] + file
+	hop.ID = mediaIntegrityItemID(hop.SourcePath, hop.SizeBytes, hop.FileModifiedAt)
+	step := mediaops.IntegrityRename{Before: item, After: hop}
+	if err := s.RepairIntegrityRenames(run.ID, []mediaops.IntegrityRename{step, step}); err == nil {
+		t.Fatal("accepted a stale second hop")
+	}
+	if err := repair(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := repair(true); err == nil {
+		t.Fatal("accepted stale selection")
+	}
+	got, err := s.ClaimIntegrityItem(run.ID, item)
+	if err != nil || got.SourcePath != row.Path {
+		t.Fatal(got, err)
+	}
+}
+
 func TestIntegrityPendingFolderPromotion(t *testing.T) {
 	s, err := mediaops.Open(filepath.Join(t.TempDir(), "ops.sqlite"))
 	if err != nil {

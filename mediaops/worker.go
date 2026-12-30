@@ -106,6 +106,19 @@ func IntegrityFolderChange(src, dst string) bool {
 }
 
 func (s *Store) FollowIntegrityRenames(changes []IntegrityRename) error {
+	return s.followIntegrityRenames("", changes)
+}
+
+// RepairIntegrityRenames requires every reviewed identity to still be pending
+// in the selected run. Intermediate hops are invisible until commit.
+func (s *Store) RepairIntegrityRenames(run string, changes []IntegrityRename) error {
+	if run == "" || len(changes) == 0 {
+		return fmt.Errorf("missing integrity selection")
+	}
+	return s.followIntegrityRenames(run, changes)
+}
+
+func (s *Store) followIntegrityRenames(requiredRun string, changes []IntegrityRename) error {
 	if len(changes) == 0 {
 		return nil
 	}
@@ -129,11 +142,14 @@ WHERE r.task='full-video-decode' AND r.queue_name='integrity-check'
 AND r.status IN ('queued','running','interrupted') AND i.state='pending'
 AND i.item_id=COALESCE((SELECT item_id FROM media_ops_integrity_alias WHERE identity=? AND run_id=r.id),?)
 AND i.source_path=? AND i.size_bytes=? AND i.file_modified_at=?`, old.ID, old.ID, old.SourcePath, old.SizeBytes, old.FileModifiedAt).Scan(&run, &id)
-		if err == sql.ErrNoRows {
+		if err == sql.ErrNoRows && requiredRun == "" {
 			continue
 		}
 		if err != nil {
 			return err
+		}
+		if requiredRun != "" && run != requiredRun {
+			return fmt.Errorf("integrity run changed for %s", old.SourcePath)
 		}
 		var conflict bool
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM media_ops_runs r

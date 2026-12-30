@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"log"
 	"os"
 	"strconv"
@@ -11,15 +12,22 @@ import (
 
 func main() {
 	if len(os.Args) > 1 {
-		if len(os.Args) != 2 || (os.Args[1] != "plan" && os.Args[1] != "apply" && os.Args[1] != "review-plan" && os.Args[1] != "review-apply") {
-			log.Fatal("expected plan, apply, review-plan or review-apply")
+		repair := os.Args[1] == "integrity-repair-plan" || os.Args[1] == "integrity-repair-apply"
+		if len(os.Args) != 2 || (!repair && os.Args[1] != "plan" && os.Args[1] != "apply" && os.Args[1] != "review-plan" && os.Args[1] != "review-apply") {
+			log.Fatal("expected plan, apply, review-plan, review-apply, integrity-repair-plan or integrity-repair-apply")
 		}
 		cfg, err := conf.LoadConfig(".env")
 		if err != nil {
 			log.Fatal(err)
 		}
 		src, dst := os.Getenv("MEDIA_OPS_SOURCE"), os.Getenv("MEDIA_OPS_NEW_PATH")
-		if os.Args[1] == "review-plan" || os.Args[1] == "review-apply" {
+		if repair {
+			var ids []string
+			if err := json.Unmarshal([]byte(os.Getenv("MEDIA_INTEGRITY_IDS")), &ids); err != nil {
+				log.Fatal(err)
+			}
+			err = domain.RepairMovedIntegrity(cfg, src, dst, os.Getenv("MEDIA_MANAGE_IDS"), os.Getenv("MEDIA_ARRIVAL_RUN"), ids, os.Args[1] == "integrity-repair-apply")
+		} else if os.Args[1] == "review-plan" || os.Args[1] == "review-apply" {
 			history := os.Getenv("MEDIA_MANAGE_IDS")
 			apply := os.Args[1] == "review-apply"
 			sub, coverage := os.Getenv("MEDIA_SUPERSEDE_SUBTITLES"), os.Getenv("MEDIA_SUPERSEDE_COVERAGE")

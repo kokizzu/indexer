@@ -741,8 +741,10 @@ media-ops-folder-index-test:
 # using its verified plan and results in state/media-sort/<run-directory>.
 # For a single episode merged into a verified complete season use MEDIA_SUPERSEDE_COVERAGE=1 instead.
 # Repeat the selected flag with MEDIA_REVIEW_TOKEN to supersede only that source reminder.
-.PHONY: media-ops-review-plan media-ops-review-apply
-media-ops-review-plan media-ops-review-apply:
+# Integrity repair uses the same history and exact source/destination, plus
+# MEDIA_ARRIVAL_RUN and JSON MEDIA_INTEGRITY_IDS. Apply only with updated workers.
+.PHONY: media-ops-review-plan media-ops-review-apply media-ops-integrity-repair-plan media-ops-integrity-repair-apply
+media-ops-review-plan media-ops-review-apply media-ops-integrity-repair-plan media-ops-integrity-repair-apply:
 	go run ./cmd/direct-video-import $(@:media-ops-%=%)
 
 media-ops-record-external-move:

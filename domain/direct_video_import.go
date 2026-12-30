@@ -18,7 +18,7 @@ import (
 // ReconcileMovedReviews repairs pre-upgrade queue paths only. It never replays
 // a filesystem operation or submits a new review.
 func ReconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool) error {
-	return reconcileMovedReviews(cfg, src, dst, history, apply, nil, false)
+	return reconcileMovedReviews(cfg, src, dst, history, apply, nil, false, nil)
 }
 
 // SupersedeMovedSubtitleReview is explicitly separate from normal relocation:
@@ -27,7 +27,7 @@ func SupersedeMovedSubtitleReview(cfg conf.Config, src, dst, history, token stri
 	if apply != (token != "") {
 		return "", errors.New("supply a subtitle review token only for apply")
 	}
-	err := reconcileMovedReviews(cfg, src, dst, history, apply, &token, false)
+	err := reconcileMovedReviews(cfg, src, dst, history, apply, &token, false, nil)
 	return token, err
 }
 
@@ -35,17 +35,31 @@ func SupersedeMovedCoverageReview(cfg conf.Config, src, dst, history, token stri
 	if !strings.HasPrefix(history, "sorter:") || apply != (token != "") {
 		return "", errors.New("coverage requires a sorter merge and a token only for apply")
 	}
-	err := reconcileMovedReviews(cfg, src, dst, history, apply, &token, true)
+	err := reconcileMovedReviews(cfg, src, dst, history, apply, &token, true, nil)
 	return token, err
 }
 
-func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool, reviewToken *string, coverage bool) error {
+type integritySelection struct {
+	run string
+	ids []string
+}
+
+// RepairMovedIntegrity follows completed whole-folder history, never moves files.
+func RepairMovedIntegrity(cfg conf.Config, src, dst, history, run string, ids []string, apply bool) error {
+	if run == "" || len(ids) == 0 {
+		return errors.New("require exact run and item IDs")
+	}
+	return reconcileMovedReviews(cfg, src, dst, history, apply, nil, false, &integritySelection{run, ids})
+}
+
+func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool, reviewToken *string, coverage bool, repair *integritySelection) error {
 	d := arrivalDomain(cfg)
 	if !d.mediaMountGuard.Enabled() || cfg.ClickHouseURL == "" || cfg.MediaOpsDB == "" ||
 		src == dst || history == "" || !filepath.IsAbs(src) || !filepath.IsAbs(dst) {
 		return fmt.Errorf("require distinct paths, manage IDs, mounts and both databases")
 	}
 	current := src
+	chain := []string{src}
 	var started, finished time.Time
 	var merge *mediaops.SubtitleMerge
 	ids := strings.Split(history, ",")
@@ -69,7 +83,13 @@ func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 		if step.Status != "done" || (step.Action != "rename" && step.Action != "move") || step.SrcPath != current {
 			return fmt.Errorf("not a completed move from %s: %s", current, id)
 		}
-		if reviewToken != nil {
+		if repair != nil {
+			if !mediaops.IntegrityFolderChange(current, step.DstPath) {
+				return errors.New("unsupported integrity history step")
+			}
+			chain = append(chain, step.DstPath)
+		}
+		if reviewToken != nil || repair != nil {
 			begin, err := time.Parse(manageHistoryTimeLayout, step.StartedAt)
 			if err != nil || begin.Before(finished) || step.VideosOnly {
 				return errors.New("expected ordered whole-folder moves")
@@ -86,6 +106,23 @@ func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 	}
 	if current != dst {
 		return fmt.Errorf("manage history does not end at reviewed destination")
+	}
+	for _, intermediate := range chain[1:] {
+		if intermediate == dst {
+			continue
+		}
+		p, path, err := d.mediaPinnedPath(intermediate, true)
+		if err != nil {
+			return err
+		}
+		_, statErr := os.Lstat(path)
+		p.Close()
+		if !errors.Is(statErr, os.ErrNotExist) {
+			return errors.New("intermediate not confirmed absent")
+		}
+		if rows, err := d.Store.LoadEntriesUnder(intermediate); err != nil || len(rows) != 0 {
+			return errors.New("intermediate index not confirmed empty")
+		}
 	}
 	pin, old, err := d.mediaPinnedPath(src, true)
 	if err != nil {
@@ -122,6 +159,9 @@ func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 		if err != nil {
 			return err
 		}
+		if repair != nil {
+			rows, files = directIntegrityEntries(dst, rows), directIntegrityEntries(dst, files)
+		}
 		if err := checkRenamedVideos(dst, dst, rows, files); err != nil {
 			return err
 		}
@@ -135,6 +175,9 @@ func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 		defer store.Close()
 		if _, err := d.CheckMediaMounts([]string{src, dst}, true); err != nil {
 			return err
+		}
+		if repair != nil {
+			return repairIntegrityPaths(store, repair.run, repair.ids, chain, files, apply)
 		}
 		if reviewToken != nil {
 			members := make(map[string]string)
@@ -157,6 +200,57 @@ func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 		}
 		return store.RelocateFollowUps(src, dst)
 	})
+}
+
+// Match the live move handler: only direct members, never nested extras.
+func directIntegrityEntries(dir string, rows []model.FileEntry) []model.FileEntry {
+	var direct []model.FileEntry
+	for _, row := range rows {
+		if row.Path == dir || (row.IsDir == 0 && filepath.Dir(row.Path) == dir) {
+			direct = append(direct, row)
+		}
+	}
+	return direct
+}
+
+func repairIntegrityPaths(store *mediaops.Store, run string, ids, chain []string, files []model.FileEntry, apply bool) error {
+	// Read the selected pending items without changing dispatch order.
+	items, err := store.PrioritizeIntegrity(run, ids, false)
+	if err != nil {
+		return err
+	}
+	byPath := make(map[string]model.FileEntry, len(files))
+	for _, row := range files {
+		byPath[row.Path] = row
+	}
+	var changes []mediaops.IntegrityRename
+	for _, item := range items {
+		base := filepath.Base(item.SourcePath)
+		final := filepath.Join(chain[len(chain)-1], base)
+		row, ok := byPath[final]
+		if !ok || row.IsDir != 0 || filepath.Dir(item.SourcePath) != chain[0] ||
+			item.SizeBytes != row.Size || item.FileModifiedAt != row.ModifiedAt.UnixMilli() ||
+			item.ID != mediaIntegrityItemID(item.SourcePath, item.SizeBytes, item.FileModifiedAt) {
+			return fmt.Errorf("unmatched original integrity identity: %s", item.ID)
+		}
+		for _, dir := range chain[1:] {
+			next := item
+			next.SourcePath = filepath.Join(dir, base)
+			next.ID = mediaIntegrityItemID(next.SourcePath, next.SizeBytes, next.FileModifiedAt)
+			if active, err := store.ActiveItem(next.ID); err != nil || active {
+				return fmt.Errorf("cannot confirm unclaimed destination %s: %v", next.SourcePath, err)
+			}
+			changes = append(changes, mediaops.IntegrityRename{Before: item, After: next})
+			item = next
+		}
+	}
+	if apply {
+		return store.RepairIntegrityRenames(run, changes)
+	}
+	for _, change := range changes {
+		fmt.Printf("%s %q -> %q (%d bytes)\n", change.Before.ID, change.Before.SourcePath, change.After.SourcePath, change.After.SizeBytes)
+	}
+	return nil
 }
 
 func checkRenamedVideos(src, dst string, old, fresh []model.FileEntry) error {
