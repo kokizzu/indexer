@@ -31,7 +31,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO = SCRIPT_DIR.parents[1]
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
-from media_integrity_gate import inspect_cached_receipt, verify as verify_media_integrity
+from media_integrity_gate import cached_digest_for_identity, inspect_cached_receipt, verify as verify_media_integrity
 from media_mount_guard import PinnedPaths, preflight as preflight_media_mounts
 from inspect_archive import installer_matches, suspicious_release
 from media_library_roots import EASTERN_MOVIE_ROOT, WESTERN_MOVIE_ROOT, validate_qbt_destination
@@ -3868,7 +3868,7 @@ def plan_qbt_batch_keepers(
             "destination": str(keeper_destination),
             "size": keeper.stat().st_size,
             "group": group_of(keeper.name),
-            "sha256": sha256_file(keeper),
+            "sha256": planned_keeper_digest(keeper),
         })
         existing_losers.update(discarded)
         qbt_losers.append(name)
@@ -4088,6 +4088,18 @@ def batch_empty_directory_plan(roots: Iterable[Path], files_to_remove: Iterable[
         directories.update(path for path in descendants if path.is_dir())
         directories.add(root)
     return [str(path) for path in sorted(directories, key=lambda item: (-len(item.parts), str(item)))]
+
+
+def planned_keeper_digest(path: Path) -> str:
+    # Planning only: apply independently hashes the keeper before any cleanup.
+    if not path.is_symlink():
+        try:
+            digest = cached_digest_for_identity(path, path.stat())
+            if digest and re.fullmatch(r"[0-9a-f]{64}", digest):
+                return digest
+        except (OSError, sqlite3.Error, ValueError, TypeError):
+            pass
+    return sha256_file(path)
 
 
 def sha256_file(path: Path) -> str:
@@ -5375,7 +5387,7 @@ def build_plan(
                             "destination": str(destination_dir / old_batch.name),
                             "size": old_batch.stat().st_size,
                             "group": group_of(old_batch.name),
-                            "sha256": sha256_file(old_batch),
+                            "sha256": planned_keeper_digest(old_batch),
                         })
                         keepers.sort(key=lambda item: int(item["episode"]))
                         partfiles = [

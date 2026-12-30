@@ -247,6 +247,36 @@ def test_title_named_batch_is_not_its_own_keeper() -> None:
             raise AssertionError("accepted stale self-deletion plan")
 
 
+def test_batch_keeper_digest_reuses_exact_receipt_only() -> None:
+    gate = sys.modules["media_integrity_gate"]
+    with tempfile.TemporaryDirectory() as temp, patch.object(gate, "ROOT", Path(temp)):
+        root = Path(temp)
+        keeper = root / "[SubsPlease] Example - 01.mkv"
+        keeper.write_bytes(b"original")
+        digest = MODULE.sha256_file(keeper)
+        with sqlite3.connect(root / "receipts.sqlite") as db:
+            gate.ensure_receipt_schema(db)
+            gate.remember_file_identity(db, keeper, keeper.stat(), digest)
+            db.execute("INSERT INTO receipts VALUES (?,?,?)", (digest, 8, json.dumps({
+                "sha256": digest, "size": 8, "decode_exit": 0,
+                "probe": {"streams": [{"codec_type": "video"}]},
+            })))
+        rule = MODULE.Rule("example", "anime_episode", root, "Example", ("Example",), 1, 1)
+        manifest = [{"name": "Example.S01E01.mkv", "size": 20, "destination": str(root / "new.mkv")}]
+        with patch.object(MODULE, "choose_episode_keeper", return_value=("existing", keeper, [])), \
+                patch.object(MODULE, "sha256_file", wraps=MODULE.sha256_file) as read:
+            def plan():
+                return MODULE.plan_qbt_batch_keepers(manifest, rule, [root], [], root)[0][0]["sha256"]
+
+            assert plan() == digest
+            read.assert_not_called()
+            replacement = root / "replacement"
+            replacement.write_bytes(b"replaced")
+            replacement.replace(keeper)
+            assert plan() == hashlib.sha256(b"replaced").hexdigest()
+            read.assert_called_once_with(keeper)
+
+
 def test_romelia_first_cour_batches_share_staging_target() -> None:
     with tempfile.TemporaryDirectory() as temp, patch.object(
         MODULE, "ANIME_STAGING", Path(temp) / "_as-new"
@@ -2746,6 +2776,7 @@ def test_inspect_hash_shows_partial_members():
 
 
 def main() -> None:
+    test_batch_keeper_digest_reuses_exact_receipt_only()
     test_romelia_first_cour_batches_share_staging_target()
     test_title_named_batch_is_not_its_own_keeper()
     test_inspect_hash_shows_partial_members()
