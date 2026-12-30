@@ -236,6 +236,41 @@ class FollowUpTest(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT reason FROM media_ops_followups WHERE lane='episode-coverage'")
                                  .fetchone(), (review.NESTED_REVIEW,))
 
+    def test_forced_dialogue_needs_exact_reviewed_track_and_fresh_preview(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
+            scope = Path(tmp).resolve() / "Beyond the Bar S01 2025 KOREAN [12Ew0]=check"
+            scope.mkdir()
+            pins.return_value.__enter__.return_value.resolve.return_value = scope
+            db = scope.parent / "progress.sqlite"
+            lane = "english-subtitles"
+            video = scope / "Beyond.the.Bar.S01E08.mkv"
+            video.touch()
+            with sqlite3.connect(db) as conn:
+                conn.executescript((Path(__file__).resolve().parents[2] / "mediaops/schema.sql").read_text())
+                conn.execute("INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES "
+                             "(?,?,'review',?,'old')", (str(scope), lane,
+                             "Check hardsubs, sidecars or dialogue (1/1): " + video.name))
+            choices = {video.name: [2, "a" * 64]}
+            metadata = {"format": {"duration": "3900"}}
+            with patch.object(review, "tracks", return_value=([dict(forced=True, index=2, title="English")], False)), \
+                    patch.object(review, "probe_metadata", return_value=(metadata, False)), \
+                    patch("inspect_embedded_subtitle.reviewed_english") as verify:
+                self.assertEqual(review.refresh_gap(db, scope, lane=lane)["state"], "review")
+                verify.assert_not_called()
+                plan = review.refresh_gap(db, scope, lane=lane, reviewed_tracks=choices)
+                self.assertEqual(plan["state"], "completed")
+                verify.assert_called_once_with(video, choices[video.name], metadata)
+                for changed in ({"other.mkv": choices[video.name]}, {video.name: [3, "a"*64]},
+                                {video.name: [2, "b"*64]}):
+                    with self.assertRaises(ValueError):
+                        review.refresh_gap(db, scope, plan["token"], lane=lane, reviewed_tracks=changed)
+                verify.side_effect = ValueError("not full dialogue")
+                with self.assertRaisesRegex(ValueError, "not full dialogue"):
+                    review.refresh_gap(db, scope, plan["token"], lane=lane, reviewed_tracks=choices)
+                verify.side_effect = None
+                applied = review.refresh_gap(db, scope, plan["token"], lane=lane, reviewed_tracks=choices)
+                self.assertTrue(applied["applied"])
+
     def test_confirmed_seasons_offer_only_stale_gaps(self):
         for title, folder, total, stale, recent in (
             ("Beyond the Bar", "S01 2025 KOREAN [-3,5-12of12Ew0]=check", 12, 4, ()),

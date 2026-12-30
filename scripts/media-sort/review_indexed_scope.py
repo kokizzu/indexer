@@ -1315,20 +1315,36 @@ def edition_probe(original, *, video_timing=False, payloads=False):
             **timing, **gate.receipt_stream_summary(metadata)}
 
 
-def subtitles(scope, files):
+def subtitles(scope, files, reviewed_tracks=None):
     uncertain = []
     sampled = 0
+    remaining = dict(reviewed_tracks or {})
     for file in files:
-        streams, hardsub = tracks(scope / file.name, file)
+        original = scope / file.name
+        streams, hardsub = tracks(original, file)
+        if file.name in remaining:
+            from inspect_embedded_subtitle import reviewed_english
+            selection = remaining.pop(file.name)
+            if not (isinstance(selection, list) and len(selection) == 2 and
+                    any(s["forced"] and s["index"] == selection[0] for s in streams)):
+                raise ValueError("Expected a marked forced English stream")
+            metadata, _ = probe_metadata(original, file)
+            reviewed_english(original, selection, metadata)
+            continue
         if hardsub:
             sampled += 1
             continue
         if not any(not s["forced"] and not re.search(
                 r"(?i)\b(signs?|songs?|forced|commentary|lyrics|karaoke)\b", s["title"]) for s in streams):
             uncertain.append(file.name)
+    if remaining:
+        raise ValueError("Reviewed subtitle file not in this scope")
     if uncertain:
         sample = ", ".join(uncertain[:3])
         return "review", f"Check hardsubs, sidecars or dialogue ({len(uncertain)}/{len(files)}): {sample}"
+    if reviewed_tracks:
+        return "completed", (f"English coverage on {len(files)} videos; "
+                             f"{len(reviewed_tracks)} forced flags verified by dialogue, {sampled} hardsubs")
     if sampled:
         return "completed", f"English hardsub samples verified on {sampled}/{len(files)}; embedded English on {len(files)-sampled}"
     return "completed", "Embedded English tracks detected on all videos"
@@ -1407,7 +1423,7 @@ def flattened_extras(wrapper, stems, device):
 
 
 def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None, peer_episodes=(),
-           on_existing_gap=None, minimum_videos=0):
+           on_existing_gap=None, minimum_videos=0, reviewed_tracks=None):
     # A subtitle receipt applies only to the selected leaf, never its parent season.
     batch = lane == "english-subtitles" and re.search(
         r"\[\d+Ew(?:\d+|X|E)\]", scope.parent.name)
@@ -1459,7 +1475,7 @@ def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None,
         elif lane == "english-subtitles":
             if len(files) < minimum_videos:
                 return "review", "Fewer videos than previous subtitle review; check scope"
-            result = subtitles(scope, files)
+            result = subtitles(scope, files, reviewed_tracks) if reviewed_tracks else subtitles(scope, files)
             # Adding a nested video does not change the season directory's mtime.
             if screens is not None and not image_only_screens(screens, before.st_dev):
                 return "review", "Screens changed during subtitle check"
@@ -1532,7 +1548,7 @@ def reviewed_stories(scope, path, stories):
     return f"Reviewed 26 production stories across {len(stories)} files; preserve editions"
 
 
-def refresh_gap(database, scope, token=None, *, lane="episode-coverage", stories=None):
+def refresh_gap(database, scope, token=None, *, lane="episode-coverage", stories=None, reviewed_tracks=None):
     """Reconcile an existing gap report after direct arrivals, without recovery callbacks."""
     if lane not in {"episode-coverage", "english-subtitles"}:
         raise ValueError("Unsupported review lane")
@@ -1545,6 +1561,8 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage", stories
         generation, old = row
         sample = re.compile(r"Check hardsubs, sidecars or dialogue \(\d+/(\d+)\): ")
         sample_review = lane == "english-subtitles" and sample.match(old)
+        if reviewed_tracks is not None and not (sample_review and isinstance(reviewed_tracks, dict) and reviewed_tracks):
+            raise ValueError("Expected a nonempty track map for an existing subtitle review")
         if lane == "english-subtitles" and old != NESTED_REVIEW and not sample_review:
             raise ValueError("No stale nested subtitle review")
         # A failed search also becomes stale when qB owns all remaining gaps.
@@ -1568,10 +1586,15 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage", stories
                     return dict(scope=str(scope), state="review", reason=old, outcome="held")
                 state, reason = review(scope, lane, duplicate_peer=peer)
             elif sample_review:
-                state, reason = review(scope, lane, minimum_videos=int(sample_review[1]))
+                state, reason = review(scope, lane, minimum_videos=int(sample_review[1]),
+                                       reviewed_tracks=reviewed_tracks)
             else:
                 state, reason = review(scope, lane)
             plan = dict(scope=str(scope), generation=generation, previous=old, reason=reason, state=state)
+            if reviewed_tracks:
+                if state != "completed":
+                    raise ValueError("Review all unresolved tracks before applying")
+                plan["manifest"] = hashlib.sha256(json.dumps(reviewed_tracks, sort_keys=True).encode()).hexdigest()
             if stories is not None:
                 if (lane != "episode-coverage" or not ambiguous or state != "review"
                         or reason != "Mixed episode orders; verify by story title"):
@@ -1652,7 +1675,8 @@ if __name__ == "__main__":
         lane = "english-subtitles" if sys.argv[1].startswith("subtitle-") else "episode-coverage"
         print(json.dumps(refresh_gap(Path(os.environ["MEDIA_OPS_DB"]), Path(os.environ["MEDIA_REVIEW_SCOPE"]),
                                      os.environ["MEDIA_REVIEW_TOKEN"] if sys.argv[1].endswith("-apply") else None,
-                                     lane=lane, stories=json.loads(os.getenv("MEDIA_REVIEW_STORIES", "null")))))
+                                     lane=lane, stories=json.loads(os.getenv("MEDIA_REVIEW_STORIES", "null")),
+                                     reviewed_tracks=json.loads(os.getenv("MEDIA_REVIEW_TRACKS", "null")))))
     elif sys.argv[1:] == ["record-english-hardsub"]:
         record_english_hardsub(Path(os.environ["MEDIA_AUDIT_FILE"]), os.environ["MEDIA_REVIEW_SHA256"],
                                int(os.environ["MEDIA_SAMPLE_PERCENT"]))
