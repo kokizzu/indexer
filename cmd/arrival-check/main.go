@@ -48,8 +48,7 @@ func main() {
 	default:
 		log.Fatal("unknown action")
 	}
-	lane, err := domain.ArrivalLane(id)
-	if err != nil {
+	if _, err := domain.ArrivalLane(id); err != nil {
 		log.Fatal(err)
 	}
 	if os.Args[1] == "worker" {
@@ -62,7 +61,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	cmd := exec.Command("systemd-run", "--user", "--collect", "--unit=indexer-"+lane, "--working-directory="+dir,
+	cmd := exec.Command("systemd-run", "--user", "--collect", "--unit=indexer-"+id, "--working-directory="+dir,
 		"--property=Requisite=indexer.service", "--property=After=indexer.service", "--property=PartOf=indexer.service",
 		"--setenv=MEDIA_ARRIVAL_RUN="+id, "/usr/bin/make", "-s", "media-ops-arrivals-worker")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr

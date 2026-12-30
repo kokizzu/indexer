@@ -86,6 +86,37 @@ func TestArrivalVolumeLanes(t *testing.T) {
 	other.Close()
 }
 
+func TestArrivalLaneHandoff(t *testing.T) {
+	lane := arrivalLane(t.TempDir())
+	first, err := lockArrivalLane("", lane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		next, err := waitArrivalLane("", lane, time.Millisecond)
+		if err == nil {
+			err = next.Close()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		first.Close()
+		t.Fatalf("second worker did not wait: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	first.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("second worker did not acquire the released lane")
+	}
+}
+
 func TestArrivalWorkerExclusive(t *testing.T) {
 	db := t.TempDir() + "/progress.sqlite"
 	first, err := lockArrivalWorker(db)

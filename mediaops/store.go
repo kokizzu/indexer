@@ -610,16 +610,30 @@ func (s *Store) EnqueueRunWithItemsUnique(run Run, items []PlanItem) (Run, bool,
 		return Run{}, false, err
 	}
 	defer tx.Rollback()
-	existing, err := scanRun(tx.QueryRow(`SELECT `+runSelectColumns+`
+	if run.Task == "arrival-decode" && strings.HasPrefix(run.QueueName, "arrival-check-") {
+		// Arrival runs are exact selections. Reject the whole selection if
+		// any file is already claimed, not unrelated work on the same disk.
+		for _, item := range items {
+			existing, err := scanRun(tx.QueryRow(`SELECT `+runSelectColumns+`
+FROM media_ops_runs r WHERE r.status IN ('queued','running','interrupted')
+AND EXISTS (SELECT 1 FROM media_ops_items i WHERE i.run_id=r.id AND i.item_id=?
+AND i.state IN ('pending','running')) LIMIT 1`, item.ID))
+			if err == nil {
+				return existing, false, nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return Run{}, false, err
+			}
+		}
+	} else {
+		existing, err := scanRun(tx.QueryRow(`SELECT `+runSelectColumns+`
 FROM media_ops_runs WHERE queue_name=? AND task=? AND status IN ('queued','running') ORDER BY started_at, id LIMIT 1`, run.QueueName, run.Task))
-	if err == nil {
-		if err := tx.Commit(); err != nil {
+		if err == nil {
+			return existing, false, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
 			return Run{}, false, err
 		}
-		return existing, false, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return Run{}, false, err
 	}
 	if _, err := tx.Exec(`INSERT INTO media_ops_runs(id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at)
 VALUES(?, ?, ?, ?, 'queued', 'queued', '', ?, '', ?, '', '', ?)`, run.ID, run.Task, run.QueueName, run.Priority, run.Activity, now, now); err != nil {

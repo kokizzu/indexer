@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -274,6 +275,18 @@ func lockArrivalWorker(db string) (*os.File, error) {
 	return dir, nil
 }
 
+// Wait without holding database connections or mount pins. Only the lock
+// owner may recover an interrupted claim or start a decode on this lane.
+func waitArrivalLane(db, lane string, delay time.Duration) (io.Closer, error) {
+	for {
+		lock, err := lockArrivalLane(db, lane)
+		if !errors.Is(err, syscall.EADDRINUSE) || lane == arrivalQueue {
+			return lock, err
+		}
+		time.Sleep(delay)
+	}
+}
+
 // RunArrivals shares integrity pause controls, device locks and receipts with the live scan.
 func RunArrivals(cfg conf.Config, id string) error {
 	lane, err := ArrivalLane(id)
@@ -285,7 +298,7 @@ func RunArrivals(cfg conf.Config, id string) error {
 		return fmt.Errorf("mount guard required")
 	}
 	defer d.releaseMediaMountPins()
-	lock, err := lockArrivalLane(cfg.MediaOpsDB, lane)
+	lock, err := waitArrivalLane(cfg.MediaOpsDB, lane, 5*time.Second)
 	if err != nil {
 		return err
 	}

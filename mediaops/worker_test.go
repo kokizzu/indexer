@@ -6,6 +6,55 @@ import (
 	"testing"
 )
 
+func TestArrivalBacklog(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const lane = "arrival-check-abcdef1234567890"
+	const task = "arrival-decode"
+	add := func(id string, files ...string) bool {
+		t.Helper()
+		var items []PlanItem
+		for _, file := range files {
+			items = append(items, PlanItem{ID: file, State: "pending"})
+		}
+		_, created, err := s.EnqueueRunWithItemsUnique(Run{ID: id, QueueName: lane, Task: task}, items)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created
+	}
+	if !add("first", "E03") {
+		t.Fatal("first arrival rejected")
+	}
+	if err := s.ClaimWorkerRun(lane, task, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if !add("second", "E01", "E02") {
+		t.Fatal("disjoint arrivals must queue behind active E03")
+	}
+	if add("overlap", "E04", "E03") || add("queued", "E02") {
+		t.Fatal("duplicate active item scheduled")
+	}
+	if err := s.ClaimWorkerRun(lane, task, "second"); err == nil {
+		t.Fatal("two workers claimed the same volume")
+	}
+	if err := s.UpdateRun("first", Run{Status: "completed", Phase: "completed"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClaimWorkerRun(lane, task, "second"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecoverArrivalClaim(lane, "second"); err != nil {
+		t.Fatal(err)
+	}
+	if add("interrupted", "E01") {
+		t.Fatal("interrupted arrival lost its claim")
+	}
+}
+
 func TestRecoverArrivalClaim(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "state.sqlite"))
 	if err != nil {
@@ -13,16 +62,17 @@ func TestRecoverArrivalClaim(t *testing.T) {
 	}
 	defer s.Close()
 	for _, id := range []string{"arrival-check", "arrival-check-abcdef1234567890", "integrity-check"} {
-		if _, _, err := s.EnqueueRunWithItemsUnique(Run{ID: id, QueueName: id, Task: "arrival-decode"}, []PlanItem{{ID: "one", State: "pending"}, {ID: "two", State: "pending"}}); err != nil {
-			t.Fatal(err)
+		one, two := id+"-one", id+"-two"
+		if _, created, err := s.EnqueueRunWithItemsUnique(Run{ID: id, QueueName: id, Task: "arrival-decode"}, []PlanItem{{ID: one, State: "pending"}, {ID: two, State: "pending"}}); err != nil || !created {
+			t.Fatalf("enqueue %s: created=%t err=%v", id, created, err)
 		}
 		if err := s.ClaimWorkerRun(id, "arrival-decode", id); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.UpdateItem(id, "one", "running", "", ""); err != nil {
+		if err := s.UpdateItem(id, one, "running", "", ""); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.UpdateItem(id, "two", "verified", "", ""); err != nil {
+		if err := s.UpdateItem(id, two, "verified", "", ""); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.RecoverArrivalClaim(id, id); err != nil {
