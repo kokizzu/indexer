@@ -3024,6 +3024,16 @@ def main() -> None:
             "Kinsou no Vermeil, Vermeil in Gold",
         ),
     )
+    holmes = "Holmes of Kyoto, Kyoto Teramachi Sanjou no Holmes"
+    for query in (
+        "[zza] Kyoto Teramachi Sanjou no Holmes [1080p.x265][multisubs:eng,ara,fre,ger,ita,por,rus,spa][Vostfr]",
+        "Kyoto Teramachi Sanjo no Holmes", "Holmes of Kyoto", holmes,
+    ):
+        display, aliases = MODULE.known_anime_aliases(MODULE.display_title(query))
+        assert display == holmes, (query, display)
+        assert "Kyoto Teramachi Sanjou no Holmes" in aliases
+    assert MODULE.known_anime_aliases("Sherlock Holmes")[0] != holmes
+
     for query, expected_display in canonical_batch_titles:
         title = MODULE.display_title(query)
         display, aliases = MODULE.known_anime_aliases(title)

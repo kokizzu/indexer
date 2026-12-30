@@ -1053,6 +1053,13 @@ def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     if "darksummoner" in normalized or "imdatingadarksummoner" in normalized:
         aliases = ("Dark Summoner to Dekiteiru", "I'm Dating a Dark Summoner")
         return ", ".join(aliases), aliases
+    if normalized in {
+        "holmesofkyoto", "kyototeramachisanjounoholmes",
+        "kyototeramachisanjonoholmes", "holmesofkyotokyototeramachisanjounoholmes",
+        "kyototeramachisanjounoholmesholmesofkyoto",
+    }:
+        aliases = ("Holmes of Kyoto", "Kyoto Teramachi Sanjou no Holmes", "Kyoto Teramachi Sanjo no Holmes")
+        return ", ".join(aliases[:2]), aliases
     if "paripi koumei" in lower or "ya boy kongming" in lower:
         aliases = ("Paripi Koumei", "Ya Boy Kongming!")
         return ", ".join(aliases), aliases
