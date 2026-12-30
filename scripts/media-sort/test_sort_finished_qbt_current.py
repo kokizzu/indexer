@@ -1167,7 +1167,7 @@ def test_ludwig_untagged_keeper() -> None:
         stream = dict(index=2, codec="subrip", language="", forced=False)
         receipt = dict(english_subtitle_streams=[], subtitle_streams=[stream])
         with patch.object(MODULE, "destination_for", return_value=(folder,)), \
-                patch.object(MODULE, "verify_media_integrity") as verify, \
+                patch.object(MODULE, "planner_keeper_pass") as verify, \
                 patch.object(MODULE, "inspect_cached_receipt", return_value=receipt), \
                 patch.object(MODULE, "PinnedPaths") as pins, \
                 patch("inspect_embedded_subtitle.inspect_embedded_subtitle") as inspect:
@@ -1198,7 +1198,7 @@ def test_animal_oddballs_untagged_default() -> None:
                   for i in range(2, 27)]
         receipt = dict(english_subtitle_streams=[], subtitle_streams=tracks)
         with patch.object(MODULE, "destination_for", return_value=(folder,)), \
-                patch.object(MODULE, "verify_media_integrity") as verify, \
+                patch.object(MODULE, "planner_keeper_pass") as verify, \
                 patch.object(MODULE, "inspect_cached_receipt", return_value=receipt), \
                 patch.object(MODULE, "PinnedPaths") as pins, \
                 patch("inspect_embedded_subtitle.inspect_embedded_subtitle") as inspect:
@@ -1250,6 +1250,28 @@ def test_gift_forced_default_is_not_dialogue() -> None:
         inspect.assert_not_called()
 
 
+def test_duplicate_plan_never_starts_decode():
+    with tempfile.TemporaryDirectory() as folder:
+        small = Path(folder) / "[SubsPlease] Paw and Palaces - 16 (480p) [B32E7D44].mkv"
+        large = Path(folder) / "[ASW] Paw and Palaces - 16 [1080p HEVC][BE2D81A0].mkv"
+        small.write_bytes(b"1")
+        large.write_bytes(b"22")
+        pairs = [({"name": p.name, "hash": p.name}, p) for p in (large, small)]
+        with patch.object(MODULE, "destination_for", return_value=(folder,)), \
+                patch.object(MODULE, "verify_media_integrity") as decode, \
+                patch.object(MODULE, "inspect_cached_receipt") as receipt:
+            receipt.side_effect = ValueError("no cached pass")
+            pending = MODULE.qbt_episode_duplicate_losers(pairs)
+            decode.assert_not_called()
+            assert pending == {large.name.lower(): None}
+            receipt.side_effect = None
+            receipt.return_value = dict(full_decode="pass", english_subtitle_streams=[1])
+            assert MODULE.qbt_episode_duplicate_losers(pairs) == {large.name.lower(): small}
+            receipt.return_value = dict(full_decode="pass", english_subtitle_streams=[])
+            MODULE.qbt_episode_duplicate_losers(pairs)
+            decode.assert_not_called()
+
+
 def test_ace_finale_cross_group() -> None:
     from tempfile import TemporaryDirectory
     from unittest.mock import patch
@@ -1260,7 +1282,7 @@ def test_ace_finale_cross_group() -> None:
         repack.write_bytes(b"22")
         pairs = [({"name": p.name, "hash": p.name.lower()}, p) for p in (repack, preferred)]
         with patch.object(MODULE, "destination_for", return_value=(folder,)), \
-                patch.object(MODULE, "verify_media_integrity") as verify, \
+                patch.object(MODULE, "planner_keeper_pass") as verify, \
                 patch.object(MODULE, "english_subtitle_status", return_value=True):
             assert MODULE.rule_for(None, *pairs[0]).total == 25
             assert MODULE.qbt_episode_duplicate_losers(pairs) == {repack.name.lower(): preferred}
@@ -1446,7 +1468,7 @@ def test_qbt_episode_duplicate_losers_preserves_omake_scope_and_uncertain_editio
         ]
         original_rule_for = MODULE.rule_for
         original_destination_for = MODULE.destination_for
-        original_integrity = MODULE.verify_media_integrity
+        original_integrity = MODULE.planner_keeper_pass
         original_english_status = MODULE.english_subtitle_status
         try:
             MODULE.rule_for = lambda _client, _info, _path: MODULE.Rule(
@@ -1460,7 +1482,7 @@ def test_qbt_episode_duplicate_losers_preserves_omake_scope_and_uncertain_editio
                 set(),
                 [],
             )
-            MODULE.verify_media_integrity = MODULE.sha256_file
+            MODULE.planner_keeper_pass = MODULE.sha256_file
             MODULE.english_subtitle_status = lambda _path, **kwargs: True
             assert MODULE.episode_files(
                 root, 1, 6,
@@ -1474,7 +1496,7 @@ def test_qbt_episode_duplicate_losers_preserves_omake_scope_and_uncertain_editio
         finally:
             MODULE.rule_for = original_rule_for
             MODULE.destination_for = original_destination_for
-            MODULE.verify_media_integrity = original_integrity
+            MODULE.planner_keeper_pass = original_integrity
             MODULE.english_subtitle_status = original_english_status
 
 
@@ -2849,6 +2871,7 @@ def main() -> None:
     test_flat_recovery_does_not_promote_a_single_batch_member()
     test_wonder_egg_special_is_not_an_extra_regular_episode()
     test_gift_season_year_not_repeated()
+    test_duplicate_plan_never_starts_decode()
     test_ace_finale_cross_group()
     test_dandivine_batch_uses_existing_title()
     test_zombie_batch_alias_uses_existing_staging_season()
@@ -4580,27 +4603,28 @@ def main() -> None:
             ({"hash": "small", "name": "Lets Make A Deal 2026 12 15 720p HEVC x265-MeGusta"}, small),
         ]
         original_integrity_check = MODULE.verify_media_integrity
+        original_pass = MODULE.planner_keeper_pass
         original_english_status = MODULE.english_subtitle_status
         try:
             MODULE.english_subtitle_status = lambda _path, **kwargs: True
             verification_calls: list[Path] = []
 
-            def record_playable(path: Path) -> str:
+            def record_playable(path: Path) -> bool:
                 verification_calls.append(path)
-                return "playable"
+                return True
 
-            MODULE.verify_media_integrity = record_playable
+            MODULE.planner_keeper_pass = record_playable
             assert MODULE.qbt_episode_duplicate_losers(duplicate_infos) == {"large": small}
             assert verification_calls == [small]
 
             verification_calls.clear()
-            def reject_smallest(path: Path) -> str:
+            def reject_smallest(path: Path) -> bool:
                 verification_calls.append(path)
                 if path == small:
-                    raise ValueError("known decode error")
-                return "playable"
+                    return False
+                return True
 
-            MODULE.verify_media_integrity = reject_smallest
+            MODULE.planner_keeper_pass = reject_smallest
             assert MODULE.qbt_episode_duplicate_losers(duplicate_infos) == {"small": large}
             assert verification_calls == [small, large]
 
@@ -4613,6 +4637,7 @@ def main() -> None:
                 ({"hash": "library-keeper", "name": physical_keeper.name}, physical_keeper),
             ]
             MODULE.verify_media_integrity = lambda _path: "playable"
+            MODULE.planner_keeper_pass = lambda _path: True
             same_file_rule_for = MODULE.rule_for
             try:
                 MODULE.rule_for = lambda _client, _info, _path: MODULE.Rule(
@@ -4675,7 +4700,7 @@ def main() -> None:
                 ({"hash": "standard", "name": standard.name}, standard),
                 ({"hash": "repack", "name": repack.name}, repack),
             ]
-            MODULE.verify_media_integrity = lambda _path: "playable"
+            MODULE.planner_keeper_pass = lambda _path: "playable"
             assert MODULE.qbt_episode_duplicate_losers(revision_infos) == {"standard": repack}
             repack.write_bytes(bytes(111))
             assert MODULE.qbt_episode_duplicate_losers(revision_infos) == {"repack": standard}
@@ -4698,7 +4723,7 @@ def main() -> None:
                 MODULE.rule_for = lambda _client, _info, _path: MODULE.Rule(
                     "same-episode", "anime_episode", root, "Sample Series", ("Sample Series",), 1, 1
                 )
-                MODULE.verify_media_integrity = lambda _path: "playable"
+                MODULE.planner_keeper_pass = lambda _path: "playable"
                 assert MODULE.qbt_episode_duplicate_losers(cross_group_infos) == {
                     "asw": cross_group_files[0],
                     "megusta": cross_group_files[0],
@@ -4715,7 +4740,7 @@ def main() -> None:
                     ({"hash": "unknown-small", "name": unknown_group_files[1].name}, unknown_group_files[1]),
                 ]
                 verification_calls.clear()
-                MODULE.verify_media_integrity = record_playable
+                MODULE.planner_keeper_pass = record_playable
                 assert MODULE.qbt_episode_duplicate_losers(unknown_group_infos) == {
                     "unknown-large": unknown_group_files[1],
                 }
@@ -4834,6 +4859,7 @@ def main() -> None:
             finally:
                 MODULE.rule_for = original_rule_for
         finally:
+            MODULE.planner_keeper_pass = original_pass
             MODULE.verify_media_integrity = original_integrity_check
             MODULE.english_subtitle_status = original_english_status
 

@@ -31,7 +31,10 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO = SCRIPT_DIR.parents[1]
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
-from media_integrity_gate import cached_digest_for_identity, inspect_cached_receipt, verify as verify_media_integrity
+from media_integrity_gate import (
+    cached_digest_for_identity, cached_failure_for_identity, decode_profile,
+    inspect_cached_receipt, verify as verify_media_integrity,
+)
 from media_mount_guard import PinnedPaths, preflight as preflight_media_mounts
 from inspect_archive import installer_matches, suspicious_release
 from media_library_roots import EASTERN_MOVIE_ROOT, WESTERN_MOVIE_ROOT, validate_qbt_destination
@@ -3890,10 +3893,27 @@ def same_story_release(source: Path, other: Path) -> bool:
     return group_of(source.name) == "MeGusta" and key(source) == key(other)
 
 
+def planner_keeper_pass(path: Path) -> bool | None:
+    # Even verify(cache_only=True) waits for inflight jobs and can hash the file.
+    try:
+        if inspect_cached_receipt(path).get("full_decode") == "pass":
+            return True
+    except ValueError:
+        try:
+            failure = cached_failure_for_identity(path, path.stat(), decode_profile())
+            if failure and not failure.get("legacy_profile_unknown"):
+                return False
+        except (OSError, ValueError, sqlite3.Error):
+            pass
+    except (OSError, KeyError, TypeError, sqlite3.Error):
+        pass
+    return None
+
+
 def qbt_episode_duplicate_losers(
     candidates: list[tuple[dict[str, Any], Path]], client: QbtClient | None = None
-) -> dict[str, Path]:
-    """Select one playable qB copy for exact title/season/episode aliases."""
+) -> dict[str, Path | None]:
+    """Map duplicates to cached keepers. None reserves an alternate, never deletes it."""
     # A streamed singleton still gets the normal library collision check in build_plan.
     if len(candidates) < 2:
         return {}
@@ -3974,12 +3994,11 @@ def qbt_episode_duplicate_losers(
         grouped = [episode_group for episode_group in grouped if episode_group not in matches]
         grouped.append(combined)
 
-    losers: dict[str, Path] = {}
+    losers: dict[str, Path | None] = {}
     for members in grouped:
         if len(members) < 2:
             continue
         playable_members: list[tuple[dict[str, Any], Path, str, Rule]] = []
-        checked_paths: set[Path] = set()
         group_names = {member[2] for member in members}
         versions = {release_version(str(member[0].get("name") or member[1].name)) for member in members}
         editions = {
@@ -4005,30 +4024,34 @@ def qbt_episode_duplicate_losers(
             ])
         if fast_keeper is not None:
             fast_member = next(member for member in members if member[1] == fast_keeper)
-            checked_paths.add(fast_keeper)
-            try:
-                verify_media_integrity(fast_keeper)
-            except Exception:
-                pass
-            else:
+            passed = planner_keeper_pass(fast_keeper)
+            if passed is None:
+                for info, source, *_ in members:
+                    if source != fast_keeper and info.get("hash"):
+                        losers[info["hash"].lower()] = None
+                continue
+            members_to_check = [member for member in members if member[1] != fast_keeper]
+            if passed:
                 playable_members.append((fast_member[0], fast_keeper, fast_member[2], fast_member[3]))
                 # Only skip alternatives if the selected copy also covers English.
                 if english_subtitle_status(fast_keeper, check_untagged=group_names == {"MeGusta"}) is True:
                     members_to_check = []
-                else:
-                    members_to_check = [member for member in members if member[1] != fast_keeper]
-            if not playable_members:
-                members_to_check = [member for member in members if member[1] != fast_keeper]
         else:
             members_to_check = members
         for info, source, group, rule, _, _ in members_to_check:
-            if source in checked_paths:
-                continue
-            try:
-                verify_media_integrity(source)
-            except Exception:
-                continue
-            playable_members.append((info, source, group, rule))
+            passed = planner_keeper_pass(source)
+            if passed is None:
+                # Missing evidence is not a failed decode. Never discard an
+                # untested revision or edition in favour of a cached sibling.
+                for sibling, *_ in members:
+                    if sibling.get("hash"):
+                        losers[sibling["hash"].lower()] = None
+                playable_members.clear()
+                break
+            if passed:
+                playable_members.append((info, source, group, rule))
+        if not playable_members:
+            continue
         # Judas is a preferred option for complete batches, but a single-episode
         # Judas release must not displace an available ASW/SubsPlease/Trix copy.
         if any(group in NON_JUDAS_PREFERRED for _, _, group, _ in playable_members):
@@ -5211,7 +5234,11 @@ def build_plan(
                 row["reason"] = "selective season recovery; verify via media-episode-recovery-detach-plan"
                 rows.append(row)
                 continue
-            duplicate_keeper = duplicate_losers.get(str(info.get("hash") or "").lower())
+            duplicate_keeper = duplicate_losers.get(row_hash)
+            if row_hash in duplicate_losers and duplicate_keeper is None:
+                row["reason"] = "duplicate awaiting cached playback evidence; retain both copies"
+                rows.append(row)
+                continue
             if duplicate_keeper is not None:
                 row["action"] = "delete_qbt_duplicate"
                 row["status"] = "apply"
