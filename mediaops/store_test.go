@@ -205,6 +205,37 @@ func TestLiveMoveSpeedExpiresAndDoesNotReplaceLastMove(t *testing.T) {
 	check(0)
 }
 
+func TestQueueWaitAndActiveAge(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, status := range []string{"partial", "running"} {
+		if err := store.UpsertPlan(Run{ID: status, Task: "sort", QueueName: "qbt-sort", Status: status},
+			[]PlanItem{{ID: "waiting", State: "pending"}, {ID: "review", State: "held"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.db.Exec(`UPDATE media_ops_items SET created_at=CASE WHEN run_id='running' AND state='pending' THEN ? ELSE ? END`,
+		time.Now().UTC().Add(-time.Minute).Format(timeLayout), time.Now().UTC().Add(-time.Hour).Format(timeLayout)); err != nil {
+		t.Fatal(err)
+	}
+	q := QueueStatus{Name: "qbt-sort"}
+	if err := store.populateQueueStats(&q); err != nil || q.WaitingItems != 1 || q.OldestWaitMS < 59000 || q.OldestWaitMS > 70000 || q.LongestActiveMS != 0 {
+		t.Fatalf("waiting: %+v %v", q, err)
+	}
+	if err := store.UpdateItem("running", "waiting", "running", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE media_ops_items SET active_started_at=? WHERE state='running'`, time.Now().UTC().Add(-3*time.Second).Format(timeLayout)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.populateQueueStats(&q); err != nil || q.WaitingItems != 0 || q.OldestWaitMS != 0 || q.LongestActiveMS < 2900 || q.LongestActiveMS > 13000 {
+		t.Fatalf("active: %+v %v", q, err)
+	}
+}
+
 func TestQueueStatsWithoutRunningItemsStillReturnsSnapshot(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
 	if err != nil {

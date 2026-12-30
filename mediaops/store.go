@@ -145,6 +145,9 @@ type QueueStatus struct {
 	Failed                  int     `json:"failed"`
 	Interrupted             int     `json:"interrupted"`
 	CurrentItems            int     `json:"currentItems"`
+	WaitingItems            int     `json:"waitingItems"`
+	OldestWaitMS            int64   `json:"oldestWaitMs"`
+	LongestActiveMS         int64   `json:"longestActiveMs"`
 	LifetimeItems           int64   `json:"lifetimeItems"`
 	FinishedItems           int64   `json:"finishedItems"`
 	Past24Items             int64   `json:"past24Items"`
@@ -1568,18 +1571,30 @@ func (s *Store) populateQueueStats(queue *QueueStatus) error {
 	queue.Paused = paused
 	cutoff := time.Now().UTC().Add(-24 * time.Hour).Format(timeLayout)
 	var timingSamples int64
-	err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(state='running'),0),
+	var oldest, active string
+	err := s.db.QueryRow(`WITH live AS (SELECT id FROM media_ops_runs WHERE status IN ('queued','running'))
+SELECT COUNT(*), COUNT(*) FILTER (WHERE state='running' AND run_id IN live),
+COUNT(*) FILTER (WHERE state='pending' AND run_id IN live),
+COALESCE(MIN(created_at) FILTER (WHERE state='pending' AND run_id IN live),''),
+COALESCE(MIN(NULLIF(active_started_at,'')) FILTER (WHERE state='running' AND run_id IN live),''),
 COALESCE(SUM(finished_at<>''),0), COALESCE(SUM(finished_at>=?),0),
 COUNT(CASE WHEN finished_at<>'' AND elapsed_ms>0 THEN 1 END),
 COALESCE(MIN(CASE WHEN finished_at<>'' AND elapsed_ms>0 THEN elapsed_ms END),0),
 COALESCE(AVG(CASE WHEN finished_at<>'' AND elapsed_ms>0 THEN elapsed_ms END),0),
 COALESCE(MAX(CASE WHEN finished_at<>'' AND elapsed_ms>0 THEN elapsed_ms END),0)
 FROM media_ops_items WHERE queue_name=?`, cutoff, queue.Name).Scan(
-		&queue.LifetimeItems, &queue.CurrentItems, &queue.FinishedItems, &queue.Past24Items,
+		&queue.LifetimeItems, &queue.CurrentItems, &queue.WaitingItems, &oldest, &active, &queue.FinishedItems, &queue.Past24Items,
 		&timingSamples, &queue.MinElapsedMS, &queue.AverageElapsedMS, &queue.MaxElapsedMS)
 	if err != nil {
 		return err
 	}
+	age := func(stamp string) int64 {
+		if t := mustParseTime(stamp); !t.IsZero() {
+			return max(0, time.Since(t).Milliseconds())
+		}
+		return 0
+	}
+	queue.OldestWaitMS, queue.LongestActiveMS = age(oldest), age(active)
 	queue.TimingSamples = timingSamples
 	if timingSamples > 0 {
 		limit := int64(1)

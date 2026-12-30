@@ -22,7 +22,7 @@ const source = readFileSync(componentPath, 'utf8');
 test('item statistics distinguish live FFmpeg from previous move rate', () => {
   for (const field of ['currentItems', 'lifetimeItems', 'past24Items', 'minElapsedMs',
     'medianElapsedMs', 'averageElapsedMs', 'maxElapsedMs', 'currentFFmpegSpeedX',
-    'lastMoveMiBPerSecond', 'currentMoveMiBPerSecond']) {
+    'lastMoveMiBPerSecond', 'currentMoveMiBPerSecond', 'waitingItems', 'oldestWaitMs', 'longestActiveMs']) {
     assert.ok(source.includes('queue.' + field), field);
   }
 });

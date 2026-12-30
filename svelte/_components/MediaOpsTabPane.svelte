@@ -408,13 +408,19 @@
     <h2>Item performance</h2>
     <div class="mediaOpsTableWrap">
       <table class="mediaOpsTable mediaOpsPerformance">
-        <colgroup><col style="width:19%"><col><col><col><col><col><col><col><col style="width:20%"></colgroup>
-        <thead><tr><th>Lane</th><th>Active</th><th>Done 24h</th><th>Lifetime</th><th>Min</th><th>Median</th><th>Mean</th><th>Max</th><th>Throughput</th></tr></thead>
+        <colgroup><col style="width:17%"><col style="width:11%"><col style="width:11%"><col><col><col><col><col><col><col style="width:18%"></colgroup>
+        <thead><tr><th>Lane</th><th>Waiting</th><th>Active</th><th>Done 24h</th><th>Lifetime</th><th>Min</th><th>Median</th><th>Mean</th><th>Max</th><th>Throughput</th></tr></thead>
         <tbody>
           {#each queues as queue (queue.name)}
             <tr>
               <td>{queueLabel(queue.name)}</td>
-              <td>{queue.currentItems ?? '-'}</td><td>{queue.past24Items ?? '-'}</td><td>{queue.lifetimeItems ?? '-'}</td>
+              <td>{queue.waitingItems ?? '-'}
+                {#if queue.waitingItems > 0}<div class="muted">Oldest {duration(queue.oldestWaitMs)}</div>{/if}
+              </td>
+              <td>{queue.currentItems ?? '-'}
+                {#if queue.longestActiveMs > 0}<div class="muted">Longest {duration(queue.longestActiveMs)}</div>{/if}
+              </td>
+              <td>{queue.past24Items ?? '-'}</td><td>{queue.lifetimeItems ?? '-'}</td>
               {#each [queue.minElapsedMs, queue.medianElapsedMs, queue.averageElapsedMs, queue.maxElapsedMs] as ms}
                 <td>{queue.timingSamples ? duration(ms) : '-'}</td>
               {/each}
@@ -589,7 +595,7 @@
   .mediaOpsDiagnosis { display:flex; flex-wrap:wrap; gap:6px 18px; padding:8px 0; font-size:12px; border-bottom:1px solid var(--line); }
   .mediaOpsTableWrap { overflow:auto; max-height:calc(100vh - 310px); border-top:1px solid var(--line); }
   .mediaOpsTable { width:100%; min-width:760px; table-layout:fixed; border-collapse:collapse; font-size:13px; }
-  .mediaOpsPerformance { min-width:1060px; font-variant-numeric:tabular-nums; }
+  .mediaOpsPerformance { min-width:1240px; font-variant-numeric:tabular-nums; }
   .mediaOpsTimelineTable, .mediaOpsRunsTable, .mediaOpsItemsTable { min-width:1080px; }
   .mediaOpsTable th, .mediaOpsTable td { padding:9px 10px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; overflow-wrap:anywhere; }
   .mediaOpsTable th { position:sticky; top:0; background:var(--panel); z-index:1; }
