@@ -677,6 +677,23 @@ class FollowUpTest(unittest.TestCase):
                 review.review(batch, "english-subtitles")
             pin.assert_called_once_with([batch])
 
+    def test_numbered_specials_are_not_tv_gaps(self):
+        title = "Teekyuu S03 Specials 2014 [2Ew0]"
+        with tempfile.TemporaryDirectory() as tmp:
+            files = []
+            for ep, size in enumerate((62475110, 82198108), 1):
+                path = Path(tmp) / f"[DeadFish] Teekyuu 3 - {ep:02} - Special [BD][720p][AAC].mp4"
+                with path.open("wb") as handle:
+                    handle.truncate(size)
+                files.append(path)
+            self.assertEqual(review.episodes(title, files),
+                             ("completed", review.NUMBERED_SPECIAL_COVERAGE))
+            for subset in (files[:1], files * 2, [files[0], files[0]]):
+                self.assertEqual(review.episodes(title, subset)[0], "review")
+            self.assertEqual(review.episodes(title.replace(" Specials", ""), files)[0], "review")
+            files[1].write_bytes(b"short")
+            self.assertEqual(review.episodes(title, files)[0], "review")
+
     def test_special_with_two_editions_requires_the_reviewed_pair(self):
         title = "Go! Go! 575, Meippai ni, Hajiketeru Special 2014"
         with tempfile.TemporaryDirectory() as tmp:

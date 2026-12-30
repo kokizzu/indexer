@@ -977,6 +977,19 @@ SPECIAL_RELEASES = {
     },
 }
 
+NUMBERED_SPECIALS = {
+    "Teekyuu S02 Specials 2013": {
+        "[DeadFish] Teekyuu 2: Senpai to Chokorēto Kōjō - 01 - OVA [BD][720p][AAC].mp4": 59201811,
+        "[DeadFish] Teekyuu 2: Senpai to Chihiro no Kamikakushi - 02 - OVA [BD][720p][AAC].mp4": 59254256,
+    },
+    "Teekyuu S03 Specials 2014": {
+        "[DeadFish] Teekyuu 3 - 01 - Special [BD][720p][AAC].mp4": 62475110,
+        "[DeadFish] Teekyuu 3 - 02 - Special [BD][720p][AAC].mp4": 82198108,
+    },
+}
+NUMBERED_SPECIAL_COVERAGE = "Reviewed specials complete; separate from TV episodes"
+
+
 REVIEWED_BATCHES = {
     # The EMBER release omits the series title. Never infer membership from
     # bare SxxExx numbers alone or use this exception for episode recovery.
@@ -1053,6 +1066,15 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
         elif others and not (releases := release_episodes(others)):
             if len(others) != 1 or not disjoint_predecessor(scope, Path(min(others))):
                 return "review", f"Possible season overlap ({len(others)}); verify editions: {min(others)}"
+    # Specials share the TV season number but must never drive TV gap recovery.
+    name, _, marker = title.partition(" [")
+    specials = NUMBERED_SPECIALS.get(name)
+    if specials:
+        if (not duplicate_peer and not releases and len(files) == len(specials)
+                and re.fullmatch(rf"{len(specials)}Ew(?:\d+|X|E)\]", marker)
+                and {f.name: f.stat().st_size for f in files} == specials):
+            return "completed", NUMBERED_SPECIAL_COVERAGE
+        return "review", "Special release manifest changed; verify separately from TV"
     reviewed = reviewed_batch_total(title, files)
     if reviewed and not duplicate_peer and not releases and (not totals or reviewed in totals):
         return "completed", f"{KNOWN_COVERAGE}{reviewed} (reviewed batch)"
@@ -1478,6 +1500,8 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
                 deadfish = old.startswith("Ambiguous title or numbering: [DeadFish] ")
                 eligible = state == "review" and (reason.startswith("Possible season overlap (")
                                                   or (deadfish and reason.startswith("Unqueued: ")))
+                if deadfish and state == "completed" and reason == NUMBERED_SPECIAL_COVERAGE:
+                    eligible = True
                 if state == "completed" and reason.startswith(KNOWN_COVERAGE) and reason.endswith(" (reviewed batch)"):
                     eligible = True
             elif recovery:
