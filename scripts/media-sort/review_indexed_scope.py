@@ -1039,6 +1039,10 @@ def reviewed_batch_total(title, files):
 UNKNOWN_TOTAL = "Contiguous so far; authoritative total unknown"
 
 
+def husband_2026_folder(title):
+    return title.partition("[")[0].strip() == "The Husband, Gyeolhonui Wanseong S01 2026"
+
+
 def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_folders, *,
              on_gaps=None, duplicate_peer=None, peer_episodes=(), on_existing_gap=None):
     season = re.findall(r"(?i)\bS(\d{1,3})\b", title)
@@ -1060,6 +1064,10 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
     if number == 1 and {"gift", "gipeuteu"} <= aliases and re.search(
             r"(?i)\bS0?1\s+2026\s*$", title.partition("[")[0]):
         aliases.add("gift2026")
+    # The sorter places the release year after the season, unlike both release groups.
+    if husband_2026_folder(title):
+        aliases.update(map(norm, sorter.HUSBAND_2026_TITLES))
+        totals.add(SEASON_TOTALS[("thehusband2026", 1)])
     files = regular_files(prefix, number, files)
     if not check_segment_order(prefix, number, files, totals):
         return "review", "Conflicting segment order; match titles before gap recovery"
@@ -1633,6 +1641,9 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage", stories
                     eligible = True
                 if (state == "completed" and reason == KNOWN_COVERAGE + "4"
                         and scope.name.startswith(sorter.NARUMI_LABEL + " S01 ")):
+                    eligible = True
+                if (state == "completed" and husband_2026_folder(scope.name)
+                        and reason == KNOWN_COVERAGE + str(SEASON_TOTALS[("thehusband2026", 1)])):
                     eligible = True
             elif recovery:
                 scheduled = f"Unqueued: none; scheduled: {recovery[1]}; qB: none; stalled 7d: none; "

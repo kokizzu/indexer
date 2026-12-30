@@ -744,6 +744,16 @@ class FollowUpTest(unittest.TestCase):
         self.assertFalse(review.season_overlaps(Path("Golden Kamuy S04"), 4,
                                                 {"goldenkamuy"}, [Path("Golden Kamuy 2018 [62Ew0]")]))
 
+    def test_dated_husband_matches_sorter_folder_without_matching_other_years(self):
+        title = "The Husband, Gyeolhonui Wanseong S01 2026 [12Ew0]"
+        files = [Path(f"The.Husband.2026.S01E{n:02d}.720p.HEVC.x265-MeGusta.mkv") for n in range(1, 13)]
+        files[1] = Path("The Husband 2026 S01E02 1080p DSNP WEB-DL AAC2 0 H 264-playWEB[EZTVx.to].mkv")
+        self.assertEqual(review.episodes(title, files), ("completed", review.KNOWN_COVERAGE + "12"))
+        self.assertEqual(review.episodes(title, files[:-1])[0], "review")
+        for wrong in (title.replace("2026", "2025"), title.replace("S01", "S02"),
+                      title.replace(", Gyeolhonui Wanseong", "")):
+            self.assertEqual(review.episodes(wrong, files)[0], "review")
+
     def test_subtitles_accept_only_stable_image_only_screens(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(review, "PinnedPaths") as pins:
             scope = Path(temp).resolve() / "The Husband 2026 S01 [1,3-12of_w0]"
