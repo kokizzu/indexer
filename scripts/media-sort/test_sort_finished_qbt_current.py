@@ -1317,6 +1317,20 @@ def test_single_qbt_candidate_skips_duplicate_probes() -> None:
     with patch.object(Path, "is_file", side_effect=AssertionError("unexpected duplicate probe")):
         assert MODULE.qbt_episode_duplicate_losers([({"name": source.name}, source)]) == {}
 
+    # Distinct episodes in a season cannot collide with each other in qB.
+    candidates = []
+    rules = []
+    for episode in (13, 14, 33, 34):
+        path = Path(f"/downloads/Kiff S02E{episode} 1080p.mkv")
+        candidates.append(({"name": path.name}, path))
+        rules.append(MODULE.Rule("kiff", "anime_episode", MODULE.ANIME_STAGING,
+                                 "Kiff", ("Kiff",), 2, episode))
+    with patch.object(Path, "is_file", return_value=True), patch.object(
+        MODULE, "rule_for", side_effect=rules
+    ), patch.object(MODULE, "destination_for") as destination:
+        assert MODULE.qbt_episode_duplicate_losers(candidates) == {}
+        destination.assert_not_called()
+
 
 def test_qbt_episode_duplicate_losers_preserves_omake_scope_and_uncertain_editions() -> None:
     with tempfile.TemporaryDirectory() as temp:

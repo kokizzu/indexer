@@ -3897,7 +3897,11 @@ def qbt_episode_duplicate_losers(
     if len(candidates) < 2:
         return {}
 
-    grouped: list[list[tuple[dict[str, Any], Path, str, Rule, frozenset[str], str]]] = []
+    # A unique episode cannot lose to another qB entry. Avoid a second library
+    # lookup for it here; build_plan still checks the library for every winner.
+    eligible = []
+    seen = set()
+    repeated = set()
     for info, source in candidates:
         if not source.is_file():
             continue
@@ -3918,6 +3922,16 @@ def qbt_episode_duplicate_losers(
             continue
         title_keys = episode_rule_title_keys(rule)
         if not title_keys:
+            continue
+        key = (rule.kind, rule.season, rule.episode)
+        if key in seen:
+            repeated.add(key)
+        seen.add(key)
+        eligible.append((key, info, source, rule, title_keys))
+
+    grouped: list[list[tuple[dict[str, Any], Path, str, Rule, frozenset[str], str]]] = []
+    for key, info, source, rule, title_keys in eligible:
+        if key not in repeated:
             continue
         auxiliary_scope = episode_auxiliary_scope(
             str(info.get("name") or source.name), source.stem, source.parent.name,
