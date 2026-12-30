@@ -2,6 +2,7 @@
 """Regression checks for contextual season routing and scoped qB applies."""
 
 import importlib.util
+import errno
 import hashlib
 import io
 import json
@@ -1803,28 +1804,225 @@ def test_high_korea_eastern_staging():
     assert "highkoreaundertheinfluence" not in MODULE.library_title_hints([{"name": other}])
 
 
-def test_husband_2026_eastern_routing_avoids_parallel_season():
-    root = MODULE.WESTERN_FINAL.parent / "_ws2sort"
-    peer = root / "The Husband 2026 S01 [1,3-12of_w0]"
-    name = "The Husband 2026 S01E02 1080p DSNP WEB-DL AAC2 0 H 264-playWEB"
-    source = peer / (name + "[EZTVx.to].mkv")
-    assert "gyeolhonuiwanseong" in MODULE.library_title_hints([{"name": name}])
-    rule = MODULE.rule_for(None, {"name": name}, source)
-    assert (rule.root, rule.season, rule.episode, rule.total) == (MODULE.EASTERN_STAGING, 1, 2, 12)
-    other = name.replace("2026", "2023")
-    assert MODULE.rule_for(None, {"name": other}, root / other).root != MODULE.EASTERN_STAGING
-    row = {"path": str(peer), "is_dir": 1}
-    with patch.object(MODULE, "matching_dirs", return_value=[]), patch.object(
-        MODULE, "indexed_children", side_effect=lambda p: [row] if p == root else [],
-    ), patch.object(MODULE, "indexed_videos", return_value=[{"path": str(source)}]):
+def test_final_table_korean_episode_completes_existing_eastern_season():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        eastern_final = root / "_es"
+        eastern_staging = root / "_es2sort"
+        eastern_final.mkdir()
+        eastern_staging.mkdir()
+        existing = eastern_staging / "Final Table S01 2026 [-2,4-12of12Ew0]=check=raw"
+        existing.mkdir()
+        for episode in (*range(1, 3), *range(4, 13)):
+            (existing / f"Final Table S01E{episode:02d}.mkv").touch()
+        source = existing / "파이널 테이블.E03.261031.720p-NEXT.mp4"
+        source.touch()
+        name = source.name
+        old_final, old_staging = MODULE.EASTERN_FINAL, MODULE.EASTERN_STAGING
+        MODULE.EASTERN_FINAL, MODULE.EASTERN_STAGING = eastern_final, eastern_staging
+        MODULE.reset_library_index()
         try:
-            MODULE.destination_for(rule, source)
-        except ValueError as exc:
-            assert str(peer) in str(exc)
-        else:
-            raise AssertionError("created a second season while the Western copy exists")
-        row["path"] = str(root / "The Husband 2023 S01 [1of_w0]")
-        assert MODULE.destination_for(rule, source)[0].parent == MODULE.EASTERN_STAGING
+            rule = MODULE.rule_for(None, {"name": name}, source)
+            assert rule is not None
+            assert (rule.key, rule.kind, rule.root, rule.season, rule.episode, rule.total) == (
+                "final_table_2026", "live_action_episode", eastern_staging, 1, 3, 12,
+            )
+            destination, old, rename_from, existing_episodes, merge_sources = MODULE.destination_for(
+                rule, source,
+            )
+            assert destination == eastern_final / "Final Table, 파이널 테이블 S01 2026 [12Ew0]=check=raw"
+            assert old == destination
+            assert rename_from == existing
+            assert existing_episodes == set((*range(1, 3), *range(4, 13)))
+            assert merge_sources == []
+        finally:
+            MODULE.EASTERN_FINAL, MODULE.EASTERN_STAGING = old_final, old_staging
+            MODULE.reset_library_index()
+
+
+def test_husband_2026_reconciles_existing_western_staging_season():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        old_final, old_eastern_final, old_eastern_staging = (
+            MODULE.WESTERN_FINAL, MODULE.EASTERN_FINAL, MODULE.EASTERN_STAGING,
+        )
+        MODULE.WESTERN_FINAL = root / "_ws"
+        MODULE.EASTERN_FINAL = root / "_es"
+        MODULE.EASTERN_STAGING = root / "_es2sort"
+        western_staging = root / "_ws2sort"
+        peer = western_staging / "The Husband 2026 S01 [1,3-12of_w0]"
+        peer.mkdir(parents=True)
+        name = "The Husband 2026 S01E02 1080p DSNP WEB-DL AAC2 0 H 264-playWEB"
+        source = peer / (name + "[EZTVx.to].mkv")
+        source.touch()
+        for episode in (*range(1, 2), *range(3, 13)):
+            (peer / f"The.Husband.2026.S01E{episode:02d}.720p.mkv").touch()
+        MODULE.reset_library_index()
+        try:
+            assert "gyeolhonuiwanseong" in MODULE.library_title_hints([{"name": name}])
+            rule = MODULE.rule_for(None, {"name": name}, source)
+            assert (rule.root, rule.season, rule.episode, rule.total) == (
+                MODULE.EASTERN_STAGING, 1, 2, 12,
+            )
+            other = name.replace("2026", "2023")
+            other_rule = MODULE.rule_for(None, {"name": other}, root / other)
+            assert other_rule is None or other_rule.root != MODULE.EASTERN_STAGING
+            destination, old, rename_from, existing_episodes, merge_sources = MODULE.destination_for(
+                rule, source,
+            )
+            assert destination == MODULE.EASTERN_FINAL / "The Husband, Gyeolhonui Wanseong S01 2026 [12Ew0]"
+            assert old == destination
+            assert rename_from is None
+            assert merge_sources == [peer]
+            assert existing_episodes == set(range(1, 13))
+        finally:
+            MODULE.WESTERN_FINAL, MODULE.EASTERN_FINAL, MODULE.EASTERN_STAGING = (
+                old_final, old_eastern_final, old_eastern_staging,
+            )
+            MODULE.reset_library_index()
+
+
+def test_merge_item_resumes_verified_cross_volume_copy():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        source = root / "source" / "episode.mkv"
+        destination = root / "destination" / "episode.mkv"
+        source.parent.mkdir()
+        destination.parent.mkdir()
+        payload = bytes(range(256)) * 4097
+        source.write_bytes(payload)
+        partial = MODULE.merge_transfer_partial_path(source, destination)
+        partial.write_bytes(payload[:123457])
+        original_rename = Path.rename
+
+        def cross_device_once(path, target):
+            if path == source:
+                raise OSError(errno.EXDEV, "simulated cross-volume move")
+            return original_rename(path, target)
+
+        with patch.object(Path, "rename", cross_device_once):
+            MODULE.move_merge_item(source, destination)
+        assert not source.exists()
+        assert destination.read_bytes() == payload
+        assert not partial.exists()
+
+
+def test_merge_item_same_volume_rename_ignores_expected_ctime_change():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        source = root / "source" / "episode.mkv"
+        destination = root / "destination" / "episode.mkv"
+        source.parent.mkdir()
+        destination.parent.mkdir()
+        payload = bytes(range(251)) * 257
+        source.write_bytes(payload)
+        before = source.stat()
+        MODULE.move_merge_item(source, destination)
+        after = destination.stat()
+        assert not source.exists()
+        assert destination.read_bytes() == payload
+        assert (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) == (
+            after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns,
+        )
+
+
+def test_qbt_merge_verifies_cross_volume_files_before_detaching():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        old = root / "_ws2sort" / "The Husband S01 [1,3-12of_w0]"
+        old.mkdir(parents=True)
+        destination_dir = root / "_es" / "The Husband, Gyeolhonui Wanseong S01 [12Ew0]"
+        qbt_source = old / "The.Husband.S01E02.mkv"
+        qbt_source.write_bytes(b"qB verified episode")
+        other = [qbt_source]
+        for episode in (*range(1, 2), *range(3, 13)):
+            path = old / f"The.Husband.S01E{episode:02d}.mkv"
+            path.write_bytes(f"episode {episode}".encode())
+            other.append(path)
+        destination = destination_dir / qbt_source.name
+        merge_plan = "|".join(
+            f"move=>{source}=>{destination_dir / source.name}" for source in other
+        )
+
+        class HusbandQbt:
+            def __init__(self) -> None:
+                self.active = True
+                self.path = qbt_source
+                self.save_path = old
+                self.stale_info = None
+
+            def info(self, torrent_hash=None):
+                if not self.active or torrent_hash not in (None, "husband-test"):
+                    return []
+                if self.stale_info is not None:
+                    stale_path, stale_save_path = self.stale_info
+                    self.stale_info = None
+                    return [{
+                        "hash": "husband-test", "name": "The Husband S01E02",
+                        "progress": 1, "amount_left": 0,
+                        "content_path": str(stale_path), "save_path": str(stale_save_path),
+                    }]
+                return [{
+                    "hash": "husband-test", "name": "The Husband S01E02",
+                    "progress": 1, "amount_left": 0,
+                    "content_path": str(self.path), "save_path": str(self.save_path),
+                }]
+
+            def files(self, _torrent_hash):
+                return [{"name": self.path.name, "size": self.path.stat().st_size, "priority": 1}]
+
+            def set_location(self, _torrent_hash, location):
+                stale_path, stale_save_path = self.path, self.save_path
+                target = location / self.path.name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                self.path.rename(target)
+                self.path = target
+                self.save_path = location
+                self.stale_info = (stale_path, stale_save_path)
+
+            def delete(self, _torrent_hash, delete_files):
+                assert delete_files is False
+                self.active = False
+
+        row = {
+            "status": "apply", "action": "move_remove_qbt", "hash": "husband-test",
+            "qbt_name": "The Husband S01E02", "source": str(qbt_source),
+            "source_size": str(qbt_source.stat().st_size),
+            "destination_dir": str(destination_dir), "destination": str(destination),
+            "rename_from": "", "cleanup_path": "", "cleanup_size": "",
+            "cleanup_extras": "[]", "merge_plan": merge_plan,
+            "merge_sources": str(old), "batch_members": "[]", "batch_cleanup_dirs": "[]",
+        }
+        original_rename = Path.rename
+        original_sleep = MODULE.time.sleep
+        original_move = MODULE.move_merge_item
+        failed_once = False
+
+        def cross_device_existing_files(path, target):
+            if path.parent == old and path != qbt_source:
+                raise OSError(errno.EXDEV, "simulated cross-volume season merge")
+            return original_rename(path, target)
+
+        def interrupt_once(source, target, pins=None):
+            nonlocal failed_once
+            if source == other[2] and not failed_once:
+                failed_once = True
+                raise OSError("simulated interruption after first verified member")
+            return original_move(source, target, pins)
+
+        qbt = HusbandQbt()
+        with patch.object(Path, "rename", cross_device_existing_files), \
+                patch.object(MODULE, "move_merge_item", interrupt_once), \
+                patch.object(MODULE, "MEDIA_MOUNT_PREFLIGHT_ACTIVE", False), \
+                patch.object(MODULE.time, "sleep", lambda _seconds: None):
+            interrupted = MODULE.apply_rows(qbt, [row])[0]
+            assert interrupted["result"] == "error", interrupted
+            assert qbt.active and destination.is_file()
+            assert not other[1].exists() and (destination_dir / other[1].name).is_file()
+            result = MODULE.apply_rows(qbt, [row])[0]
+        assert result["result"] == "moved_and_qbt_removed", result
+        assert not qbt.active and not old.exists()
+        assert all((destination_dir / source.name).is_file() for source in other)
 
 
 def test_miraculous_megusta_is_animation_in_western_staging():
@@ -1913,6 +2111,15 @@ def test_other_way_accented_scope_and_exact_season() -> None:
         (root / "90 Day Fiancé S08 [13Ew0]").mkdir()
         (root / "90 Day Fiancé: The Other Way S07 [13Ew0]").mkdir()
         assert MODULE.matching_dirs(root, (title,), 8) == [expected]
+
+
+def test_s01_alias_matches_legacy_seasonless_folder() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        legacy = root / "The Fable 2024 [25EwX]"
+        legacy.mkdir()
+        assert MODULE.matching_dirs(root, ("The Fable S01",), 1) == [legacy]
+        assert not MODULE.matching_dirs(root, ("The Fable S02",), 2)
 
 
 def test_library_title_hints_drop_per_episode_release_noise() -> None:
@@ -2439,11 +2646,24 @@ def main() -> None:
         test_black_clover_s02_finale_stays_in_existing_final_season()
         print("PASS Black Clover S02 E183 completes and merges into _as")
         return
+    if focused_case == "the-husband":
+        test_husband_2026_reconciles_existing_western_staging_season()
+        test_merge_item_resumes_verified_cross_volume_copy()
+        test_qbt_merge_verifies_cross_volume_files_before_detaching()
+        print("PASS The Husband S01 reconciles exact legacy staging season into _es")
+        return
+    if focused_case == "the-fable-alias":
+        test_s01_alias_matches_legacy_seasonless_folder()
+        print("PASS S01 aliases match legacy seasonless library folders")
+        return
     if focused_case:
         raise SystemExit(f"unknown MEDIA_SORT_TEST_CASE: {focused_case}")
     test_preferred_episode_in_stale_marker_folder()
     test_high_korea_eastern_staging()
-    test_husband_2026_eastern_routing_avoids_parallel_season()
+    test_final_table_korean_episode_completes_existing_eastern_season()
+    test_husband_2026_reconciles_existing_western_staging_season()
+    test_merge_item_resumes_verified_cross_volume_copy()
+    test_qbt_merge_verifies_cross_volume_files_before_detaching()
     test_miraculous_megusta_is_animation_in_western_staging()
     test_miraculous_s06_mixed_orders_keep_separate_stories()
     test_short_cartoon_title_finds_existing_western_staging()

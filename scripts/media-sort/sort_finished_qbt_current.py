@@ -9,6 +9,7 @@ apply mode consumes the exact TSV produced by plan mode.
 from __future__ import annotations
 
 import csv
+import errno
 import filecmp
 from functools import lru_cache
 import hashlib
@@ -17,6 +18,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import sys
 import time
 import zlib
@@ -2365,6 +2367,19 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
             parsed[0], parsed[1], year=2026, total=7,
         )
 
+    final_table_matches = [
+        re.match(r"^파이널[ ._-]*테이블[ ._-]*E0*(\d{1,2})(?=[ ._-]|$)", value, re.I)
+        for value in (name, source.name)
+    ]
+    if all(final_table_matches) and final_table_matches[0].group(1) == final_table_matches[1].group(1):
+        episode = int(final_table_matches[0].group(1))
+        if 1 <= episode <= 12:
+            aliases = ("Final Table", "파이널 테이블")
+            return Rule(
+                "final_table_2026", "live_action_episode", EASTERN_STAGING,
+                ", ".join(aliases), aliases, 1, episode, year=2026, total=12,
+            )
+
     if parsed and parsed[0] == 1 and norm(display_title(name)) in HUSBAND_2026_KEYS:
         return Rule(
             "the_husband_2026", "live_action_episode", EASTERN_STAGING,
@@ -3150,6 +3165,13 @@ def matching_dirs(
     auxiliary_scope: str | None = None,
 ) -> list[Path]:
     alias_keys = {norm(alias) for alias in aliases if norm(alias)}
+    if season == 1:
+        for alias in aliases:
+            legacy_s01 = re.search(r"\s+(?:S0*1|Season\s*0*1)\s*$", alias, re.IGNORECASE)
+            if legacy_s01:
+                base_alias = alias[:legacy_s01.start()].strip()
+                if base_alias:
+                    alias_keys.add(norm(base_alias))
     if alias_keys & OTHER_WAY_KEYS:
         alias_keys.update(OTHER_WAY_KEYS)
     matches: list[Path] = []
@@ -4468,7 +4490,12 @@ def destination_for(
 
     assert rule.season is not None and rule.episode is not None
     search_roots = [rule.root]
-    if rule.kind == "anime_episode" and rule.root == ANIME_STAGING:
+    if rule.key == "the_husband_2026":
+        search_roots = [
+            EASTERN_FINAL, rule.root,
+            WESTERN_FINAL.parent / "_ws2sort", WESTERN_FINAL.parent / "_w2sort",
+        ]
+    elif rule.kind == "anime_episode" and rule.root == ANIME_STAGING:
         search_roots = [ANIME_FINAL, ANIME_STAGING]
     elif rule.kind == "live_action_episode" and rule.root.name == "_ws2sort":
         search_roots = [WESTERN_FINAL, rule.root]
@@ -4499,7 +4526,7 @@ def destination_for(
                 peer = Path(entry["path"])
                 label = re.fullmatch(r"(.+) S(\d+)(?: (?:19|20)\d{2})?", folder_base(peer.name), re.I)
                 if (label and int(label[2]) == rule.season and norm(label[1]) in keys
-                        and indexed_videos(peer)):
+                        and indexed_videos(peer) and peer not in matches):
                     kind = "cartoon" if rule.kind == "anime_episode" else "eastern"
                     raise ValueError(f"existing western staging season requires {kind} reconciliation: {peer}")
     if rule.key == "existing_library_episode_continuation":
@@ -4594,6 +4621,8 @@ def destination_for(
         target_root = EASTERN_FINAL
     display = rule.display
     if old and rule.key not in {
+        "final_table_2026",
+        "the_husband_2026",
         "vertex_force_s01",
         "superman_and_lois",
         "yowaki_max_s01",
@@ -4611,6 +4640,10 @@ def destination_for(
                 display = ", ".join(rule.aliases)
             else:
                 display = old.name[:season_match.start()].strip()
+    if rule.key == "final_table_2026":
+        display = ", ".join(rule.aliases)
+    elif rule.key == "the_husband_2026":
+        display = rule.display
     if rule.aliases == MAXTON_TITLES and norm(display) in MAXTON_KEYS:
         display = ", ".join(MAXTON_TITLES)
     year_suffix = ""
@@ -4647,6 +4680,12 @@ def destination_for(
         rename_from = None
     else:
         rename_from = old
+    legacy_western = rule.key == "the_husband_2026" and old is not None and old.parent in {
+        WESTERN_FINAL.parent / "_ws2sort", WESTERN_FINAL.parent / "_w2sort",
+    }
+    if legacy_western:
+        merge_sources = list(dict.fromkeys([*merge_sources, old]))
+        rename_from = None
     return target, target, rename_from, existing_eps, merge_sources
 
 
@@ -6299,20 +6338,146 @@ def build_merge_plan(
     )
 
 
-def apply_merge_items(serialized: str, merge_sources: str) -> None:
+def merge_transfer_partial_path(source: Path, destination: Path) -> Path:
+    key = hashlib.sha256(f"{source}\0{destination}".encode()).hexdigest()[:24]
+    return destination.parent / f".indexer-merge-{key}.partial"
+
+
+def move_merge_item(source: Path, destination: Path, pins: PinnedPaths | None = None) -> None:
+    if not source.exists():
+        if destination.is_file():
+            return
+        raise OSError(f"planned merge source missing: {source}")
+    if destination.exists():
+        if source.is_file() and destination.is_file() and same_file(source, destination):
+            source.unlink()
+            partial = merge_transfer_partial_path(source, destination)
+            if partial.exists() and same_file(partial, destination):
+                partial.unlink()
+            return
+        raise OSError(f"planned merge destination occupied: {destination}")
+
+    source_path = pins.resolve(source) if pins else source
+    destination_path = pins.resolve(destination) if pins else destination
+    if source_path.resolve(strict=True) != source or destination_path.resolve(strict=False) != destination:
+        raise ValueError("merge path no longer resolves to its planned mount location")
+    if source_path.is_symlink() or not source_path.is_file():
+        raise ValueError(f"planned merge source is not a regular file: {source}")
+    source_info = source_path.stat(follow_symlinks=False)
+    if source_info.st_nlink != 1:
+        raise ValueError(f"planned merge source has an unexpected hard-link count: {source}")
+    destination_path.parent.mkdir(parents=True, exist_ok=True)
+    if pins:
+        pins.recheck()
+    try:
+        source_path.rename(destination_path)
+        moved = destination_path.stat(follow_symlinks=False)
+        # ctime changes on a same-filesystem rename on common filesystems.
+        if ((moved.st_dev, moved.st_ino, moved.st_size, moved.st_mtime_ns)
+                != (source_info.st_dev, source_info.st_ino, source_info.st_size,
+                    source_info.st_mtime_ns) or source_path.exists()):
+            raise OSError(f"same-volume merge move did not preserve file identity: {source}")
+        if pins:
+            pins.recheck()
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+
+    partial = merge_transfer_partial_path(source, destination)
+    partial_path = pins.resolve(partial) if pins else partial
+    if partial_path.resolve(strict=False) != partial:
+        raise ValueError(f"merge partial path no longer resolves to its planned destination mount: {partial}")
+    source_fd = os.open(source_path, os.O_RDONLY | os.O_NOFOLLOW)
+    partial_fd = -1
+    try:
+        before = os.fstat(source_fd)
+        source_identity = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+        if source_identity != (
+            source_info.st_dev, source_info.st_ino, source_info.st_size,
+            source_info.st_mtime_ns, source_info.st_ctime_ns,
+        ) or not stat.S_ISREG(before.st_mode):
+            raise ValueError(f"planned merge source changed before cross-volume copy: {source}")
+        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
+        partial_fd = os.open(partial_path, flags, 0o600)
+        partial_info = os.fstat(partial_fd)
+        if (not stat.S_ISREG(partial_info.st_mode) or partial_info.st_nlink != 1
+                or partial_info.st_size > before.st_size):
+            raise ValueError(f"merge partial is not a resumable prefix: {partial}")
+        os.lseek(source_fd, 0, os.SEEK_SET)
+        os.lseek(partial_fd, 0, os.SEEK_SET)
+        copied = 0
+        digest = hashlib.sha256()
+        while block := os.read(source_fd, 1024 * 1024):
+            digest.update(block)
+            if copied < partial_info.st_size:
+                prefix = os.read(partial_fd, min(len(block), partial_info.st_size - copied))
+                if prefix != block[:len(prefix)]:
+                    raise ValueError(f"existing merge partial does not match source prefix: {partial}")
+                remainder = block[len(prefix):]
+            else:
+                remainder = block
+            view = memoryview(remainder)
+            while view:
+                written = os.write(partial_fd, view)
+                view = view[written:]
+            copied += len(block)
+            if copied % (512 * 1024 * 1024) < len(block):
+                print(f"MERGE_COPY_PROGRESS bytes={copied} source={source}", flush=True)
+        if copied != before.st_size:
+            raise OSError(f"cross-volume merge copied {copied} of {before.st_size} bytes: {source}")
+        os.fchmod(partial_fd, stat.S_IMODE(before.st_mode))
+        os.utime(partial_fd, ns=(before.st_atime_ns, before.st_mtime_ns))
+        os.fsync(partial_fd)
+        current_source = os.fstat(source_fd)
+        if (current_source.st_dev, current_source.st_ino, current_source.st_size,
+                current_source.st_mtime_ns, current_source.st_ctime_ns) != source_identity:
+            raise ValueError(f"source changed during cross-volume merge copy: {source}")
+        os.lseek(partial_fd, 0, os.SEEK_SET)
+        copied_digest = hashlib.sha256()
+        while block := os.read(partial_fd, 1024 * 1024):
+            copied_digest.update(block)
+        expected_digest = digest.hexdigest()
+        if copied_digest.hexdigest() != expected_digest:
+            raise OSError(f"cross-volume merge copy verification failed: {partial}")
+        if pins:
+            pins.recheck()
+        try:
+            os.link(partial_path, destination_path, follow_symlinks=False)
+        except FileExistsError:
+            if not destination_path.is_file() or sha256_file(destination_path) != expected_digest:
+                raise OSError(f"merge destination appeared with different content: {destination}")
+        destination_info = destination_path.stat(follow_symlinks=False)
+        if (not stat.S_ISREG(destination_info.st_mode) or destination_info.st_size != before.st_size
+                or sha256_file(destination_path) != expected_digest):
+            raise OSError(f"cross-volume merge destination verification failed: {destination}")
+        if partial_path.exists() and os.path.samefile(partial_path, destination_path):
+            partial_path.unlink()
+        if pins:
+            pins.recheck()
+        latest = source_path.stat(follow_symlinks=False)
+        if (latest.st_dev, latest.st_ino, latest.st_size, latest.st_mtime_ns, latest.st_ctime_ns) != source_identity:
+            raise ValueError(f"source changed before cross-volume retirement: {source}")
+        source_path.unlink()
+        if pins:
+            pins.recheck()
+        if source_path.exists() or not destination_path.is_file() or sha256_file(destination_path) != expected_digest:
+            raise OSError(f"cross-volume merge retirement did not verify: {source}")
+    finally:
+        os.close(source_fd)
+        if partial_fd >= 0:
+            os.close(partial_fd)
+
+
+def apply_merge_items(
+    serialized: str, merge_sources: str, pins: PinnedPaths | None = None,
+) -> None:
     for item in filter(None, serialized.split("|")):
         mode, source_text, destination_text = item.split("=>", 2)
         source = Path(source_text)
         destination = Path(destination_text)
         if mode == "move":
-            if not source.exists() and destination.exists():
-                continue
-            if not source.exists():
-                raise OSError(f"planned merge source missing: {source}")
-            if destination.exists():
-                raise OSError(f"planned merge destination occupied: {destination}")
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            source.rename(destination)
+            move_merge_item(source, destination, pins)
         elif mode == "delete":
             if not source.exists():
                 continue
@@ -7314,9 +7479,85 @@ def remove_western_alias_duplicate(client, pins, row, info, source: Path, keeper
     if snapshot() != before:
         raise ValueError("Western staging files changed after detach; duplicate retained")
     pinned_source.unlink()
-    pins.recheck()
+    if pins:
+        pins.recheck()
     if physical.exists() or source.exists() or keeper.stat().st_size != keep_size:
         raise ValueError("Western staging removal verification failed")
+
+
+def merge_plan_is_complete(row: dict[str, str]) -> bool:
+    plan = str(row.get("merge_plan") or "")
+    if not plan:
+        return False
+    for item in filter(None, plan.split("|")):
+        mode, source_text, destination_text = item.split("=>", 2)
+        source, destination = Path(source_text), Path(destination_text)
+        if mode == "move":
+            if source.exists() or not destination.is_file():
+                return False
+            if source == Path(str(row.get("source") or "")) and (
+                destination.stat().st_size != int(row.get("source_size") or 0)
+            ):
+                return False
+        elif mode == "delete":
+            if source.exists() or not destination.is_file():
+                return False
+        else:
+            return False
+    return True
+
+
+def finish_qbt_merge(
+    client: QbtClient, row: dict[str, str], pins: PinnedPaths | None,
+) -> list[dict[str, Any]]:
+    torrent_hash = row["hash"]
+    destination = Path(row["destination"])
+    deadline = time.monotonic() + 30
+    while True:
+        info = qbt_info_by_hash(client, torrent_hash)
+        if info is None or not complete(info):
+            raise QbtError("qB merge owner is no longer present and complete")
+        current = source_for(client, info)
+        if current == destination and qbt_single_video_matches(
+            client, torrent_hash, destination, int(row["source_size"]),
+        ):
+            break
+        if time.monotonic() >= deadline:
+            raise ValueError(
+                "qB moved episode did not converge to the exact planned destination "
+                f"within 30s (observed {current or 'unresolved'})"
+            )
+        time.sleep(1)
+    other_managed = current_qbt_paths(client, exclude_hash=torrent_hash)
+    merge_roots = [Path(value) for value in filter(None, row.get("merge_sources", "").split(";"))]
+    if any(path_under(path, root) for path in other_managed for root in merge_roots):
+        raise ValueError("another qB item still owns the planned merge source")
+    apply_merge_items(row.get("merge_plan", ""), row.get("merge_sources", ""), pins)
+    deleted_extras = delete_cleanup_entries(row.get("cleanup_extras", "[]"), client)
+    apply_merge_items("", row.get("merge_sources", ""), pins)
+    cleanup = Path(row["cleanup_path"]) if row.get("cleanup_path") else None
+    if cleanup and cleanup.exists():
+        if cleanup.stat().st_size != int(row.get("cleanup_size") or -1):
+            raise ValueError("preferred duplicate size changed; left it in place")
+        if any(path_under(path, cleanup) for path in current_qbt_paths(client)):
+            raise ValueError("preferred duplicate is qB-managed; left it in place")
+        cleanup.unlink()
+    if not merge_plan_is_complete(row):
+        raise OSError("planned merge did not verify; qB record retained")
+    if any(Path(path).exists() for path in merge_roots):
+        raise OSError("planned merge left files in a source directory; qB record retained")
+    if pins:
+        pins.recheck()
+    client.delete(torrent_hash, False)
+    for _ in range(30):
+        if not qbt_has_hash(client, torrent_hash):
+            break
+        time.sleep(1)
+    if qbt_has_hash(client, torrent_hash):
+        raise QbtError("qB record-only removal after verified merge did not complete")
+    if not destination.is_file() or destination.stat().st_size != int(row["source_size"]):
+        raise OSError("qB record removed but its retained episode failed final path/size verification")
+    return deleted_extras
 
 
 def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
@@ -7351,6 +7592,18 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                 preflight_media_paths(mount_paths, True)
             info = qbt_info_by_hash(client, torrent_hash)
             if info is None:
+                if row.get("action") == "move_remove_qbt" and row.get("merge_plan"):
+                    if merge_plan_is_complete(row) and not any(
+                        Path(str(entry["path"])).exists()
+                        for entry in cleanup_entries(row.get("cleanup_extras", "[]"))
+                    ):
+                        result["result"] = "moved_and_qbt_removed"
+                        result["detail"] = "recovered a fully verified merge after the exact qB record was already detached"
+                        results.append(result)
+                        continue
+                    result["detail"] = "qB owner is absent before the planned merge has a complete verified result"
+                    results.append(result)
+                    continue
                 result["result"] = "already_absent"
                 result["detail"] = "qB hash was already absent; no filesystem mutation performed"
                 results.append(result)
@@ -7392,6 +7645,19 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                 results.append(result)
                 continue
             if current_source != source:
+                destination = Path(str(row.get("destination") or ""))
+                if (row.get("action") == "move_remove_qbt" and row.get("merge_plan")
+                        and current_source == destination and destination.is_file()
+                        and destination.stat().st_size == int(row.get("source_size") or 0)):
+                    try:
+                        deleted_extras = finish_qbt_merge(client, row, pins)
+                    except (OSError, QbtError, ValueError) as exc:
+                        result["detail"] = f"resumed qB-owned merge; retained record: {exc}"
+                    else:
+                        result["result"] = "moved_and_qbt_removed"
+                        result["detail"] = f"resumed exact qB move, verified merge, and detached record; removed {len(deleted_extras)} planned extra(s)"
+                    results.append(result)
+                    continue
                 result["detail"] = f"source changed since plan: {current_source}"
                 results.append(result)
                 continue
@@ -7735,6 +8001,19 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                     break
             if not moved:
                 result["detail"] = "qB move did not verify; torrent record retained"
+                results.append(result)
+                continue
+            if row.get("merge_plan"):
+                try:
+                    deleted_extras = finish_qbt_merge(client, row, pins)
+                except (OSError, QbtError, ValueError) as exc:
+                    result["detail"] = f"qB content moved; merge incomplete and record retained for resume: {exc}"
+                else:
+                    result["result"] = "moved_and_qbt_removed"
+                    result["detail"] = (
+                        f"qB move verified; cross-volume merge verified before record-only removal; "
+                        f"removed {len(deleted_extras)} planned extra(s)"
+                    )
                 results.append(result)
                 continue
             if cleanup_entries(row.get("cleanup_extras", "[]")):
