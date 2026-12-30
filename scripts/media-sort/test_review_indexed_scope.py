@@ -744,6 +744,36 @@ class FollowUpTest(unittest.TestCase):
         self.assertFalse(review.season_overlaps(Path("Golden Kamuy S04"), 4,
                                                 {"goldenkamuy"}, [Path("Golden Kamuy 2018 [62Ew0]")]))
 
+    def test_movie_coverage_after_wrapper_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
+            base = Path(tmp).resolve()
+            scope = base / "_wSequels" / "The Kissing Booth 2018 [w0]"
+            scope.mkdir(parents=True)
+            pins.return_value.__enter__.return_value.resolve.return_value = scope
+            video = scope / "The Kissing Booth 2018 720p WEB-HD 750 MB - iExTV.mp4"
+            video.write_bytes(b"fixture")
+            (scope / "iExTV.jpg").touch()
+            lane = "episode-coverage"
+            self.assertEqual(review.review(scope, lane)[0], "review")
+            with patch.object(review.sorter, "WESTERN_MOVIE_ROOT", base), \
+                    patch.object(review.sorter, "EASTERN_MOVIE_ROOT", base / "_em"):
+                for bucket in ("_em", "_w2018", "_w201x"):
+                    self.assertTrue(review.single_movie(base / bucket / scope.name, [video]))
+                for bucket in ("_w2019", "_es", "_ws", "_as-new"):
+                    self.assertFalse(review.single_movie(base / bucket / scope.name, [video]))
+            with patch.object(review.sorter, "WESTERN_SEQUELS_ROOT", scope.parent):
+                self.assertEqual(review.review(scope, lane, queue_reader=self.fail)[0], "completed")
+                with patch.object(review, "subtitles", return_value=("review", "needs subtitles")):
+                    self.assertEqual(review.review(scope, "english-subtitles")[0], "review")
+                extra = scope / "Other.mkv"
+                extra.touch()
+                self.assertEqual(review.review(scope, lane)[0], "review")
+                extra.unlink()
+                for name in ("The Kissing Booth 2 2018", "Other 2018", "The Kissing Booth 2019",
+                             "The Kissing Booth 2018 S01E01", "The Kissing Booth 2018 720p.sample"):
+                    video = video.rename(scope / (name + ".mkv"))
+                    self.assertEqual(review.review(scope, lane)[0], "review", name)
+
     def test_dated_husband_matches_sorter_folder_without_matching_other_years(self):
         title = "The Husband, Gyeolhonui Wanseong S01 2026 [12Ew0]"
         files = [Path(f"The.Husband.2026.S01E{n:02d}.720p.HEVC.x265-MeGusta.mkv") for n in range(1, 13)]

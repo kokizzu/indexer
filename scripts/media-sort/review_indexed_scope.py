@@ -968,6 +968,7 @@ NAMED_TOTALS = {
 
 KNOWN_COVERAGE = "Local numbering covers known season total "
 NO_SEASON = "No unique season; verify movie, special or series identity"
+MOVIE_COVERAGE = "Single matching movie; episode coverage not applicable"
 SPECIAL_COVERAGE = "One reviewed standalone special; not a numbered season"
 # Exact release manifests for numbering only. Two Go! Go! 575 encodes cover
 # the same bonus. Never use these numbers to recover gaps in a TV season.
@@ -1439,6 +1440,29 @@ def flattened_extras(wrapper, stems, device):
         os.close(fd)
 
 
+def single_movie(scope, files):
+    if len(files) != 1:
+        return False
+    label = re.fullmatch(r"(.+) ((?:19|20)\d{2}) \[w(?:\d+|X|E)\]", scope.name)
+    if not label:
+        return False
+    title, year = label.groups()
+    root = scope.parent
+    if root not in {sorter.WESTERN_SEQUELS_ROOT, sorter.EASTERN_MOVIE_ROOT} and not (
+            root.parent == sorter.WESTERN_MOVIE_ROOT and
+            sorter.western_movie_year_bucket_matches(root.name, int(year))):
+        return False
+    stem = files[0].stem
+    if re.search(r"(?i)(?<!\w)(?:s\d{1,3}(?:e\d+)?|ep?\d+|season|episode|sample|trailer|extras?)(?!\w)",
+                 stem.replace("_", " ")):
+        return False
+    # Require the release year immediately after the same title, not a sequel or a remake.
+    release = re.fullmatch(r"(.+?)[ ._-]+\(?(\d{4})\)?(?:[ ._-]+(?:480|576|720|1080|2160)p\b.*)?",
+                           stem, re.IGNORECASE)
+    return bool(release and release[2] == year and norm(title) and norm(release[1]) == norm(title)
+                and files[0].stat().st_size > 0)
+
+
 def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None, peer_episodes=(),
            on_existing_gap=None, minimum_videos=0, reviewed_tracks=None):
     # A subtitle receipt applies only to the selected leaf, never its parent season.
@@ -1485,6 +1509,8 @@ def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None,
             result = episodes(scope.name, files, scope=scope, duplicate_peer=duplicate_peer)
             if result[0] != "completed" or not result[1].startswith(KNOWN_COVERAGE):
                 return "review", NESTED_REVIEW
+        elif lane == "episode-coverage" and not duplicate_peer and single_movie(scope, files):
+            result = "completed", MOVIE_COVERAGE
         elif lane == "episode-coverage":
             result = episodes(scope.name, files, queue_reader or live_queue, scope,
                               on_gaps=on_gaps, duplicate_peer=duplicate_peer, peer_episodes=peer_episodes,
@@ -1658,6 +1684,9 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage", stories
                 eligible = state == "completed" and reason.startswith(KNOWN_COVERAGE)
                 if old == UNKNOWN_TOTAL and state == "review" and reason.startswith("Unqueued: "):
                     eligible = "; scheduled: " in reason
+            if (lane == "episode-coverage" and old in (NO_SEASON, NESTED_REVIEW)
+                    and state == "completed" and reason == MOVIE_COVERAGE):
+                eligible = True
             if not eligible or reason == old:
                 if token is not None:
                     raise ValueError("No changed, unambiguous gap report")
