@@ -1319,18 +1319,24 @@ def subtitles(scope, files, reviewed_tracks=None):
     uncertain = []
     sampled = 0
     remaining = dict(reviewed_tracks or {})
+    unlabelled = 0
     for file in files:
         original = scope / file.name
-        streams, hardsub = tracks(original, file)
         if file.name in remaining:
             from inspect_embedded_subtitle import reviewed_english
             selection = remaining.pop(file.name)
-            if not (isinstance(selection, list) and len(selection) == 2 and
-                    any(s["forced"] and s["index"] == selection[0] for s in streams)):
-                raise ValueError("Expected a marked forced English stream")
+            if not isinstance(selection, list) or len(selection) != 2:
+                raise ValueError("Expected a reviewed subtitle index and digest")
             metadata, _ = probe_metadata(original, file)
+            streams = gate.subtitle_stream_summary(metadata)["subtitle_streams"]
+            track = next((s for s in streams if s["index"] == selection[0]), None)
+            if track and track["language"].lower() in ("", "und") and not track["title"]:
+                unlabelled += 1
+            elif not (track and track["forced"] and track["english"]):
+                raise ValueError("Expected forced English or an unlabelled subtitle stream")
             reviewed_english(original, selection, metadata)
             continue
+        streams, hardsub = tracks(original, file)
         if hardsub:
             sampled += 1
             continue
@@ -1343,8 +1349,11 @@ def subtitles(scope, files, reviewed_tracks=None):
         sample = ", ".join(uncertain[:3])
         return "review", f"Check hardsubs, sidecars or dialogue ({len(uncertain)}/{len(files)}): {sample}"
     if reviewed_tracks:
+        flags = f"{len(reviewed_tracks)-unlabelled} forced flags"
+        if unlabelled:
+            flags += f", {unlabelled} unlabelled tracks"
         return "completed", (f"English coverage on {len(files)} videos; "
-                             f"{len(reviewed_tracks)} forced flags verified by dialogue, {sampled} hardsubs")
+                             f"{flags} verified by dialogue, {sampled} hardsubs")
     if sampled:
         return "completed", f"English hardsub samples verified on {sampled}/{len(files)}; embedded English on {len(files)-sampled}"
     return "completed", "Embedded English tracks detected on all videos"

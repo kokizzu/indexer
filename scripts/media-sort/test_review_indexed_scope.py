@@ -236,6 +236,27 @@ class FollowUpTest(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT reason FROM media_ops_followups WHERE lane='episode-coverage'")
                                  .fetchone(), (review.NESTED_REVIEW,))
 
+    def test_unlabelled_dialogue_requires_review_and_no_conflicting_tags(self):
+        scope = Path("/season")
+        video = scope / "Gift.2026.S01E08.mkv"
+        selection = {video.name: [3, "a" * 64]}
+        stream = dict(index=3, codec_type="subtitle", codec_name="subrip")
+        metadata = dict(streams=[stream])
+        with patch.object(review, "probe_metadata", return_value=(metadata, False)), \
+                patch("inspect_embedded_subtitle.reviewed_english") as verify:
+            self.assertEqual(review.subtitles(scope, [video])[0], "review")
+            for tags in ({"language": "kor"}, {"title": "Signs"}, {"language": "und", "title": "French"}):
+                stream["tags"] = tags
+                with self.assertRaises(ValueError):
+                    review.subtitles(scope, [video], selection)
+            verify.assert_not_called()
+            for tags in ({}, {"language": "und"}):
+                stream["tags"] = tags
+                state, reason = review.subtitles(scope, [video], selection)
+                self.assertEqual(state, "completed")
+                self.assertIn("1 unlabelled", reason)
+                verify.assert_called_with(video, selection[video.name], metadata)
+
     def test_forced_dialogue_needs_exact_reviewed_track_and_fresh_preview(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
             scope = Path(tmp).resolve() / "Beyond the Bar S01 2025 KOREAN [12Ew0]=check"
@@ -251,9 +272,9 @@ class FollowUpTest(unittest.TestCase):
                              "(?,?,'review',?,'old')", (str(scope), lane,
                              "Check hardsubs, sidecars or dialogue (1/1): " + video.name))
             choices = {video.name: [2, "a" * 64]}
-            metadata = {"format": {"duration": "3900"}}
-            with patch.object(review, "tracks", return_value=([dict(forced=True, index=2, title="English")], False)), \
-                    patch.object(review, "probe_metadata", return_value=(metadata, False)), \
+            metadata = {"format": {"duration": "3900"}, "streams": [
+                dict(index=2, codec_type="subtitle", disposition={"forced": 1}, tags={"language": "eng"})]}
+            with patch.object(review, "probe_metadata", return_value=(metadata, False)), \
                     patch("inspect_embedded_subtitle.reviewed_english") as verify:
                 self.assertEqual(review.refresh_gap(db, scope, lane=lane)["state"], "review")
                 verify.assert_not_called()

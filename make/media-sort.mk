@@ -623,7 +623,7 @@ media-ops-record-english-hardsub:
 
 # Refresh a stale gap or subtitle reason; apply with the preview's MEDIA_REVIEW_TOKEN.
 # For reviewed mixed orders, MEDIA_REVIEW_STORIES maps each basename to [bytes, production number, receipt SHA256].
-# For full dialogue marked forced, MEDIA_REVIEW_TRACKS maps each flagged basename to
+# For full dialogue marked forced or unlabelled, MEDIA_REVIEW_TRACKS maps each flagged basename to
 # [English stream index, reviewed SRT SHA256] from media-sort-subtitle-inspect. Repeat for apply.
 .PHONY: media-ops-gap-plan media-ops-gap-apply media-ops-subtitle-plan media-ops-subtitle-apply
 media-ops-gap-plan media-ops-gap-apply media-ops-subtitle-plan media-ops-subtitle-apply:
