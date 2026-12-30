@@ -1343,7 +1343,7 @@ def test_grouped_elf_uses_verified_library_instead_of_intermediate_asw():
                 raise ValueError("no playback receipt")
             return dict(full_decode="pass", english_subtitle_streams=[1])
 
-        with patch.object(MODULE, "rule_for", return_value=rule), \
+        with patch.object(MODULE, "rule_for", return_value=rule) as resolve, \
                 patch.object(MODULE, "manual_alias_rows", return_value=[]), \
                 patch.object(MODULE, "qbt_video_entries", return_value=[{}]), \
                 patch.object(MODULE, "destination_for", side_effect=lambda r, p, **kw:
@@ -1353,10 +1353,12 @@ def test_grouped_elf_uses_verified_library_instead_of_intermediate_asw():
                 patch.object(MODULE, "inspect_cached_receipt", side_effect=receipt) as cached:
             rows = plan()
             assert len(rows) == 2
+            assert resolve.call_count == len(infos), resolve.call_count
             for row in rows:
                 assert row["action"] == "delete_qbt_duplicate" and row["cleanup_path"] == str(kept), row
             cached.side_effect = ValueError("missing")
             assert plan()[1]["status"] == "review"
+            assert resolve.call_count == 2 * len(infos), resolve.call_count
             cached.side_effect = lambda path: dict(receipt(path), english_subtitle_streams=[])
             assert plan()[1]["status"] == "review"
             cached.side_effect = receipt
@@ -1846,7 +1848,7 @@ def test_hnime_is_held_from_generic_sorter() -> None:
         duplicate_inputs: list[list[tuple[dict[str, object], Path]]] = []
         MODULE.load_library_index = lambda *_args: None
 
-        def record_duplicate_inputs(candidates, _client=None):
+        def record_duplicate_inputs(candidates, _client=None, *, resolved_rules=None):
             duplicate_inputs.append(candidates)
             return {}
 

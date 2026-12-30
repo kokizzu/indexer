@@ -3949,7 +3949,8 @@ def planner_keeper_pass(path: Path) -> bool | None:
 
 
 def qbt_episode_duplicate_losers(
-    candidates: list[tuple[dict[str, Any], Path]], client: QbtClient | None = None
+    candidates: list[tuple[dict[str, Any], Path]], client: QbtClient | None = None,
+    *, resolved_rules: dict[tuple[str, Path], Rule | None] | None = None,
 ) -> dict[str, Path | None]:
     """Map duplicates to cached keepers. None reserves an alternate, never deletes it."""
     # A streamed singleton still gets the normal library collision check in build_plan.
@@ -3971,6 +3972,8 @@ def qbt_episode_duplicate_losers(
             except QbtError:
                 continue
         rule = rule_for(client, info, source)
+        if resolved_rules is not None and info.get("hash"):
+            resolved_rules[(str(info["hash"]).lower(), source)] = rule
         if (
             rule is None
             or mixed_story_order(rule)
@@ -5250,7 +5253,11 @@ def build_plan(
         for source in [source_by_hash.get(str(info.get("hash") or "").lower())]
         if source is not None and source.is_file() and not is_hnime_scope(info, source)
     ]
-    duplicate_losers = qbt_episode_duplicate_losers(duplicate_candidates, client)
+    # Reuse classifications only within this snapshot, never during apply.
+    resolved_rules: dict[tuple[str, Path], Rule | None] = {}
+    duplicate_losers = qbt_episode_duplicate_losers(
+        duplicate_candidates, client, resolved_rules=resolved_rules
+    )
     print(
         f"SORT_PLAN_TIMING stage=duplicate_scan seconds={time.perf_counter() - stage_started:.3f} "
         f"candidates={len(duplicate_candidates)} losers={len(duplicate_losers)}",
@@ -5290,7 +5297,8 @@ def build_plan(
             rows.append(row)
             continue
         try:
-            rule = rule_for(client, info, source)
+            key = (row_hash, source)
+            rule = resolved_rules[key] if key in resolved_rules else rule_for(client, info, source)
             if (source.parent.name == "Specials" and source.parent.parent.parent == ANIME_STAGING
                     and source.name.startswith("[DiabloTripleA] Ladies versus Butlers! - S00SP")):
                 target = ANIME_FINAL / LADIES_SPECIALS
