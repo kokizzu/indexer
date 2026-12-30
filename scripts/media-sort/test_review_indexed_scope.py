@@ -853,6 +853,18 @@ class FollowUpTest(unittest.TestCase):
             video.write_bytes(b"short")
             self.assertEqual(review.episodes(title + "=dup0.06GB", [video])[0], "review")
 
+    def test_season_zero_specials_stay_separate_from_tv(self):
+        title = "Ladies versus Butlers! Specials [6Ew0]=unc"
+        files = [Path(f"[DiabloTripleA] Ladies versus Butlers! - S00SP{ep:02}.mkv")
+                 for ep in range(1, 7)]
+        self.assertEqual(review.episodes(title, files[::-1], self.fail),
+                         ("completed", review.NUMBERED_SPECIAL_COVERAGE))
+        for wrong in (files[:-1], files[:-1] + files[:1], files + files[:1],
+                      files[:-1] + [Path("[DiabloTripleA] Another - S00SP06.mkv")],
+                      files[:-1] + [Path("[DiabloTripleA] Ladies versus Butlers! - S01E06.mkv")]):
+            self.assertEqual(review.episodes(title, wrong, self.fail)[0], "review")
+        self.assertEqual(review.episodes(title, files, self.fail, duplicate_peer="other")[0], "review")
+
     def test_numbered_specials_are_not_tv_gaps(self):
         title = "Teekyuu S03 Specials 2014 [2Ew0]"
         with tempfile.TemporaryDirectory() as tmp:

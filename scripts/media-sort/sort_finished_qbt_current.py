@@ -1363,6 +1363,8 @@ def qbt_batch_manifest(
 
 
 LADIES_SPECIALS = "Ladies versus Butlers! Specials [6Ew0]=unc"
+LADIES_SPECIAL_FILES = frozenset(f"[DiabloTripleA] Ladies versus Butlers! - S00SP{i:02d}.mkv"
+                                 for i in range(1, 7))
 
 
 def reviewed_specials_wrapper(members: list[dict[str, Any]], target: Path) -> bool:
@@ -1374,7 +1376,7 @@ def reviewed_specials_wrapper(members: list[dict[str, Any]], target: Path) -> bo
             or not root.name.startswith("Ladies versus Butlers! [Season 1 + Specials + Extras] [Uncensored]")
             or set(root.iterdir()) != {inner}):
         return False
-    expected = {inner / f"[DiabloTripleA] Ladies versus Butlers! - S00SP{i:02d}.mkv" for i in range(1, 7)}
+    expected = {inner / name for name in LADIES_SPECIAL_FILES}
     return (set(inner.iterdir()) == expected == {Path(m["source"]) for m in members}
             and all(not p.is_symlink() and p.is_file() for p in expected)
             and all(m["name"] == str(Path(m["source"]).relative_to(root.parent)) for m in members))

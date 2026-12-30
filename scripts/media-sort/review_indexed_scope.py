@@ -1051,6 +1051,10 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
     named = NAMED_TOTALS.get(norm(prefix)) if not season else None
     inferred = not season and norm(prefix) in VERIFIED_FIRST_SEASONS
     if len(season) != 1 and not named and not inferred:
+        if (title == sorter.LADIES_SPECIALS and not duplicate_peer
+                and len(files) == len(sorter.LADIES_SPECIAL_FILES)
+                and {f.name for f in files} == sorter.LADIES_SPECIAL_FILES):
+            return "completed", NUMBERED_SPECIAL_COVERAGE
         special = SPECIAL_RELEASES.get(prefix)
         if special and not duplicate_peer and re.fullmatch(
                 r"\[1Ew(?:\d+|X|E)\](?:=dup\d+(?:\.\d+)?GB)?", title[len(prefix):].strip()):
@@ -1653,7 +1657,7 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage", stories
                 raise ValueError("Scope changed during review")
             eligible = state == "review" and reason.startswith("Unqueued: ")
             if old == NO_SEASON:
-                eligible = state == "completed" and reason == SPECIAL_COVERAGE
+                eligible = state == "completed" and reason in (SPECIAL_COVERAGE, NUMBERED_SPECIAL_COVERAGE)
             elif overlap:
                 eligible = state == "completed" and reason.startswith(KNOWN_COVERAGE)
             elif ambiguous:
