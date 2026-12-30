@@ -2202,6 +2202,9 @@ func SuggestName(base string) string {
 
 var stagedSeasonName = regexp.MustCompile(`^(.+) (S\d{2})(?: (?:19|20)\d{2})? \[([0-9,-]+)of_w(?:\d+|[EXD])\]((?:=[^=]+)*)$`)
 
+var countedSeasonName = regexp.MustCompile(`^(.+) (S\d{2})(?: (?:19|20)\d{2})? \[([0-9,-]+)of([1-9]\d*)E(w(?:\d+|[EXD])\])((?:=[^=]+)*)$`)
+var fullGateRelease = regexp.MustCompile(`^\[Bird\] Umayuru - Full Gate! - (\d{2})(?:v\d+)? \(1080p\) \[[0-9A-Fa-f]{8}\]$`)
+
 func (d *Domain) SuggestPath(path string) Suggestion {
 	path = filepath.Clean(strings.TrimSpace(path))
 	if _, err := d.CheckMediaMounts([]string{path}, false); err != nil {
@@ -2229,6 +2232,16 @@ func (d *Domain) SuggestPath(path string) Suggestion {
 	}
 	groups := map[string]*episodeCandidate{}
 	counts := map[string]int{}
+	base := filepath.Base(path)
+	counted := countedSeasonName.FindStringSubmatch(base)
+	keep := Suggestion{Original: base, Suggested: base, RuleSource: "unresolved season coverage"}
+	var total int
+	if counted != nil {
+		total, err = strconv.Atoi(counted[4])
+		if err != nil {
+			return keep
+		}
+	}
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -2237,7 +2250,27 @@ func (d *Domain) SuggestPath(path string) Suggestion {
 		if !d.IsIndexableVideoExt(ext) {
 			continue
 		}
-		title, season, episodes, ok := parseEpisodicVideoStem(strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name())))
+		stem := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+		title, season, episodes, ok := parseEpisodicVideoStem(stem)
+		if counted != nil {
+			// Mirror the inventory's Full Gate mapping only inside this catalogue season.
+			if counted[1] == "Umayuru Full Gate!" && counted[2] == "S01" && total == 26 {
+				if m := fullGateRelease.FindStringSubmatch(stem); m != nil {
+					ep, _ := strconv.Atoi(m[1])
+					title, season, episodes, ok = counted[1], 1, []int{ep}, true
+				} else if title == "Umayuru" && season == 3 {
+					title, season = counted[1], 1
+				}
+			}
+			if !ok || counted[2] != fmt.Sprintf("S%02d", season) || !strings.EqualFold(normalizeEpisodeTitle(title), counted[1]) {
+				return keep
+			}
+			for _, ep := range episodes {
+				if ep < 1 || ep > total {
+					return keep
+				}
+			}
+		}
 		if !ok {
 			continue
 		}
@@ -2254,8 +2287,16 @@ func (d *Domain) SuggestPath(path string) Suggestion {
 		for key, cand := range groups {
 			summary := summarizeEpisodes(cand.episode)
 			suggested := displayEpisodeTitle(cand.title, cand.season) + " [" + summary + "of_w0]"
-			base := filepath.Base(path)
 			suffix := ""
+			if counted != nil {
+				suffix = counted[6]
+				marker := summary + "of" + counted[4] + "E"
+				if summary == counted[4] {
+					marker = summary + "E"
+				}
+				prefix := strings.TrimSuffix(base, counted[3]+"of"+counted[4]+"E"+counted[5]+suffix)
+				suggested = prefix + marker + counted[5] + suffix
+			}
 			// A release filename may only contain one of the established aliases.
 			if m := stagedSeasonName.FindStringSubmatch(base); m != nil && m[2] == fmt.Sprintf("S%02d", cand.season) {
 				for _, alias := range append(strings.Split(m[1], ", "), m[1]) {
@@ -2279,7 +2320,10 @@ func (d *Domain) SuggestPath(path string) Suggestion {
 			}
 		}
 	}
-	return SuggestDetails(filepath.Base(path))
+	if counted != nil {
+		return keep
+	}
+	return SuggestDetails(base)
 }
 
 func (d *Domain) SuggestPathResult(path string) (SuggestPathResult, ResponseCommon) {

@@ -51,6 +51,8 @@ func TestSuggestPathPreservesSeasonIdentity(t *testing.T) {
 		before, after string
 		episodes      []string
 	}{
+		{"Beyond Times Gaze S02 [1of4Ew0]", "Beyond Times Gaze S02 [4Ew0]", []string{"01", "02", "03", "04"}},
+		{"Beyond Times Gaze S02 [1of4Ew0]=unc", "Beyond Times Gaze S02 [3-4of4Ew0]=unc", []string{"03", "04"}},
 		{"Guangyin Zhi Wai, Beyond Times Gaze S02 2026 [1of_w0]=check", "Guangyin Zhi Wai, Beyond Times Gaze S02 2026 [2of_w0]=check", []string{"01", "02"}},
 		{"Beyond Times Gaze S02 [1of_w2]=unc", "Beyond Times Gaze S02 [3-3,6,8of_w2]=unc", []string{"03", "06", "08"}},
 		{"Beyond Times Gaze S02 [1of_w0]", "Beyond Times Gaze S02 [2-2of_w0]", []string{"02"}},
@@ -67,6 +69,38 @@ func TestSuggestPathPreservesSeasonIdentity(t *testing.T) {
 		}
 		if got := d.SuggestPath(dir); got.Suggested != tc.after {
 			t.Errorf("got %q, want %q", got.Suggested, tc.after)
+		}
+	}
+}
+
+func TestSuggestPathFullGate(t *testing.T) {
+	d := New(conf.Config{MoviesExts: []string{"mkv"}})
+	const base = "Umayuru Full Gate! S01 2026 [11of26Ew0]=check"
+	dir := filepath.Join(t.TempDir(), base)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	add := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name+".mkv"), []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("[Bird] Umayuru - Full Gate! - 01v2 (1080p) [B51C7612]")
+	add("[Bird] Umayuru - Full Gate! - 02 (1080p) [220365B0]")
+	for _, ep := range strings.Fields("03 04 05 06 07 08 09 10 11 12 13") {
+		add("Umayuru.S03E" + ep + ".1080p.YT")
+	}
+	if got := d.SuggestPath(dir); got.Suggested != "Umayuru Full Gate! S01 2026 [13of26Ew0]=check" {
+		t.Errorf("incorrect mixed release suggestion: %+v", got)
+	}
+	for _, extra := range []string{"Umayuru.S01E14", "Umayuru.S03E27", "unrecognized"} {
+		add(extra)
+		if got := d.SuggestPath(dir); got.Suggested != base || got.Changed {
+			t.Errorf("unsafe suggestion with %s: %+v", extra, got)
+		}
+		if err := os.Remove(filepath.Join(dir, extra+".mkv")); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
