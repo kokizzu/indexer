@@ -936,6 +936,36 @@ NAMED_TOTALS = {
 
 
 KNOWN_COVERAGE = "Local numbering covers known season total "
+REVIEWED_BATCHES = {
+    # The EMBER release omits the series title. Never infer membership from
+    # bare SxxExx numbers alone or use this exception for episode recovery.
+    "Garo: Vanishing Line (2017) S01": (
+        r"S01E(\d\d)-.+ \[([0-9A-F]{8})\]\.mkv",
+        "FC3BF1B1 4486D66B 374252CE EE0BA89E 25EAAA8B F3ED88A8 6DCD4BED 664A72DE "
+        "78A36CC1 80C99A93 C80EE988 ABD0AAEE B8171D0A D7264B69 44857945 96BFFED3 "
+        "B8C0D7B0 EF468DFD A3611990 4AE49E8F 18E53582 79C5AA95 21552B83 508EB629",
+    ),
+    "K.O. Beast, KO Seiki Beast Sanjuushi, KO Century Beast Warriors OVA S01 1992": (
+        r"KO_Century_Beast_(\d\d)\[10bit-h\.264-AAC\]\[SSP-Corp\]\[([0-9A-F]{8})\]\.mkv",
+        "8B4AF7F6 2D7D5C18 BF85958A 21187104 82D1375F CF5DCF4D A5732BF5",
+    ),
+}
+
+
+def reviewed_batch_total(title, files):
+    name, _, marker = title.partition(" [")
+    release = REVIEWED_BATCHES.get(name)
+    if not release:
+        return None
+    pattern, labels = release
+    expected = labels.split()
+    if len(files) != len(expected) or not re.fullmatch(rf"{len(expected)}Ew(?:\d+|X|E)\]", marker):
+        return None
+    for ep, file in enumerate(sorted(files, key=lambda f: f.name), 1):
+        match = re.fullmatch(pattern, file.name)
+        if not match or int(match[1]) != ep or match[2] != expected[ep - 1]:
+            return None
+    return len(expected)
 UNKNOWN_TOTAL = "Contiguous so far; authoritative total unknown"
 
 
@@ -977,6 +1007,9 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
                 return "review", "Expected exactly the reviewed staging peer"
         elif others and not (releases := release_episodes(others)):
             return "review", f"Possible season overlap ({len(others)}); verify editions: {min(others)}"
+    reviewed = reviewed_batch_total(title, files)
+    if reviewed and not duplicate_peer and not releases and (not totals or reviewed in totals):
+        return "completed", f"{KNOWN_COVERAGE}{reviewed} (reviewed batch)"
     seen = set()
     for file in files:
         numbers = member_numbers(file.stem, number, aliases, ranges)
@@ -1316,6 +1349,8 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
             if ambiguous:
                 # A newly discovered peer is still a hold, not proof of episode coverage.
                 eligible = state == "review" and reason.startswith("Possible season overlap (")
+                if state == "completed" and reason.startswith(KNOWN_COVERAGE) and reason.endswith(" (reviewed batch)"):
+                    eligible = True
             elif recovery:
                 scheduled = f"Unqueued: none; scheduled: {recovery[1]}; qB: none; stalled 7d: none; "
                 eligible = state == "completed" or (eligible and bool(re.match(

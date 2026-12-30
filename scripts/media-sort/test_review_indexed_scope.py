@@ -8,6 +8,25 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_reviewed_complete_releases_require_the_whole_matching_set(self):
+        ko = "K.O. Beast, KO Seiki Beast Sanjuushi, KO Century Beast Warriors OVA S01 1992 [7Ew0]"
+        garo = "Garo: Vanishing Line (2017) S01 [24Ew0]"
+        crcs = "8B4AF7F6 2D7D5C18 BF85958A 21187104 82D1375F CF5DCF4D A5732BF5".split()
+        files = [Path(f"KO_Century_Beast_{i:02}[10bit-h.264-AAC][SSP-Corp][{crc}].mkv")
+                 for i, crc in enumerate(crcs, 1)]
+        self.assertEqual(review.episodes(ko, files), ("completed", review.KNOWN_COVERAGE + "7 (reviewed batch)"))
+        for wrong in (files[:-1], files + files[:1], files[1:] + files[1:2],
+                      [Path("S01E01-Sword [FC3BF1B1].mkv"), *files[1:]]):
+            self.assertNotEqual(review.episodes(ko, wrong)[0], "completed")
+        self.assertNotEqual(review.episodes(garo, files)[0], "completed")
+        self.assertNotEqual(review.episodes(ko.replace("7Ew", "6Ew"), files)[0], "completed")
+        tags = review.REVIEWED_BATCHES["Garo: Vanishing Line (2017) S01"][1].split()
+        garo_files = [Path(f"S01E{i:02}-Title [{tag}].mkv") for i, tag in enumerate(tags, 1)]
+        garo_files[14] = Path("S01E15-El Dorado [44857945].mkv")
+        self.assertEqual(review.episodes(garo, garo_files)[0], "completed")
+        garo_files[14] = Path("S01E15-El Dorado [00000000].mkv")
+        self.assertEqual(review.episodes(garo, garo_files)[0], "review")
+
     def test_animation_break_refresh_keeps_released_gaps(self):
         for label, first, total, resume in (
                 ("From Far Away, Kanata kara", 13, 24, "2027-01-03"),
