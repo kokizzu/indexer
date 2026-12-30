@@ -33,7 +33,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 from media_integrity_gate import (
     cached_digest_for_identity, cached_failure_for_identity, decode_profile,
-    inspect_cached_receipt, verify as verify_media_integrity,
+    inspect_cached_receipt, preview_digest, stat_identity, verify as verify_media_integrity,
 )
 from media_mount_guard import PinnedPaths, preflight as preflight_media_mounts
 from inspect_archive import installer_matches, suspicious_release
@@ -4108,11 +4108,12 @@ def qbt_episode_duplicate_losers(
     return losers
 
 
-def cleanup_snapshot(paths: Iterable[Path]) -> str:
+def cleanup_snapshot(paths: Iterable[Path], *, preview: bool = False) -> str:
     entries = []
+    digest = planned_keeper_digest if preview else sha256_file
     for path in sorted(set(paths)):
         if path.is_file():
-            entries.append({"path": str(path), "size": path.stat().st_size, "sha256": sha256_file(path)})
+            entries.append({"path": str(path), "size": path.stat().st_size, "sha256": digest(path)})
     return json.dumps(entries, separators=(",", ":"))
 
 
@@ -4153,14 +4154,24 @@ def batch_empty_directory_plan(roots: Iterable[Path], files_to_remove: Iterable[
 
 def planned_keeper_digest(path: Path) -> str:
     # Planning only: apply independently hashes the keeper before any cleanup.
-    if not path.is_symlink():
-        try:
-            digest = cached_digest_for_identity(path, path.stat())
-            if digest and re.fullmatch(r"[0-9a-f]{64}", digest):
-                return digest
-        except (OSError, sqlite3.Error, ValueError, TypeError):
-            pass
-    return sha256_file(path)
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode):
+        return sha256_file(path)
+    identity = stat_identity(path, before)
+    try:
+        digest = cached_digest_for_identity(path, before) or preview_digest(identity)
+        if digest and re.fullmatch(r"[0-9a-f]{64}", digest):
+            return digest
+    except (OSError, sqlite3.Error, ValueError, TypeError, OverflowError):
+        pass
+    digest = sha256_file(path)
+    if stat_identity(path, path.lstat()) != identity:
+        raise ValueError(f"file changed during batch preview: {path}")
+    try:
+        preview_digest(identity, digest)
+    except (OSError, sqlite3.Error, OverflowError):
+        pass  # A cache write failure must not invalidate the freshly computed digest.
+    return digest
 
 
 def sha256_file(path: Path) -> str:
@@ -5539,7 +5550,7 @@ def build_plan(
                             row["status"] = "apply"
                             row["delete_files"] = "true"
                             row["batch_keeper_plan"] = json.dumps(keepers, separators=(",", ":"))
-                            row["cleanup_extras"] = cleanup_snapshot(loser_paths)
+                            row["cleanup_extras"] = cleanup_snapshot(loser_paths, preview=True)
                             row["batch_cleanup_dirs"] = json.dumps(
                                 batch_empty_directory_plan(merge_sources, loser_paths),
                                 separators=(",", ":"),
@@ -5558,7 +5569,7 @@ def build_plan(
                         row["merge_sources"] = ";".join(
                             str(path) for path in existing_dirs if path != destination_dir
                         )
-                        append_cleanup_snapshot(row, batch_source_losers)
+                        merge_cleanup_snapshots(row, [cleanup_snapshot(batch_source_losers, preview=True)])
                         row["batch_cleanup_dirs"] = json.dumps(
                             batch_empty_directory_plan(
                                 [path for path in existing_dirs if path != destination_dir],
@@ -5596,7 +5607,7 @@ def build_plan(
                         row["merge_sources"] = ";".join(
                             str(path) for path in existing_dirs if path != destination_dir
                         )
-                        append_cleanup_snapshot(row, existing_losers)
+                        merge_cleanup_snapshots(row, [cleanup_snapshot(existing_losers, preview=True)])
                         files_leaving_existing = [
                             *existing_losers,
                             *(Path(str(item["path"])) for item in keepers if item["origin"] == "existing"),

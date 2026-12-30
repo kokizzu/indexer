@@ -213,6 +213,26 @@ def remember_file_identity(connection, path, stat_result, digest):
     connection.execute('INSERT OR REPLACE INTO file_receipt_identities VALUES (?,?,?,?,?,?,?)',
                        (*identity,digest))
 
+def preview_digest(identity, digest=None):
+    """Planner hints only: never populate the decode identity or receipt tables."""
+    database = ROOT / 'receipts.sqlite'
+    if not database.is_file():
+        return None
+    with sqlite3.connect(database.absolute().as_uri() + '?mode=rw', uri=True, timeout=1) as db:
+        db.execute('''CREATE TABLE IF NOT EXISTS preview_digests (
+            path TEXT PRIMARY KEY, device INTEGER, inode INTEGER, size INTEGER,
+            mtime_ns INTEGER, ctime_ns INTEGER, sha256 TEXT NOT NULL
+        ) WITHOUT ROWID''')
+        if digest is not None:
+            db.execute('INSERT OR REPLACE INTO preview_digests VALUES (?,?,?,?,?,?,?)',
+                       (*identity, digest))
+            return digest
+        row = db.execute('''SELECT sha256 FROM preview_digests
+            WHERE path=? AND device=? AND inode=? AND size=? AND mtime_ns=? AND ctime_ns=?''',
+                         identity).fetchone()
+        return row[0] if row else None
+
+
 def cached_digest_for_identity(path, stat_result, profile=None):
     database=ROOT/'receipts.sqlite'
     if not database.is_file():return None

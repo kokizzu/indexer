@@ -284,6 +284,36 @@ def test_batch_owner_paths_resolved_once_per_preview() -> None:
             assert preview(files[-1] / "child") is None
 
 
+def test_batch_preview_hash_is_never_a_playback_receipt() -> None:
+    gate = sys.modules["media_integrity_gate"]
+    with tempfile.TemporaryDirectory() as temp, patch.object(gate, "ROOT", Path(temp)):
+        root = Path(temp)
+        path = root / "Episode.mkv"
+        path.write_bytes(b"original")
+        with sqlite3.connect(root / "receipts.sqlite") as db:
+            gate.ensure_receipt_schema(db)
+        with patch.object(MODULE, "sha256_file", wraps=MODULE.sha256_file) as read:
+            first = MODULE.planned_keeper_digest(path)
+            assert MODULE.planned_keeper_digest(path) == first
+            assert read.call_count == 1, read.call_count
+            assert gate.cached_digest_for_identity(path, path.stat()) is None
+            frozen = MODULE.cleanup_snapshot([path], preview=True)
+            assert read.call_count == 1
+            MODULE.verify_cleanup_entries(frozen, [])
+            assert read.call_count == 2
+            replacement = root / "replacement"
+            replacement.write_bytes(b"replaced")
+            replacement.replace(path)
+            assert MODULE.planned_keeper_digest(path) != first
+            assert read.call_count == 3
+            try:
+                MODULE.verify_cleanup_entries(frozen, [])
+            except ValueError as exc:
+                assert "hash changed" in str(exc)
+            else:
+                raise AssertionError("stale cleanup accepted")
+
+
 def test_batch_keeper_digest_reuses_exact_receipt_only() -> None:
     gate = sys.modules["media_integrity_gate"]
     with tempfile.TemporaryDirectory() as temp, patch.object(gate, "ROOT", Path(temp)):
@@ -2911,6 +2941,7 @@ def test_ko_beast_exact_ova():
 def main() -> None:
     test_ko_beast_exact_ova()
     test_batch_owner_paths_resolved_once_per_preview()
+    test_batch_preview_hash_is_never_a_playback_receipt()
     test_batch_keeper_digest_reuses_exact_receipt_only()
     test_romelia_first_cour_batches_share_staging_target()
     test_title_named_batch_is_not_its_own_keeper()
@@ -7543,7 +7574,10 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["directory-cleanup"]:
-        test_directory_cleanup_regressions()
-    else:
-        main()
+    with tempfile.TemporaryDirectory() as temp, patch.object(
+        sys.modules["media_integrity_gate"], "ROOT", Path(temp)
+    ):
+        if sys.argv[1:] == ["directory-cleanup"]:
+            test_directory_cleanup_regressions()
+        else:
+            main()
