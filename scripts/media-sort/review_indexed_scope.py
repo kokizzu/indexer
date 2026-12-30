@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -98,6 +99,11 @@ def season_identity(title, season):
         aliases.update(LOCKDOWN_TITLES)
     totals = set()
     ranges = []
+    # https://www.iq.com/album/paw-palaces-2025-eyx28fpns9
+    palace_titles = {"zijinyumiaofang", "pawspalaces", "pawandpalaces", "pawpalaces"}
+    if season == 1 and aliases & palace_titles:
+        aliases.update(palace_titles)
+        totals.add(16)
     # https://en.wikipedia.org/wiki/Miraculous:_Tales_of_Ladybug_&_Cat_Noir_season_6
     # Different distributors use different orders: never infer gaps numerically.
     if mixed_story_order(aliases, season):
@@ -311,7 +317,8 @@ def member_number(stem, season, aliases, ranges):
         return mapped[3] if mapped and mapped[2] == season else int(ep)
     plain = re.fullmatch(
         r"(?i)(.+?)\s+[-–—]\s+(\d{1,4})(?:\s*v\d+)?"
-        r"(?:\s*(?:\[(?:[a-f0-9]{8}|MultiSub|Multiple Subtitles?|\d{3,4}p[^]]*)\]|\(\d{3,4}p\)))*", stem)
+        r"(?:\s*(?:\[(?:[a-f0-9]{8}|MultiSub|Multiple Subtitles?|\d{3,4}p[^]]*)\]|\(\d{3,4}p\)))*"
+        r"(?: \[JPN\])?", stem)
     if not plain:
         return None
     ep = int(plain[2])
@@ -1226,7 +1233,40 @@ def image_only_screens(path, device, *, parent_fd=None):
 NESTED_REVIEW = "Nested or non-regular content; check scope"
 
 
+def checksum_only_batch(wrapper, device):
+    """Accept one flattened release's checksum trio without opening any files."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(wrapper, flags)
+    try:
+        if os.fstat(fd).st_dev != device:
+            return False
+        names = os.listdir(fd)
+        if len(names) != 1:
+            return False
+        stem = names[0]
+        if not stat.S_ISDIR(os.stat(stem, dir_fd=fd, follow_symlinks=False).st_mode):
+            return False
+        batch = os.open(stem, flags, dir_fd=fd)
+        try:
+            if os.fstat(batch).st_dev != device:
+                return False
+            expected = {stem + ext for ext in (".ed2k", ".md5", ".sha256")}
+            with os.scandir(batch) as entries:
+                for entry in entries:
+                    if (entry.name not in expected or not entry.is_file(follow_symlinks=False)
+                            or entry.stat(follow_symlinks=False).st_dev != device):
+                        return False
+                    expected.remove(entry.name)
+            return not expected and os.listdir(fd) == names
+        finally:
+            os.close(batch)
+    finally:
+        os.close(fd)
+
+
 def flattened_extras(wrapper, stems, device):
+    if re.fullmatch(r"\.qbt-[0-9a-f]{40}", wrapper.name):
+        return checksum_only_batch(wrapper, device)
     stem = re.sub(r"^www\.UIndex\.org +- +", "", wrapper.name)
     if stem not in stems:
         return False
@@ -1268,7 +1308,7 @@ def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None,
         for item in path.iterdir():
             if item.is_symlink() or item.stat().st_dev != before.st_dev:
                 return "review", NESTED_REVIEW
-            if item.is_dir() and item.name.startswith("www.UIndex.org "):
+            if item.is_dir() and item.name.startswith(("www.UIndex.org ", ".qbt-")):
                 wrappers.append(item)
                 continue
             if lane == "english-subtitles" and item.name == "Screens" and item.is_dir():

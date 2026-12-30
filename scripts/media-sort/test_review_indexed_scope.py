@@ -146,6 +146,47 @@ class FollowUpTest(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT reason FROM media_ops_followups WHERE lane='episode-coverage'")
                                  .fetchone(), (review.NESTED_REVIEW,))
 
+    def test_paw_palaces_counts_distinct_episodes_across_releases(self):
+        title = "Zi Jin Yu Miao Fang, Paws & Palaces, Paw and Palaces S01 2025 [16Ew0]=check"
+        files = [Path(f"[SubsPlease] Paw and Palaces - {n:02} (480p) [BF90BC2B].mkv")
+                 for n in range(1, 17)]
+        files[12] = Path("[SubsPlease] Paw and Palaces - 13 (480p) [2C095164] [JPN].mkv")
+        files += [Path(f"[Gecko] Paw & Palaces - S01E{n} [IQ.WEB-DL 1920x808 AVC, AAC, M-SUB][178F952E].mkv")
+                  for n in (13, 14)]
+        self.assertEqual(review.episodes(title, files), ("completed", review.KNOWN_COVERAGE + "16"))
+        self.assertEqual(review.episodes(title, files[1:])[0], "review")
+
+    def test_qbt_checksum_only_wrapper_is_not_an_episode_or_a_gap_source(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
+            scope = Path(tmp).resolve() / "Boots S01 [8Ew0]"
+            wrapper = scope / (".qbt-" + "a" * 40) / "[Gecko] Boots [2025, IQ.WEB-DL]"
+            wrapper.mkdir(parents=True)
+            for ext in ("md5", "sha256", "ed2k"):
+                (wrapper / (wrapper.name + "." + ext)).touch()
+            for n in range(1, 9):
+                (scope / f"Boots.S01E{n:02}.mkv").touch()
+            pins.return_value.__enter__.return_value.resolve.return_value = scope
+            self.enterContext(patch.object(review.sorter, "load_library_index", return_value=True))
+            self.enterContext(patch.object(review.sorter, "indexed_children", side_effect=lambda root:
+                              [{"path": str(scope), "is_dir": 1}] if root == review.sorter.WESTERN_FINAL else []))
+
+            def coverage():
+                return review.review(scope, "episode-coverage", queue_reader=self.fail, on_gaps=self.fail)
+
+            self.assertEqual(coverage()[0], "completed")
+            extra = wrapper / "hidden.mkv"
+            extra.touch()
+            self.assertEqual(coverage()[1], review.NESTED_REVIEW)
+            extra.unlink()
+            checksum = wrapper / (wrapper.name + ".md5")
+            checksum.unlink()
+            checksum.symlink_to(scope / "Boots.S01E01.mkv")
+            self.assertEqual(coverage()[1], review.NESTED_REVIEW)
+            checksum.unlink()
+            checksum.touch()
+            (scope / "Boots.S01E05.mkv").unlink()
+            self.assertEqual(coverage()[1], review.NESTED_REVIEW)
+
     def test_boots_flattened_wrapper_refresh_requires_complete_known_season(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
             scope = Path(tmp).resolve() / "Boots S01 [-3,5-8of_w0]"
