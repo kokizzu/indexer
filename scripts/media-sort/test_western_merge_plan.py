@@ -7,6 +7,34 @@ from western_merge_plan import managed_paths, plan
 
 
 class WesternPlanTest(unittest.TestCase):
+    def test_qbt_evidence_preserves_multiple_owners_without_including_indexer_claims(self):
+        from western_merge_plan import STAGING as root, WESTERN_DOWNLOAD_ALIAS as alias, attach_qbt_owners
+        leaf = 'Silo.S03E10.mkv'
+
+        class Client:
+            def info(self):
+                return [dict(hash=h, save_path=str(alias), content_path=str(alias/leaf),
+                             magnet_uri='not-for-report') for h in ('b', 'a')]
+
+            def files(self, digest):
+                return [dict(name=leaf, size=100, priority=int(digest == 'a'))]
+
+        client = Client()
+        claims = {}
+        paths = managed_paths(client, [root], claims)
+        self.assertEqual(paths, {root / leaf})
+        rows = [dict(managed=[str(root / leaf)]), dict(managed=['/unrelated'])]
+        attach_qbt_owners(rows, client, claims)
+        self.assertEqual(rows[1]['qbt_owners'], [])
+        owners = rows[0]['qbt_owners']
+        self.assertEqual([o['hash'] for o in owners], ['a', 'b'])
+        for o in owners:
+            self.assertEqual(o['paths'], [str(root / leaf)])
+            self.assertEqual(o['save_path'], str(alias))
+            self.assertEqual(o['content_path'], str(alias / leaf))
+            self.assertNotIn('magnet_uri', o)
+            self.assertEqual(o['members'], client.files(o['hash']))
+
     def test_downloads_alias_reserves_only_matching_western_paths(self):
         from western_merge_plan import annotate_indexer
         root = Path('/media/kyz/sshhlashtor/_ws2sort')

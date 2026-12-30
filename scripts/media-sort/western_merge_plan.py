@@ -171,8 +171,14 @@ def plan(old, new, managed, resolve=lambda p: p):
         yield row
 
 
-def managed_paths(client, roots):
+def managed_paths(client, roots, claims=None):
     managed = set()
+
+    def reserve(path, info):
+        managed.add(path)
+        if claims is not None:
+            claims.setdefault(str(path), {})[info['hash']] = info
+
     for info in client.info():
         for field in ('content_path', 'save_path', 'download_path'):
             path = Path(info.get(field) or '')
@@ -184,10 +190,29 @@ def managed_paths(client, roots):
                 files = client.files(info['hash'])
                 members = [Path(f.get('name') or '') for f in files]
                 if members and all(p.parts and not p.is_absolute() and '..' not in p.parts for p in members):
-                    managed.update(path/p for p in members)
+                    for member in members:
+                        reserve(path / member, info)
                     continue
-            managed.add(path)
+            reserve(path, info)
     return managed
+
+
+def attach_qbt_owners(rows, client, claims):
+    # Keep original qB paths alongside normalized holds. An unselected member
+    # still reserves its path, and an Indexer job is not a torrent owner.
+    for row in rows:
+        owners = {}
+        for path in row['managed']:
+            for digest, info in claims.get(path, {}).items():
+                if digest not in owners:
+                    owner = {key: info.get(key) for key in
+                             ('hash', 'save_path', 'content_path', 'download_path')}
+                    owner['paths'] = []
+                    owner['members'] = [{key: member.get(key) for key in ('name', 'size', 'priority')}
+                                        for member in client.files(digest)]
+                    owners[digest] = owner
+                owners[digest]['paths'].append(path)
+        row['qbt_owners'] = [owners[digest] for digest in sorted(owners)]
 
 
 def annotate_indexer(rows, db):
@@ -245,7 +270,9 @@ def main():
         for root in roots:
             if root.resolve(strict=True) != root:
                 raise ValueError(f'unexpected link: {root}')
-        managed = managed_paths(QbtClient(), roots)
+        client = QbtClient()
+        claims = {}
+        managed = managed_paths(client, roots, claims)
         # Pin each library root, not individual children which may be symlinks.
         bases = {root:pins.resolve(root) for root in roots}
 
@@ -255,6 +282,7 @@ def main():
             return bases[path.parent]/path.name
 
         rows = list(plan(old, new, managed, resolve))
+        attach_qbt_owners(rows, client, claims)
         database = REPO / 'state/media-sort/progress.sqlite'
         with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)) as db:
             annotate_indexer(rows, db)
