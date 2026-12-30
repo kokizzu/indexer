@@ -7499,6 +7499,7 @@ def main() -> None:
             ("Borat.2.Subsequent.Moviefilm.2020", "western", "Borat Subsequent Moviefilm 2020"),
             ("Indiana Jones And The Dial Of Destiny (2023)", "western", "Indiana Jones and the Dial of Destiny 2023"),
             ("Jackass.The.Movie.2002", "western", "Jackass The Movie 2002"),
+            ("The Kissing Booth 2018 720p WEB-HD 750 MB - iExTV", "western_sequels", "The Kissing Booth 2018"),
             ("Jurassic World Rebirth 2025", "western", "Jurassic World Rebirth 2025"),
             ("La.Haine.1995", "western", "La Haine 1995"),
             ("Portrait of A Lady on Fire.2019", "western", "Portrait of a Lady on Fire 2019"),

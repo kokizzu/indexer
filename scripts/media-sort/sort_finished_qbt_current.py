@@ -89,6 +89,7 @@ KNOWN_COMPLETED_FILM_ROUTES = (
         ("Jurassic World Rebirth",),
     ),
     ("lahaine", 1995, "western", "La Haine", ("La Haine",)),
+    ("thekissingbooth", 2018, "western_sequels", "The Kissing Booth", ("The Kissing Booth",)),
     (
         "portraitofaladyonfire", 2019, "western", "Portrait of a Lady on Fire",
         ("Portrait of a Lady on Fire",),
