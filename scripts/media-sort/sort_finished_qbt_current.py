@@ -1550,17 +1550,27 @@ def library_context_roots(source: Path) -> tuple[tuple[Path, str], ...]:
 
 
 @lru_cache(maxsize=16)
+def fallback_title_candidates(root: Path, stamp: int):
+    """Share a stale root's names across titles without probing every SSHFS child."""
+    return tuple(
+        (child, frozenset(title_keys(display_title(child.name))))
+        for child in root.iterdir()
+    )
+
+
+@lru_cache(maxsize=16)
 def existing_season_folders(
     roots: tuple[tuple[str, str, int], ...],
+    query_keys: frozenset[str] | None = None,
 ) -> tuple[tuple[str, str, int, str, str, int | None], ...]:
-    """Index existing season directories once per sorter plan for exact fallback routing."""
+    """Only the parent's display title contributes keys, including for nested seasons."""
     result: list[tuple[str, str, int, str, str, int | None]] = []
 
     def season_number(name: str) -> int | None:
         match = re.search(r"\b(?:S\s*0*|season\s*0*)(\d{1,3})\b", name, re.IGNORECASE)
         return int(match.group(1)) if match else None
 
-    for root_value, family, _ in roots:
+    for root_value, family, stamp in roots:
         root = Path(root_value)
         if _LIBRARY_INDEX is not None and indexed_path_is_fresh(root):
             children = [
@@ -1569,13 +1579,19 @@ def existing_season_folders(
             ]
         else:
             try:
-                children = list(root.iterdir())
+                if query_keys is None:
+                    children = list(root.iterdir())
+                else:
+                    children = [child for child, keys in fallback_title_candidates(root, stamp)
+                                if not keys.isdisjoint(query_keys)]
             except OSError:
                 continue
         for child in children:
             if _LIBRARY_INDEX is not None and indexed_path_is_fresh(root):
                 child_row = indexed_entry(child)
                 if child_row is None or int(child_row.get("is_dir") or 0) != 1:
+                    continue
+                if query_keys is not None and query_keys.isdisjoint(title_keys(display_title(child.name))):
                     continue
             elif not child.is_dir():
                 continue
@@ -1709,7 +1725,7 @@ def existing_library_episode_rule(
         except OSError:
             stamp = 0
         root_signature.append((str(root), family, stamp))
-    records = existing_season_folders(tuple(root_signature))
+    records = existing_season_folders(tuple(root_signature), frozenset(query_keys))
 
     matched = [record for record in records if query_keys & title_keys(record[3])]
     if not matched:
@@ -3209,7 +3225,8 @@ def matching_dirs(
     if alias_keys & OTHER_WAY_KEYS:
         alias_keys.update(OTHER_WAY_KEYS)
     matches: list[Path] = []
-    if _LIBRARY_INDEX is not None and indexed_path_is_fresh(root):
+    indexed = _LIBRARY_INDEX is not None and indexed_path_is_fresh(root)
+    if indexed:
         children = [
             Path(str(row["path"])) for row in indexed_children(root)
             if int(row.get("is_dir") or 0) == 1 and not Path(str(row["path"])).name.startswith(".")
@@ -3218,7 +3235,7 @@ def matching_dirs(
         if not root.is_dir():
             return []
         try:
-            children = [path for path in root.iterdir() if path.is_dir() and not path.name.startswith(".")]
+            children = [path for path in root.iterdir() if not path.name.startswith(".")]
         except OSError:
             return []
     for child in children:
@@ -3270,6 +3287,8 @@ def matching_dirs(
             if key
         }
         if not alias_keys.intersection(title_keys):
+            continue
+        if not indexed and not child.is_dir():
             continue
         matches.append(child)
     return sorted(matches, key=lambda path: path.name)
@@ -5234,6 +5253,7 @@ def build_plan(
         flush=True,
     )
     existing_season_folders.cache_clear()
+    fallback_title_candidates.cache_clear()
     stage_started = time.perf_counter()
     managed_paths_by_hash = managed_paths_by_hash_override
     if managed_paths_by_hash is None:

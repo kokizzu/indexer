@@ -2977,7 +2977,46 @@ def test_ko_beast_exact_ova():
                 assert MODULE.rule_for(object(), info, source) is None
 
 
+def test_stale_index_filters_before_remote_metadata() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        title = "Wagamama High Spec"
+        season = root / f"{title} S01 2016 [4of12Ew0]"
+        season.mkdir()
+        (root / f"{title} S01").touch()
+        nested = root / "Nested Series" / "Season 02"
+        nested.mkdir(parents=True)
+        unrelated = {root / f"Other {n}" for n in range(100)}
+        for path in unrelated:
+            path.mkdir()
+        probes = []
+        stat = Path.stat
+
+        def observe(path, *args, **kwargs):
+            if path in unrelated:
+                probes.append(path)
+            return stat(path, *args, **kwargs)
+
+        MODULE.existing_season_folders.cache_clear()
+        with patch.object(MODULE, "_LIBRARY_INDEX", {}), patch.object(
+            MODULE, "indexed_path_is_fresh", return_value=False
+        ), patch.object(Path, "stat", observe), patch.object(
+            MODULE, "library_context_roots", return_value=((root, "anime"),)
+        ):
+            assert MODULE.matching_dirs(root, (title,), 1) == [season]
+            name = f"[HorribleSubs] {title} - 10 [720p].mkv"
+            rule = MODULE.existing_library_episode_rule({}, season / name, name)
+            assert rule and rule.season == 1 and rule.episode == 10, rule
+            name = "Nested Series S02E10.mkv"
+            rule = MODULE.existing_library_episode_rule({}, nested / name, name)
+            assert rule and rule.season == 2, rule
+            assert not probes, len(probes)
+            records = MODULE.existing_season_folders(((str(root), "anime", 1),))
+            assert {record[4] for record in records} == {str(season), str(nested)}
+
+
 def main() -> None:
+    test_stale_index_filters_before_remote_metadata()
     test_ko_beast_exact_ova()
     test_batch_owner_paths_resolved_once_per_preview()
     test_batch_preview_hash_is_never_a_playback_receipt()
