@@ -146,6 +146,20 @@ class FollowUpTest(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT reason FROM media_ops_followups WHERE lane='episode-coverage'")
                                  .fetchone(), (review.NESTED_REVIEW,))
 
+    def test_buried_hearts_recovery_excludes_active_owners(self):
+        title = "Buried Hearts S01 2025 [-6,9,11-13,15-16of16Ew0]=check"
+        gaps = {7, 8, 10, 14}
+        files = [Path(f"Buried.Hearts.S01E{n:02}.720p.HEVC.x265-MeGusta.mkv")
+                 for n in range(1, 17) if n not in gaps]
+        queue = [dict(name=f"Buried.Hearts.S01E{n:02}.mkv", state="stalledDL",
+                      last_activity=1, added_on=1, progress=0) for n in gaps]
+        for expected in (gaps, gaps - {10}):
+            offered = []
+            review.episodes(title, files, lambda: queue,
+                            on_gaps=lambda q, season, aliases, ranges, eligible: offered.append(eligible))
+            self.assertEqual(offered, [expected])
+            queue.append(dict(name="Buried.Hearts.S01E10.mkv", state="downloading"))
+
     def test_deadfish_audio_tag_does_not_hide_versioned_episodes(self):
         for name in ("Suzakinishi The Animation", "Wagamama High Spec"):
             files = [Path(f"[DeadFish] {name} - {ep} [720p][AAC].mp4")
