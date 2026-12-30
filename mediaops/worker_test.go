@@ -6,6 +6,36 @@ import (
 	"testing"
 )
 
+func TestArrivalResumeUnclaimed(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const lane, task = "arrival-check-abcdef1234567890", "arrival-decode"
+	item := PlanItem{ID: "E13", State: "pending", SizeBytes: 123, FileModifiedAt: 456}
+	for _, id := range []string{"old", "new"} {
+		if _, created, err := s.EnqueueRunWithItemsUnique(Run{ID: id, QueueName: lane, Task: task}, []PlanItem{item}); err != nil || !created {
+			t.Fatal(id, err)
+		}
+		if id == "new" && s.ClaimWorkerRun(lane, task, "old") == nil {
+			t.Fatal("resumed despite overlapping queue")
+		}
+		if err := s.ClaimWorkerRun(lane, task, id); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpdateRun(id, Run{Status: "partial", Phase: "completed", LastError: "E13: could not persist running state: sql: no rows in result set"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ClaimWorkerRun(lane, task, "new"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimIntegrityItem("new", item); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestArrivalBacklog(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "state.sqlite"))
 	if err != nil {
@@ -29,8 +59,18 @@ func TestArrivalBacklog(t *testing.T) {
 	if !add("first", "E03") {
 		t.Fatal("first arrival rejected")
 	}
+	episode := PlanItem{ID: "E03"}
+	if _, err := s.ClaimIntegrityItem("first", episode); err == nil {
+		t.Fatal("arrival claimed before worker acquired lane")
+	}
 	if err := s.ClaimWorkerRun(lane, task, "first"); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := s.ClaimIntegrityItem("first", episode); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimIntegrityItem("first", episode); err == nil {
+		t.Fatal("arrival claimed twice")
 	}
 	if !add("second", "E01", "E02") {
 		t.Fatal("disjoint arrivals must queue behind active E03")

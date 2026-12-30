@@ -155,8 +155,10 @@ func (s *Store) ClaimIntegrityItem(run string, item PlanItem) (PlanItem, error) 
 	err = tx.QueryRow(`UPDATE media_ops_items SET state='running',error='',updated_at=?,
 active_started_at=CASE WHEN active_started_at='' THEN ? ELSE active_started_at END
 WHERE run_id=? AND item_id=? AND state='pending' AND size_bytes=? AND file_modified_at=?
-AND EXISTS(SELECT 1 FROM media_ops_runs WHERE id=? AND task='full-video-decode'
-AND queue_name='integrity-check' AND status IN ('queued','running'))
+AND EXISTS(SELECT 1 FROM media_ops_runs WHERE id=? AND (
+    (task='full-video-decode' AND queue_name='integrity-check' AND status IN ('queued','running'))
+    OR (task='arrival-decode' AND status='running'
+        AND (queue_name='arrival-check' OR queue_name GLOB 'arrival-check-*'))))
 RETURNING source_path`, now, now, run, item.ID, item.SizeBytes, item.FileModifiedAt, run).Scan(&item.SourcePath)
 	if err != nil {
 		return item, err
@@ -228,9 +230,20 @@ func (s *Store) ClaimWorkerRun(queue, task, id string) error {
 	}
 	defer tx.Rollback()
 	now := time.Now().UTC().Format(timeLayout)
-	run, err := scanRun(tx.QueryRow(`UPDATE media_ops_runs SET status='running',phase='planning',
+	// Explicit resume can recover a failed claim, but never replay a terminal
+	// file or compete with a replacement run submitted after the failure.
+	run, err := scanRun(tx.QueryRow(`UPDATE media_ops_runs SET status='running',phase='planning',finished_at='',
 claimed_at=?,updated_at=?,last_error='',activity='Preparing reviewed files'
-WHERE id=? AND queue_name=? AND task=? AND status IN ('queued','interrupted')
+WHERE id=? AND queue_name=? AND task=? AND (status IN ('queued','interrupted') OR (
+    task='arrival-decode' AND status='partial' AND phase='completed'
+    AND last_error LIKE '%: could not persist running state: sql: no rows in result set'
+    AND EXISTS(SELECT 1 FROM media_ops_items WHERE run_id=media_ops_runs.id)
+    AND NOT EXISTS(SELECT 1 FROM media_ops_items i WHERE i.run_id=media_ops_runs.id
+        AND (i.state<>'pending' OR EXISTS(
+            SELECT 1 FROM media_ops_runs r CROSS JOIN media_ops_items j
+            ON j.run_id=r.id AND j.item_id=i.item_id
+            WHERE r.id<>i.run_id AND (j.state='verified' OR
+                (r.status IN ('queued','running','interrupted') AND j.state IN ('pending','running'))))))))
 AND NOT EXISTS (SELECT 1 FROM media_ops_runs WHERE queue_name=? AND status='running')
 RETURNING `+runSelectColumns, now, now, id, queue, task, queue))
 	if err != nil {
