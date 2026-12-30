@@ -18,7 +18,7 @@ import (
 // ReconcileMovedReviews repairs pre-upgrade queue paths only. It never replays
 // a filesystem operation or submits a new review.
 func ReconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool) error {
-	return reconcileMovedReviews(cfg, src, dst, history, apply, nil)
+	return reconcileMovedReviews(cfg, src, dst, history, apply, nil, false)
 }
 
 // SupersedeMovedSubtitleReview is explicitly separate from normal relocation:
@@ -27,11 +27,19 @@ func SupersedeMovedSubtitleReview(cfg conf.Config, src, dst, history, token stri
 	if apply != (token != "") {
 		return "", errors.New("supply a subtitle review token only for apply")
 	}
-	err := reconcileMovedReviews(cfg, src, dst, history, apply, &token)
+	err := reconcileMovedReviews(cfg, src, dst, history, apply, &token, false)
 	return token, err
 }
 
-func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool, subtitleToken *string) error {
+func SupersedeMovedCoverageReview(cfg conf.Config, src, dst, history, token string, apply bool) (string, error) {
+	if !strings.HasPrefix(history, "sorter:") || apply != (token != "") {
+		return "", errors.New("coverage requires a sorter merge and a token only for apply")
+	}
+	err := reconcileMovedReviews(cfg, src, dst, history, apply, &token, true)
+	return token, err
+}
+
+func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool, reviewToken *string, coverage bool) error {
 	d := arrivalDomain(cfg)
 	if !d.mediaMountGuard.Enabled() || cfg.ClickHouseURL == "" || cfg.MediaOpsDB == "" ||
 		src == dst || history == "" || !filepath.IsAbs(src) || !filepath.IsAbs(dst) {
@@ -42,8 +50,8 @@ func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 	var merge *mediaops.SubtitleMerge
 	ids := strings.Split(history, ",")
 	if strings.HasPrefix(ids[0], "sorter:") {
-		if subtitleToken == nil || len(ids) < 2 {
-			return errors.New("sorter receipt requires subtitle supersession and subsequent folder history")
+		if reviewToken == nil || len(ids) < 2 {
+			return errors.New("sorter receipt requires review supersession and subsequent folder history")
 		}
 		proof, err := mediaops.ReadSubtitleMerge(cfg.MediaOpsWorkflowDir, src, ids[0])
 		if err != nil {
@@ -61,7 +69,7 @@ func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 		if step.Status != "done" || (step.Action != "rename" && step.Action != "move") || step.SrcPath != current {
 			return fmt.Errorf("not a completed move from %s: %s", current, id)
 		}
-		if subtitleToken != nil {
+		if reviewToken != nil {
 			begin, err := time.Parse(manageHistoryTimeLayout, step.StartedAt)
 			if err != nil || begin.Before(finished) || step.VideosOnly {
 				return errors.New("expected ordered whole-folder moves")
@@ -128,17 +136,19 @@ func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 		if _, err := d.CheckMediaMounts([]string{src, dst}, true); err != nil {
 			return err
 		}
-		if subtitleToken != nil {
+		if reviewToken != nil {
 			members := make(map[string]string)
 			for _, row := range files {
 				if row.IsDir == 0 {
 					members[filepath.Base(row.Path)] = fmt.Sprintf("%d:%s", row.Size, row.Fingerprint)
 				}
 			}
-			if merge != nil {
-				*subtitleToken, err = store.SupersedeMergedSubtitleReview(src, dst, finished, members, *merge, *subtitleToken)
+			if coverage && merge != nil {
+				*reviewToken, err = store.SupersedeMergedCoverageReview(src, dst, finished, members, *merge, *reviewToken)
+			} else if merge != nil {
+				*reviewToken, err = store.SupersedeMergedSubtitleReview(src, dst, finished, members, *merge, *reviewToken)
 			} else {
-				*subtitleToken, err = store.SupersedeSubtitleReview(src, dst, started, finished, members, *subtitleToken)
+				*reviewToken, err = store.SupersedeSubtitleReview(src, dst, started, finished, members, *reviewToken)
 			}
 			return err
 		}

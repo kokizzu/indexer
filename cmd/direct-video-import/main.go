@@ -22,20 +22,27 @@ func main() {
 		if os.Args[1] == "review-plan" || os.Args[1] == "review-apply" {
 			history := os.Getenv("MEDIA_MANAGE_IDS")
 			apply := os.Args[1] == "review-apply"
-			switch os.Getenv("MEDIA_SUPERSEDE_SUBTITLES") {
-			case "1":
+			sub, coverage := os.Getenv("MEDIA_SUPERSEDE_SUBTITLES"), os.Getenv("MEDIA_SUPERSEDE_COVERAGE")
+			switch {
+			case coverage == "1" && sub == "":
+				var token string
+				token, err = domain.SupersedeMovedCoverageReview(cfg, src, dst, history, os.Getenv("MEDIA_REVIEW_TOKEN"), apply)
+				if err == nil && !apply {
+					log.Printf("supersede only source episode-coverage review: MEDIA_REVIEW_TOKEN=%s", token)
+				}
+			case sub == "1" && coverage == "":
 				var token string
 				token, err = domain.SupersedeMovedSubtitleReview(cfg, src, dst, history, os.Getenv("MEDIA_REVIEW_TOKEN"), apply)
 				if err == nil && !apply {
 					log.Printf("supersede only source english-subtitles review: MEDIA_REVIEW_TOKEN=%s", token)
 				}
-			case "":
+			case sub == "" && coverage == "":
 				if os.Getenv("MEDIA_REVIEW_TOKEN") != "" {
-					log.Fatal("subtitle review token requires MEDIA_SUPERSEDE_SUBTITLES=1")
+					log.Fatal("review token requires an explicit supersession mode")
 				}
 				err = domain.ReconcileMovedReviews(cfg, src, dst, history, apply)
 			default:
-				log.Fatal("expected MEDIA_SUPERSEDE_SUBTITLES=1 or unset")
+				log.Fatal("select only one of MEDIA_SUPERSEDE_SUBTITLES=1 or MEDIA_SUPERSEDE_COVERAGE=1")
 			}
 		} else {
 			err = domain.IndexRenamedVideos(cfg, src, dst, os.Args[1] == "apply")

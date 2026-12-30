@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -57,18 +59,60 @@ WHERE scope=?1 OR substr(scope,1,length(?1)+1)=?1 || '/'`, src, dst)
 // the caller verifies the move chain and the final flat inventory. Empty token
 // previews; a matching token updates the old row, retaining its original reason.
 func (s *Store) SupersedeSubtitleReview(src, dst string, started, finished time.Time, files map[string]string, token string) (string, error) {
-	return s.supersedeSubtitleReview(src, dst, started, finished, files, token, nil)
+	return s.supersedeReview(src, dst, started, finished, files, token, nil, "english-subtitles")
 }
 
 func (s *Store) SupersedeMergedSubtitleReview(src, dst string, finished time.Time, files map[string]string, merge SubtitleMerge, token string) (string, error) {
-	if merge.Bytes <= 0 || !strings.HasPrefix(files[merge.Member], fmt.Sprintf("%d:", merge.Bytes)) ||
-		merge.Finished.Before(merge.Started) || finished.Before(merge.Finished) {
-		return "", errors.New("merged subtitle member or interval mismatch")
-	}
-	return s.supersedeSubtitleReview(src, dst, merge.Started, finished, files, token, &merge)
+	return s.supersedeReview(src, dst, merge.Started, finished, files, token, &merge, "english-subtitles")
 }
 
-func (s *Store) supersedeSubtitleReview(src, dst string, started, finished time.Time, files map[string]string, token string, merge *SubtitleMerge) (string, error) {
+func (s *Store) SupersedeMergedCoverageReview(src, dst string, finished time.Time, files map[string]string, merge SubtitleMerge, token string) (string, error) {
+	return s.supersedeReview(src, dst, merge.Started, finished, files, token, &merge, "episode-coverage")
+}
+
+// Only retire a single-episode gap report when the successor independently
+// confirms the total and each episode has one unambiguous file.
+func mergedGapReason(src, dst, member string, files map[string]string) (string, error) {
+	bad := errors.New("expected exact single-episode source and complete numbered successor")
+	base := strings.TrimSuffix(filepath.Base(dst), fmt.Sprintf(" [%dEw0]", len(files)))
+	if len(files) < 2 || base == filepath.Base(dst) || !regexp.MustCompile(` S[0-9]{2}$`).MatchString(base) {
+		return "", bad
+	}
+	pattern := strings.ReplaceAll(regexp.QuoteMeta(base), " ", "[. ]")
+	re := regexp.MustCompile(`(?i)^` + pattern + `E([0-9]{2,3})[. ](480|720|1080|2160)p[. ].+\.(mkv|mp4)$`)
+	seen := map[int]bool{}
+	var single int
+	for name := range files {
+		match := re.FindStringSubmatch(name)
+		if match == nil {
+			return "", bad
+		}
+		n, _ := strconv.Atoi(match[1])
+		if n < 1 || n > len(files) || seen[n] {
+			return "", bad
+		}
+		seen[n] = true
+		if name == member {
+			single = n
+		}
+	}
+	if single == 0 || filepath.Base(src) != fmt.Sprintf("%s [%d-%dof_w0]", base, single, single) {
+		return "", bad
+	}
+	var missing []string
+	for n := 1; n <= len(files); n++ {
+		if n != single {
+			missing = append(missing, strconv.Itoa(n))
+		}
+	}
+	return "Unqueued: " + strings.Join(missing, ",") + "; qB: none; stalled 7d: none; verify library aliases and total", nil
+}
+
+func (s *Store) supersedeReview(src, dst string, started, finished time.Time, files map[string]string, token string, merge *SubtitleMerge, lane string) (string, error) {
+	if merge != nil && (merge.Bytes <= 0 || !strings.HasPrefix(files[merge.Member], fmt.Sprintf("%d:", merge.Bytes)) ||
+		merge.Finished.Before(merge.Started) || finished.Before(merge.Finished)) {
+		return "", errors.New("merged member or interval mismatch")
+	}
 	if src == dst || started.IsZero() || finished.Before(started) {
 		return "", errors.New("invalid review move interval")
 	}
@@ -82,16 +126,40 @@ func (s *Store) supersedeSubtitleReview(src, dst string, started, finished time.
 		Generation             int
 	}
 	rows := []snapshot{{Scope: src}, {Scope: dst}}
+	var gap string
+	if lane == "episode-coverage" {
+		if merge == nil {
+			return "", errors.New("missing merge")
+		}
+		gap, err = mergedGapReason(src, dst, merge.Member, files)
+		if err != nil {
+			return "", err
+		}
+	}
 	for i := range rows {
 		r := &rows[i]
+		state := "review"
+		if i == 1 && gap != "" {
+			state = "completed"
+		}
 		err := tx.QueryRow(`SELECT reason,updated_at,generation FROM media_ops_followups
-WHERE scope=? AND lane='english-subtitles' AND state='review'`, r.Scope).Scan(&r.Reason, &r.Updated, &r.Generation)
+WHERE scope=? AND lane=? AND state=?`, r.Scope, lane, state).Scan(&r.Reason, &r.Updated, &r.Generation)
 		if err != nil {
 			return "", err
 		}
 		stamp, err := time.Parse(timeLayout, r.Updated)
 		if err != nil || (i == 0 && !stamp.Before(started)) || (i == 1 && !stamp.After(finished)) {
 			return "", errors.New("review timestamps do not bracket the move")
+		}
+		if gap != "" {
+			want := gap
+			if i == 1 {
+				want = fmt.Sprintf("Local numbering covers known season total %d", len(files))
+			}
+			if r.Reason != want {
+				return "", fmt.Errorf("coverage evidence mismatch at %s: %q", r.Scope, r.Reason)
+			}
+			continue
 		}
 		header, sample, ok := strings.Cut(r.Reason, "): ")
 		var missing, total int
@@ -127,10 +195,10 @@ WHERE scope=? AND lane='english-subtitles' AND state='review'`, r.Scope).Scan(&r
 		return digest, nil
 	}
 	if token != digest {
-		return "", errors.New("subtitle review changed since preview")
+		return "", errors.New("review changed since preview")
 	}
 	_, err = tx.Exec(`UPDATE media_ops_followups SET state='superseded',generation=generation+1,updated_at=?
-WHERE scope=? AND lane='english-subtitles' AND state='review'`, time.Now().UTC().Format(timeLayout), src)
+WHERE scope=? AND lane=? AND state='review'`, time.Now().UTC().Format(timeLayout), src, lane)
 	if err != nil {
 		return "", err
 	}

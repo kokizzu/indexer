@@ -733,7 +733,8 @@ media-ops-folder-index-test:
 # For a newer destination review, preview with MEDIA_SUPERSEDE_SUBTITLES=1.
 # A single prior sibling file merge may prefix those IDs as sorter:run-directory:hash,
 # using its verified plan and results in state/media-sort/<run-directory>.
-# Repeat that flag with the returned MEDIA_REVIEW_TOKEN to supersede only the old subtitle reminder.
+# For a single episode merged into a verified complete season use MEDIA_SUPERSEDE_COVERAGE=1 instead.
+# Repeat the selected flag with MEDIA_REVIEW_TOKEN to supersede only that source reminder.
 .PHONY: media-ops-review-plan media-ops-review-apply
 media-ops-review-plan media-ops-review-apply:
 	go run ./cmd/direct-video-import $(@:media-ops-%=%)

@@ -1043,6 +1043,56 @@ func TestRecordMergedDuplicateQueuesEveryChangedPathForIndexSync(t *testing.T) {
 	}
 }
 
+func TestMergedCoverageReviewRequiresCompleteSuccessor(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now().UTC()
+	const src, dst = "/staging/Head Girl S01 [2-2of_w0]", "/final/Head Girl S01 [3Ew0]"
+	_, err = s.db.Exec(`INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES
+(?,'episode-coverage','review','Unqueued: 1,3; qB: none; stalled 7d: none; verify library aliases and total',?),
+(?,'episode-coverage','completed','Local numbering covers known season total 3',?),
+(?,'english-subtitles','review','keep',?)`,
+		src, now.Add(-time.Minute).Format(timeLayout), dst, now.Add(time.Minute).Format(timeLayout), dst, now.Format(timeLayout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const member = "Head.Girl.S01E02.720p.x.mkv"
+	files := map[string]string{"Head Girl S01E01 480p x.mkv": "90:a", member: "100:b", "Head.Girl.S01E03.720p.x.mkv": "110:c"}
+	m := SubtitleMerge{Member: member, Bytes: 100, Started: now, Finished: now}
+	check := func(token string) (string, error) {
+		return s.SupersedeMergedCoverageReview(src, dst, now, files, m, token)
+	}
+	token, err := check("")
+	if err != nil || token == "" {
+		t.Fatal(err)
+	}
+	m.Bytes++
+	if _, err := check(""); err == nil {
+		t.Fatal("accepted size mismatch")
+	}
+	m.Bytes--
+	delete(files, "Head.Girl.S01E03.720p.x.mkv")
+	files["Head.Girl.S02E03.720p.x.mkv"] = "110:c"
+	if _, err := check(""); err == nil {
+		t.Fatal("accepted cross-season substitution")
+	}
+	delete(files, "Head.Girl.S02E03.720p.x.mkv")
+	files["Head.Girl.S01E03.720p.x.mkv"] = "110:c"
+	if _, err := check(token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := check(token); err == nil {
+		t.Fatal("accepted replay")
+	}
+	var n int
+	if err := s.db.QueryRow("SELECT count(*) FROM media_ops_followups WHERE scope=? AND state IN ('completed','review')", dst).Scan(&n); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+}
+
 func TestMergedSubtitleReviewRequiresExactMember(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
 	if err != nil {
