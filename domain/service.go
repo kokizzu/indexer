@@ -38,7 +38,7 @@ var (
 	splitterRe     = regexp.MustCompile(`[._]+`)
 	episodicStemRe = regexp.MustCompile(`(?i)^(?P<title>.+?)[ .]S(?P<season>\d{2,4})(?P<episodes>E\d{2,4}(?:(?:E|-)\d{2,4})*)(?P<rest>[ .].+)?$`)
 	prefixNoiseRe  = regexp.MustCompile(`^(?:www\.UIndex\.org|www\.Torrenting\.com|WWW\.SCENETIME\.COM)\s+-\s+`)
-	sortedReadyRe  = regexp.MustCompile(`\[[^\]]*(?:of_w\d+|\d+Ew(?:\d+|[EXD]))\](?:=raw)?(?:=missing[\d,\-]+)?$`)
+	sortedReadyRe  = regexp.MustCompile(`\[[^\]]*(?:of_w\d+|\d+Ew(?:\d+|[EXD]))\](?:=unc|=cen)?(?:=raw)?(?:=missing[\d,\-]+)?$`)
 )
 
 const manageHistoryTimeLayout = "2006-01-02 15:04:05.999"
@@ -631,10 +631,11 @@ func (d *Domain) ValidateSortedMove(srcPath, dstDir string) error {
 	}
 	base := filepath.Base(srcPath)
 	nameOnly := strings.TrimSuffix(base, filepath.Ext(base))
-	if sortedReadyRe.MatchString(nameOnly) {
+	// A period in a directory title is not a file extension.
+	if sortedReadyRe.MatchString(base) || sortedReadyRe.MatchString(nameOnly) {
 		return nil
 	}
-	return fmt.Errorf("source must already be renamed to final sorted form before moving into sorted roots: expected [...of_wN], got %s", base)
+	return fmt.Errorf("source must already be renamed to final sorted form before moving into sorted roots: expected [...of_wN] or [NEwN] with optional edition suffix, got %s", base)
 }
 
 func (d *Domain) isSortedRootPath(path string) bool {

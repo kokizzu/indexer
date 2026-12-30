@@ -107,13 +107,21 @@ func TestValidateSortedMoveAcceptsCompletedAndStagingMarkers(t *testing.T) {
 		"Show Name S01 [12Ew0]",
 		"Show Name S01 [1-12of_w0]",
 		"Show Name OVA [2Ew0]=raw",
+		"Ichigo Aika, Strawberry Elegy S01 2026 [12Ew0]=unc",
+		"Mr. Example S02 [12EwX]=cen",
+		"Show Name S01 [12Ew0]=unc.mkv",
 	} {
 		if err := dom.ValidateSortedMove(filepath.Join(root, name), sorted); err != nil {
 			t.Errorf("unexpected error for sorted marker %q: %v", name, err)
 		}
 	}
-	if err := dom.ValidateSortedMove(filepath.Join(root, "Show Name S01"), sorted); err == nil {
-		t.Fatal("expected validation error for folder without a sorted marker")
+	for _, name := range []string{
+		"Show Name S01", "Show Name S01=unc", "Show Name S01 [12Ew0]=unc=cen",
+		"Show Name S01 [12Ew0]=unknown", "Show Name S01 [12Ew0]=check",
+	} {
+		if err := dom.ValidateSortedMove(filepath.Join(root, name), sorted); err == nil {
+			t.Errorf("expected validation error for %q", name)
+		}
 	}
 }
 
