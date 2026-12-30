@@ -272,6 +272,24 @@ class InventoryTest(unittest.TestCase):
         batch.append(peer / "[Sokudo] Ninja Kamui - S01E14 [1080p AV1][dual audio].mkv")
         self.assertNotIn("coverage", inspect())
 
+    def test_broken_saintess_ember_does_not_fill_season_two(self):
+        scope = Path("With Vengeance, Sincerely, Your Broken Saintess S02 2026 [11of12Ew0]=check")
+        peer = Path("Kizu darake Seijo yori Houfuku wo Komete, With Vengeance Sincerely Your Broken Saintess [12Ew0]=shorts")
+        files = [scope / f"With.Vengeance.Sincerely.Your.Broken.Saintess.S02E{n:02}.1080p.mkv" for n in range(1, 13)]
+        batch = [peer / f"[EMBER] Kizu darake Seijo yori Houfuku wo Komete - {n:02}.mkv" for n in range(1, 13)]
+
+        def inspect():
+            return inspect_season(scope, files, [], [peer], [], 0, explain=True, video_reader=lambda _: batch)
+
+        row = inspect()
+        self.assertEqual(row["state"], "overlap")
+        self.assertEqual(row["coverage"]["prior_seasons"][str(peer)]["owned"], list(range(1, 13)))
+        self.assertEqual(row["coverage"]["repeated"], [])
+        files.pop()
+        self.assertEqual(inspect()["coverage"]["unseen"], [12])
+        batch.pop()
+        self.assertNotIn("coverage", inspect())
+
     def test_aoashi_first_season_is_not_second_cour(self):
         scope = Path("Ao Ashi, Aoashi S02 2026 [12of24Ew0]=check")
         peer = Path("Ao Ashi [24Ew0]")

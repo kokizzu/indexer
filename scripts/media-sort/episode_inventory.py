@@ -24,6 +24,8 @@ def indexed_files(path):
 
 # Report-only boundaries, not season totals for routing or recovery.
 OVERLAP_RELEASES = {
+    # https://abema.tv/video/episode/54-106_s2_p12
+    (2, "withvengeancesincerelyyourbrokensaintess"): (12, "published-set"),
     # https://tokyo-revengers-anime.com/news/archives/5069 (51-63)
     (4, "tokyorevengers"): (13, "broadcast"),
     # https://www.crunchyroll.com/watch/G50UMZQDP/wilks-daughter (absolute 62)
@@ -49,6 +51,9 @@ OVERLAP_RELEASES = {
 
 # Only accept these complete runs of unseasoned releases as prior-season evidence.
 PRIOR_BATCHES = {
+    # https://www.infos.inc/news/46239/ (first season finale)
+    (2, "Kizu darake Seijo yori Houfuku wo Komete, With Vengeance Sincerely Your Broken Saintess"):
+        ("kizudarakeseijoyorihoufukuwokomete", "[EMBER] Kizu darake Seijo yori Houfuku wo Komete - ", range(1, 13)),
     # https://tokyo-revengers-anime.com/news/archives/2424 (S01 ends at 24)
     (4, "Tokyo Revengers"): ("tokyorevengers", "[SubsPlease] Tokyo Revengers - ", range(20, 25)),
     (2, "Ao Ashi"): ("aoashi", "[ASW] Ao Ashi - ", range(1, 25)),
@@ -85,6 +90,8 @@ def overlap_coverage(scope, files, others, video_reader, season, aliases, ranges
     if release and total is None:
         total = release[0]
     # Describe indexed numbers only. Neither edition equivalence nor playback is implied.
+    if season == 2 and "withvengeancesincerelyyourbrokensaintess" in aliases:
+        aliases = aliases | {"kizudarakeseijoyorihoufukuwokomete"}
     # Full Gate is also distributed as S03. Its announced run includes
     # unaired episodes: https://www.youtube.com/watch?v=qRdCSqwkg5M
     full_gate = ((season == 1 and "umayurufullgate" in aliases) or
@@ -420,7 +427,8 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
         # ITVX numbers Supernova Part 2 as S01E20. Only use this order for overlap evidence.
         if norm(title) == "startrekprodigy" and season == 1 and not totals:
             totals = {20}
-        release = OVERLAP_RELEASES.get((season, norm(title.split(",")[0])))
+        release = (OVERLAP_RELEASES.get((season, norm(title))) or
+                   OVERLAP_RELEASES.get((season, norm(title.split(",")[0]))))
         # Arc-local S01 is series S02. Volumes 4-6 are announced, not necessarily available.
         # https://www.tougenanki-anime.com/bd/season2/bd_6/
         if season in (1, 2) and norm(title.split(",")[0]) in NIKKO_ARC:
