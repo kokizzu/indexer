@@ -2177,6 +2177,8 @@ func SuggestName(base string) string {
 	return SuggestDetails(base).Suggested
 }
 
+var stagedSeasonName = regexp.MustCompile(`^(.+) (S\d{2})(?: (?:19|20)\d{2})? \[([0-9,-]+)of_w(?:\d+|[EXD])\]((?:=[^=]+)*)$`)
+
 func (d *Domain) SuggestPath(path string) Suggestion {
 	path = filepath.Clean(strings.TrimSpace(path))
 	if _, err := d.CheckMediaMounts([]string{path}, false); err != nil {
@@ -2227,8 +2229,20 @@ func (d *Domain) SuggestPath(path string) Suggestion {
 	}
 	if len(groups) == 1 {
 		for key, cand := range groups {
-			summary, suffix := summarizeEpisodes(cand.episode)
-			suggested := buildEpisodeFolderName(cand.title, cand.season, summary, 0, suffix)
+			summary := summarizeEpisodes(cand.episode)
+			suggested := displayEpisodeTitle(cand.title, cand.season) + " [" + summary + "of_w0]"
+			base := filepath.Base(path)
+			suffix := ""
+			// A release filename may only contain one of the established aliases.
+			if m := stagedSeasonName.FindStringSubmatch(base); m != nil && m[2] == fmt.Sprintf("S%02d", cand.season) {
+				for _, alias := range append(strings.Split(m[1], ", "), m[1]) {
+					if strings.EqualFold(normalizeEpisodeTitle(alias), normalizeEpisodeTitle(cand.title)) {
+						suffix = m[4]
+						suggested = strings.Replace(base, "["+m[3]+"of_w", "["+summary+"of_w", 1)
+						break
+					}
+				}
+			}
 			return Suggestion{
 				Original:   filepath.Base(path),
 				Normalized: normalizeEpisodeTitle(cand.title),
@@ -2369,9 +2383,9 @@ func parseEpisodicVideoStem(stem string) (string, int, []int, bool) {
 	return title, season, episodes, true
 }
 
-func summarizeEpisodes(episodes []int) (string, string) {
+func summarizeEpisodes(episodes []int) string {
 	if len(episodes) == 0 {
-		return "", ""
+		return ""
 	}
 	ordered := make([]int, 0, len(episodes))
 	seen := map[int]struct{}{}
@@ -2383,34 +2397,16 @@ func summarizeEpisodes(episodes []int) (string, string) {
 		ordered = append(ordered, ep)
 	}
 	sort.Ints(ordered)
-	maxEpisode := ordered[len(ordered)-1]
-	missing := make([]int, 0)
-	for ep := 1; ep <= maxEpisode; ep++ {
-		if _, ok := seen[ep]; !ok {
-			missing = append(missing, ep)
-		}
-	}
-	if len(missing) > 0 && len(missing) <= 3 {
-		return strconv.Itoa(maxEpisode), "=missing" + joinEpisodeRanges(missing)
-	}
-	if len(ordered) == 1 {
-		only := ordered[0]
-		if only == 1 {
-			return "1", ""
-		}
-		return fmt.Sprintf("%d-%d", only, only), ""
-	}
 	ranges := collapseEpisodeRanges(ordered)
 	if len(ranges) == 1 && ranges[0][0] == 1 {
-		if ranges[0][0] == ranges[0][1] {
-			return "1", ""
-		}
-		return strconv.Itoa(ranges[0][1]), ""
+		return strconv.Itoa(ranges[0][1])
 	}
 	parts := make([]string, 0, len(ranges))
-	for _, rg := range ranges {
+	for i, rg := range ranges {
 		start, end := rg[0], rg[1]
 		switch {
+		case i == 0 && start == end && start > 1:
+			parts = append(parts, fmt.Sprintf("%d-%d", start, end))
 		case start == end:
 			parts = append(parts, strconv.Itoa(start))
 		case start == 1:
@@ -2419,7 +2415,7 @@ func summarizeEpisodes(episodes []int) (string, string) {
 			parts = append(parts, fmt.Sprintf("%d-%d", start, end))
 		}
 	}
-	return strings.Join(parts, ","), ""
+	return strings.Join(parts, ",")
 }
 
 func collapseEpisodeRanges(ordered []int) [][2]int {
@@ -2438,23 +2434,6 @@ func collapseEpisodeRanges(ordered []int) [][2]int {
 	}
 	out = append(out, [2]int{start, prev})
 	return out
-}
-
-func joinEpisodeRanges(ordered []int) string {
-	ranges := collapseEpisodeRanges(ordered)
-	parts := make([]string, 0, len(ranges))
-	for _, rg := range ranges {
-		if rg[0] == rg[1] {
-			parts = append(parts, strconv.Itoa(rg[0]))
-		} else {
-			parts = append(parts, fmt.Sprintf("%d-%d", rg[0], rg[1]))
-		}
-	}
-	return strings.Join(parts, ",")
-}
-
-func buildEpisodeFolderName(rawTitle string, season int, summary string, watchedCount int, suffix string) string {
-	return fmt.Sprintf("%s [%sof_w%d]%s", displayEpisodeTitle(rawTitle, season), summary, watchedCount, suffix)
 }
 
 func (d *Domain) IsIndexableVideoExt(ext string) bool {

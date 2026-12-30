@@ -45,6 +45,32 @@ func TestSuggestDetails(t *testing.T) {
 	}
 }
 
+func TestSuggestPathPreservesSeasonIdentity(t *testing.T) {
+	d := New(conf.Config{MoviesExts: []string{"mkv"}})
+	for _, tc := range []struct {
+		before, after string
+		episodes      []string
+	}{
+		{"Guangyin Zhi Wai, Beyond Times Gaze S02 2026 [1of_w0]=check", "Guangyin Zhi Wai, Beyond Times Gaze S02 2026 [2of_w0]=check", []string{"01", "02"}},
+		{"Beyond Times Gaze S02 [1of_w2]=unc", "Beyond Times Gaze S02 [3-3,6,8of_w2]=unc", []string{"03", "06", "08"}},
+		{"Beyond Times Gaze S02 [1of_w0]", "Beyond Times Gaze S02 [2-2of_w0]", []string{"02"}},
+		{"Beyond Times Gaze S02 [1of_w0]", "Beyond Times Gaze S02 [-2,4of_w0]", []string{"01", "02", "04"}},
+	} {
+		dir := filepath.Join(t.TempDir(), tc.before)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, ep := range tc.episodes {
+			if err := os.WriteFile(filepath.Join(dir, "Beyond.Times.Gaze.S02E"+ep+".1080p.mkv"), []byte("x"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := d.SuggestPath(dir); got.Suggested != tc.after {
+			t.Errorf("got %q, want %q", got.Suggested, tc.after)
+		}
+	}
+}
+
 func TestSuggestPathFromEpisodeFiles(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "messy")
