@@ -731,6 +731,8 @@ media-ops-folder-index-test:
 
 # Repair old review scopes using a comma-separated chain of completed MEDIA_MANAGE_IDS.
 # For a newer destination review, preview with MEDIA_SUPERSEDE_SUBTITLES=1.
+# A single prior sibling file merge may prefix those IDs as sorter:run-directory:hash,
+# using its verified plan and results in state/media-sort/<run-directory>.
 # Repeat that flag with the returned MEDIA_REVIEW_TOKEN to supersede only the old subtitle reminder.
 .PHONY: media-ops-review-plan media-ops-review-apply
 media-ops-review-plan media-ops-review-apply:

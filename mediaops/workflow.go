@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -651,6 +652,83 @@ func readTSV(path string) ([]map[string]string, error) {
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+// SubtitleMerge proves a single unchanged-name move before a folder history chain.
+type SubtitleMerge struct {
+	Receipt, Destination, Member string
+	Bytes                        int64
+	Started, Finished            time.Time
+}
+
+func ReadSubtitleMerge(root, src, id string) (SubtitleMerge, error) {
+	var proof SubtitleMerge
+	parts := strings.Split(id, ":")
+	if len(parts) != 3 || parts[0] != "sorter" || !filepath.IsLocal(parts[1]) ||
+		filepath.Base(parts[1]) != parts[1] || parts[1] == "." || len(parts[2]) != 40 {
+		return proof, errors.New("expected sorter:run-directory:hash")
+	}
+	if _, err := hex.DecodeString(parts[2]); err != nil {
+		return proof, err
+	}
+	dir := filepath.Join(root, "state/media-sort", parts[1])
+	for _, p := range []string{dir, filepath.Join(dir, "sorter-state.sqlite")} {
+		info, err := os.Lstat(p)
+		if err != nil || (p == dir && !info.IsDir()) || (p != dir && !info.Mode().IsRegular()) {
+			return proof, errors.New("expected local sorter directory and regular receipt database")
+		}
+	}
+	read := func(rel string) (map[string]string, time.Time, error) {
+		data, stamp, ok, err := readSorterStatePayload(filepath.Join(dir, filepath.Base(rel)))
+		var rows []map[string]string
+		if err != nil || !ok || stamp <= 0 || json.Unmarshal(data, &rows) != nil {
+			return nil, time.Time{}, errors.New("missing or invalid compressed sorter receipt")
+		}
+		var found map[string]string
+		for _, row := range rows {
+			if row["hash"] == parts[2] {
+				if found != nil {
+					return nil, time.Time{}, errors.New("ambiguous sorter receipt")
+				}
+				found = row
+			}
+		}
+		return found, time.Unix(0, stamp).UTC(), nil
+	}
+	plan, start, err := read(planRelative)
+	if err != nil {
+		return proof, err
+	}
+	result, end, err := read(resultsRelative)
+	if err != nil {
+		return proof, err
+	}
+	if err := validateSorterMerge(src, plan, result); err != nil || end.Before(start) {
+		return proof, errors.New("expected matching one-file merge plan and successful result")
+	}
+	proof.Receipt, proof.Started, proof.Finished = id, start, end
+	proof.Destination = plan["destination_dir"]
+	proof.Member = filepath.Base(strings.Split(plan["merge_plan"], "=>")[1])
+	proof.Bytes, err = strconv.ParseInt(plan["merge_bytes"], 10, 64)
+	return proof, err
+}
+
+func validateSorterMerge(src string, plan, result map[string]string) error {
+	for key, value := range plan {
+		if result[key] != value {
+			return errors.New("sorter result differs from plan")
+		}
+	}
+	dst := plan["destination_dir"]
+	move := strings.Split(plan["merge_plan"], "=>")
+	if plan["action"] != "move_remove_qbt" || plan["status"] != "apply" || plan["delete_files"] != "false" ||
+		result["result"] != "moved_and_qbt_removed" || plan["merge_sources"] != src || plan["merge_count"] != "1" ||
+		!filepath.IsAbs(dst) || filepath.Clean(dst) != dst || dst == src || filepath.Dir(dst) != filepath.Dir(src) ||
+		len(move) != 3 || move[0] != "move" || move[1] != filepath.Join(src, filepath.Base(move[1])) ||
+		move[2] != filepath.Join(dst, filepath.Base(move[1])) {
+		return errors.New("invalid sorter file merge")
+	}
+	return nil
 }
 
 func sorterStateStamp(path string) (string, error) {

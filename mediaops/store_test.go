@@ -1043,6 +1043,48 @@ func TestRecordMergedDuplicateQueuesEveryChangedPathForIndexSync(t *testing.T) {
 	}
 }
 
+func TestMergedSubtitleReviewRequiresExactMember(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	start := time.Now().UTC()
+	const src, dst = "/staging/old", "/final/show"
+	_, err = s.db.Exec(`INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES
+(?,'english-subtitles','review','Check hardsubs, sidecars or dialogue (1/1): E05.mkv',?),
+(?,'english-subtitles','review','Check hardsubs, sidecars or dialogue (1/2): E02.mkv',?)`,
+		src, start.Add(-time.Minute).Format(timeLayout), dst, start.Add(time.Minute).Format(timeLayout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{"E05.mkv": "100:a", "E02.mkv": "200:b"}
+	merge := SubtitleMerge{Member: "E05.mkv", Bytes: 100, Destination: "/staging/merged", Started: start, Finished: start}
+	check := func(token string) (string, error) {
+		return s.SupersedeMergedSubtitleReview(src, dst, start.Add(time.Second), files, merge, token)
+	}
+	token, err := check("")
+	if err != nil || token == "" {
+		t.Fatal(token, err)
+	}
+	merge.Bytes++
+	if _, err := check(""); err == nil {
+		t.Fatal("accepted changed size")
+	}
+	merge.Member, merge.Bytes = "E02.mkv", 200
+	if _, err := check(""); err == nil {
+		t.Fatal("accepted unrelated member")
+	}
+	merge.Member, merge.Bytes = "E05.mkv", 100
+	if _, err := check(token); err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	if err := s.db.QueryRow("SELECT state FROM media_ops_followups WHERE scope=?", dst).Scan(&state); err != nil || state != "review" {
+		t.Fatal(state, err)
+	}
+}
+
 func TestSupersedeSubtitleReview(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
 	if err != nil {

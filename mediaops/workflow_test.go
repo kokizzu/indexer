@@ -17,6 +17,40 @@ import (
 	"time"
 )
 
+func TestSorterMergeOnlyAcceptsProvenSiblingMove(t *testing.T) {
+	plan := map[string]string{
+		"action": "move_remove_qbt", "status": "apply", "delete_files": "false",
+		"merge_sources": "/stage/old", "merge_count": "1", "destination_dir": "/stage/new",
+		"merge_plan": "move=>/stage/old/E05.mkv=>/stage/new/E05.mkv",
+	}
+	result := map[string]string{"result": "moved_and_qbt_removed"}
+	for k, v := range plan {
+		result[k] = v
+	}
+	if err := validateSorterMerge("/stage/old", plan, result); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]string{
+		"merge_sources": "/other", "merge_count": "2", "destination_dir": "/other/new",
+		"merge_plan": "move=>/stage/old/E05.mkv=>/stage/new/E02.mkv", "delete_files": "true",
+	} {
+		old := plan[key]
+		plan[key] = value
+		if validateSorterMerge("/stage/old", plan, result) == nil {
+			t.Fatal("accepted different result", key)
+		}
+		result[key] = value
+		if validateSorterMerge("/stage/old", plan, result) == nil {
+			t.Fatal("accepted unsafe operation", key)
+		}
+		plan[key], result[key] = old, old
+	}
+	result["result"] = "failed"
+	if validateSorterMerge("/stage/old", plan, result) == nil {
+		t.Fatal("accepted failed result")
+	}
+}
+
 func TestReadPlanPrefersCompressedSQLiteStateOverStaleTSV(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sort_finished_qbt_current_plan.tsv")

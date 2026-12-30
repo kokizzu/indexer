@@ -57,6 +57,18 @@ WHERE scope=?1 OR substr(scope,1,length(?1)+1)=?1 || '/'`, src, dst)
 // the caller verifies the move chain and the final flat inventory. Empty token
 // previews; a matching token updates the old row, retaining its original reason.
 func (s *Store) SupersedeSubtitleReview(src, dst string, started, finished time.Time, files map[string]string, token string) (string, error) {
+	return s.supersedeSubtitleReview(src, dst, started, finished, files, token, nil)
+}
+
+func (s *Store) SupersedeMergedSubtitleReview(src, dst string, finished time.Time, files map[string]string, merge SubtitleMerge, token string) (string, error) {
+	if merge.Bytes <= 0 || !strings.HasPrefix(files[merge.Member], fmt.Sprintf("%d:", merge.Bytes)) ||
+		merge.Finished.Before(merge.Started) || finished.Before(merge.Finished) {
+		return "", errors.New("merged subtitle member or interval mismatch")
+	}
+	return s.supersedeSubtitleReview(src, dst, merge.Started, finished, files, token, &merge)
+}
+
+func (s *Store) supersedeSubtitleReview(src, dst string, started, finished time.Time, files map[string]string, token string, merge *SubtitleMerge) (string, error) {
 	if src == dst || started.IsZero() || finished.Before(started) {
 		return "", errors.New("invalid review move interval")
 	}
@@ -88,6 +100,9 @@ WHERE scope=? AND lane='english-subtitles' AND state='review'`, r.Scope).Scan(&r
 			return "", errors.New("expected full destination subtitle review")
 		}
 		names := strings.Split(sample, ", ")
+		if merge != nil && i == 0 && (total != 1 || sample != merge.Member) {
+			return "", errors.New("old subtitle reminder does not name the merged member")
+		}
 		if (i == 0 && (missing != total || total > 3)) || len(names) != min(3, missing) {
 			return "", errors.New("incomplete subtitle review member list")
 		}
@@ -99,7 +114,11 @@ WHERE scope=? AND lane='english-subtitles' AND state='review'`, r.Scope).Scan(&r
 			seen[name] = true
 		}
 	}
-	data, err := json.Marshal([]any{rows, files, started, finished})
+	evidence := []any{rows, files, started, finished}
+	if merge != nil {
+		evidence = append(evidence, merge)
+	}
+	data, err := json.Marshal(evidence)
 	if err != nil {
 		return "", err
 	}

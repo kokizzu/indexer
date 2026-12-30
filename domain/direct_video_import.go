@@ -39,7 +39,21 @@ func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 	}
 	current := src
 	var started, finished time.Time
-	for _, id := range strings.Split(history, ",") {
+	var merge *mediaops.SubtitleMerge
+	ids := strings.Split(history, ",")
+	if strings.HasPrefix(ids[0], "sorter:") {
+		if subtitleToken == nil || len(ids) < 2 {
+			return errors.New("sorter receipt requires subtitle supersession and subsequent folder history")
+		}
+		proof, err := mediaops.ReadSubtitleMerge(cfg.MediaOpsWorkflowDir, src, ids[0])
+		if err != nil {
+			return err
+		}
+		merge = &proof
+		current, started, finished = proof.Destination, proof.Started, proof.Finished
+		ids = ids[1:]
+	}
+	for _, id := range ids {
 		step, err := d.Store.GetManageHistory(id)
 		if err != nil {
 			return err
@@ -77,6 +91,16 @@ func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 		if _, err := os.Lstat(old); !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("old folder not confirmed absent")
 		}
+		if merge != nil {
+			// The receipt only permits a sibling, under the same pinned parent.
+			sibling := filepath.Join(filepath.Dir(old), filepath.Base(merge.Destination))
+			if _, err := os.Lstat(sibling); !errors.Is(err, os.ErrNotExist) {
+				return errors.New("merge folder not confirmed absent")
+			}
+			if rows, err := d.Store.LoadEntriesUnder(merge.Destination); err != nil || len(rows) != 0 {
+				return errors.New("merge folder index not confirmed empty")
+			}
+		}
 		return nil
 	}
 	if err := check(); err != nil {
@@ -111,7 +135,11 @@ func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 					members[filepath.Base(row.Path)] = fmt.Sprintf("%d:%s", row.Size, row.Fingerprint)
 				}
 			}
-			*subtitleToken, err = store.SupersedeSubtitleReview(src, dst, started, finished, members, *subtitleToken)
+			if merge != nil {
+				*subtitleToken, err = store.SupersedeMergedSubtitleReview(src, dst, finished, members, *merge, *subtitleToken)
+			} else {
+				*subtitleToken, err = store.SupersedeSubtitleReview(src, dst, started, finished, members, *subtitleToken)
+			}
 			return err
 		}
 		if !apply {
