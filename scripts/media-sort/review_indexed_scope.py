@@ -99,6 +99,10 @@ def season_identity(title, season):
         aliases.update(LOCKDOWN_TITLES)
     totals = set()
     ranges = []
+    # https://kaiju-no8.net/streaming/index_s1_soushuhen.html
+    if season == 1 and norm(title) in sorter.NARUMI_KEYS:
+        aliases.update(map(norm, sorter.NARUMI_SHORTS))
+        totals.add(4)
     # https://en.wikipedia.org/wiki/Suzakinishi_the_Animation
     # https://www.crunchyroll.com/watch/GY1903Q2R/exciting-surprise
     if season == 1 and aliases & {"suzakinishitheanimation", "wagamamahighspec"}:
@@ -1548,6 +1552,9 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
                 if deadfish and state == "completed" and reason == NUMBERED_SPECIAL_COVERAGE:
                     eligible = True
                 if state == "completed" and reason.startswith(KNOWN_COVERAGE) and reason.endswith(" (reviewed batch)"):
+                    eligible = True
+                if (state == "completed" and reason == KNOWN_COVERAGE + "4"
+                        and scope.name.startswith(sorter.NARUMI_LABEL + " S01 ")):
                     eligible = True
             elif recovery:
                 scheduled = f"Unqueued: none; scheduled: {recovery[1]}; qB: none; stalled 7d: none; "

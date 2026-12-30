@@ -332,6 +332,17 @@ class FollowUpTest(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT state, reason FROM media_ops_followups").fetchall(),
                                  [("review", overlap)])
 
+    def test_narumi_short_aliases_exclude_main_series(self):
+        title = review.sorter.NARUMI_LABEL + " S01 2026 [4Ew0]"
+        files = [Path(f"[ASW] Kaijuu 8-gou - Narumi no Heijitsu - {ep:02} [1080p HEVC].mkv")
+                 for ep in range(1, 5)]
+        english = Path("Kaiju.No.8.Original.Short.Anime.Narumis.Week.at.Work.S01E01.1080p.mkv")
+        self.assertEqual(review.episodes(title, files + [english], self.fail),
+                         ("completed", review.KNOWN_COVERAGE + "4"))
+        self.assertIn("Ambiguous", review.episodes(
+            title, files + [Path("Kaiju.No.8.S01E01.1080p.mkv")], self.fail)[1])
+        self.assertNotIn(4, review.season_identity(review.sorter.NARUMI_LABEL, 2)[2])
+
     def test_gift_dated_episodes_and_queue_owner(self):
         title = "Gift, Gipeuteu S01 2026 [1-1,4,8of12Ew0]"
         files = [Path(f"Gift.2026.S01E{ep:02}.720p.HEVC.x265-MeGusta[EZTVx.to].mkv")
