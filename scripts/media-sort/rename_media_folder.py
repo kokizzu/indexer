@@ -177,14 +177,32 @@ def verify(plan_path: Path) -> None:
     print(f"VERIFIED\t{destination}\tfiles={len(plan['entries'])}")
 
 
-def alias_coverage(database: Path, plan: dict, token=None) -> dict:
+def alias_coverage(database: Path, plan: dict, token=None, *, scheduled: Path | None = None) -> dict:
     """Supersede only a duplicate unknown-total reminder; never move files."""
     src, dst = Path(plan["source"]), Path(plan["destination"])
-    title = re.fullmatch(r"(.+)( S\d{2} \[\d+of_w0\])", src.name)
-    if (plan.get("version") != 1 or plan.get("applied") is not True or not title
-            or not src.is_absolute() or src.parent != dst.parent or ".." in src.parts
-            or not dst.name.startswith(title[1] + ", ") or not dst.name.endswith(title[2])):
-        raise ValueError("expected applied sibling alias expansion with unchanged season marker")
+    unknown = "Contiguous so far; authoritative total unknown"
+    reason = unknown
+    if (plan.get("version") != 1 or plan.get("applied") is not True
+            or not src.is_absolute() or src.parent != dst.parent or ".." in src.parts):
+        raise ValueError("expected applied sibling rename")
+    if scheduled is not None:
+        # Reuse the verified manifest from clearing =check, not a new scan as proof of history.
+        marker = re.fullmatch(r"(.+) S\d{2} \d{4} \[([1-9]\d{0,2})of([1-9]\d{0,2})Ew0\]", scheduled.name)
+        if (not marker or src != Path(str(dst) + "=check")
+                or scheduled.with_name(scheduled.name.replace("of" + marker[3] + "Ew0]", "of_w0]")) != dst):
+            raise ValueError("expected sibling total update after verification")
+        count, total = int(marker[2]), int(marker[3])
+        pattern = re.compile(r"\[SubsPlease\] " + re.escape(marker[1]) + r" - (\d{2,3}) \(\d+p\) \[[0-9A-F]{8}\]\.mkv")
+        matches = [pattern.fullmatch(entry["relative_path"]) for entry in plan["entries"]]
+        if not count < total or not all(matches) or sorted(int(m[1]) for m in matches) != list(range(1, count + 1)):
+            raise ValueError("expected contiguous verified season")
+        remaining = ",".join(map(str, range(count + 1, total + 1)))
+        reason = f"Unqueued: none; scheduled: {remaining}; qB: none; stalled 7d: none; verify library aliases and total"
+        src, dst = dst, scheduled
+    else:
+        title = re.fullmatch(r"(.+)( S\d{2} \[\d+of_w0\])", src.name)
+        if not title or not dst.name.startswith(title[1] + ", ") or not dst.name.endswith(title[2]):
+            raise ValueError("expected applied sibling alias expansion with unchanged season marker")
     mode = "ro" if token is None else "rw"
     with PinnedPaths([src, dst], write=token is not None) as pins, sqlite3.connect(
             database.absolute().as_uri() + "?mode=" + mode, uri=True) as db:
@@ -206,15 +224,15 @@ def alias_coverage(database: Path, plan: dict, token=None) -> dict:
                            (str(src), str(dst), str(dst))).fetchall()
         rows = [db.execute("""SELECT generation,updated_at FROM media_ops_followups
             WHERE scope=? AND lane='episode-coverage' AND state='review'
-              AND reason='Contiguous so far; authoritative total unknown'""",
-                           (str(folder),)).fetchone() for folder in (src, dst)]
+              AND reason=?""", (str(folder), expected)).fetchone()
+                for folder, expected in ((src, unknown), (dst, reason))]
         if len(moves) != 1 or not all(rows):
             raise ValueError("missing unique indexed rename or matching coverage reviews")
         before, moved, after = (datetime.fromisoformat(t.replace("Z", "+00:00"))
                                 for t in (rows[0][1], moves[0][1], rows[1][1]))
         if not before < moved < after:
             raise ValueError("review timestamps do not bracket rename")
-        digest = hashlib.sha256(json.dumps([plan, moves, rows], sort_keys=True).encode()).hexdigest()
+        digest = hashlib.sha256(json.dumps([plan, str(dst), reason, moves, rows], sort_keys=True).encode()).hexdigest()
         result = dict(supersede=str(src), retain=str(dst), lane="episode-coverage", move=moves[0], reviews=rows)
         if token is None:
             return dict(result, token=digest)
@@ -234,7 +252,8 @@ def main(argv: list[str]) -> int:
     if len(argv) == 4 and argv[1] in {"coverage-plan", "coverage-apply"}:
         token = os.environ.get("MEDIA_REVIEW_TOKEN", "") if argv[1] == "coverage-apply" else None
         plan = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
-        print(json.dumps(alias_coverage(Path(argv[3]), plan, token)))
+        scope = os.environ.get("MEDIA_REVIEW_SCOPE")
+        print(json.dumps(alias_coverage(Path(argv[3]), plan, token, scheduled=Path(scope) if scope else None)))
         return 0
     if len(argv) == 5 and argv[1] == "plan":
         source, destination, plan_path = map(Path, argv[2:])

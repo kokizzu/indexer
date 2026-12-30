@@ -217,7 +217,48 @@ def test_alias_coverage_supersession():
                 str(src): "superseded", str(dst): "review"}
 
 
+def test_coverage_after_total_rename():
+    with tempfile.TemporaryDirectory() as temp, patch.object(MODULE, "PinnedPaths", RecordingPinnedPaths):
+        root = Path(temp)
+        old = root / "Spirit Circle S01 2026 [7of_w0]"
+        checked = root / (old.name + "=check")
+        new = root / "Spirit Circle S01 2026 [7of18Ew0]"
+        checked.mkdir()
+        for n in range(1, 8):
+            (checked / f"[SubsPlease] Spirit Circle - {n:02} (480p) [00000000].mkv").write_bytes(b"episode")
+        plan = MODULE.build_plan(checked, old, [])
+        plan["applied"] = True
+        checked.rename(new)
+        db = root / "test.sqlite"
+        with sqlite3.connect(db) as conn:
+            conn.executescript((MODULE.REPO / "mediaops/schema.sql").read_text())
+            conn.execute("INSERT INTO media_ops_moves VALUES ('external-path-2','reconcile',?,?,?,1,?)",
+                         (str(old), str(new), str(new), "2026-12-31T01:35:00Z"))
+            schedule = ("Unqueued: none; scheduled: 8,9,10,11,12,13,14,15,16,17,18; "
+                        "qB: none; stalled 7d: none; verify library aliases and total")
+            for folder, minute, reason in [(old, 30, "Contiguous so far; authoritative total unknown"),
+                                           (new, 40, schedule)]:
+                conn.execute("INSERT INTO media_ops_followups VALUES (?, 'episode-coverage', 1, 'review', ?, ?)",
+                             (str(folder), reason, f"2026-12-31T01:{minute}:00Z"))
+            conn.commit()
+            token = MODULE.alias_coverage(db, plan, scheduled=new)["token"]
+            conn.execute("UPDATE media_ops_followups SET reason='Unqueued: 8' WHERE scope=?", (str(new),))
+            conn.commit()
+            try:
+                MODULE.alias_coverage(db, plan, token, scheduled=new)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("accepted changed schedule")
+            conn.execute("UPDATE media_ops_followups SET reason=? WHERE scope=?", (schedule, str(new)))
+            conn.commit()
+            MODULE.alias_coverage(db, plan, token, scheduled=new)
+            assert dict(conn.execute("SELECT scope,state FROM media_ops_followups")) == {
+                str(old): "superseded", str(new): "review"}
+
+
 def main() -> None:
+    test_coverage_after_total_rename()
     test_alias_coverage_supersession()
     test_shared_save_root_requires_disjoint_manifest_at_both_stages()
     test_rename_preserves_nested_extras_and_is_resumable()
