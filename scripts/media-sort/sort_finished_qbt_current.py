@@ -2780,7 +2780,10 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
         ("the young and the restless", "The Young and the Restless", ("The Young and the Restless",)),
     )
     for needle, display, aliases in known:
-        if needle in lower and parsed:
+        title_match = needle in lower
+        if needle == "cops":
+            title_match = bool(re.match(r"^\s*(?:\[[^]]+\]\s*)?cops(?=$|[\s._-])", name, re.I))
+        if title_match and parsed:
             season, episode = parsed
             return Rule(
                 needle,

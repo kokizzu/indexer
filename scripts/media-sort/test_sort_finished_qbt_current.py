@@ -2086,6 +2086,43 @@ def test_short_cartoon_title_finds_existing_western_staging():
         assert MODULE.destination_for(rule, source)[0].parent == MODULE.ANIME_STAGING
 
 
+def test_traffic_cops_does_not_alias_cops():
+    original_western_final = MODULE.WESTERN_FINAL
+    try:
+        with tempfile.TemporaryDirectory() as temp:
+            library = Path(temp) / "library"
+            MODULE.WESTERN_FINAL = library / "_ws"
+            staging = library / "_ws2sort"
+            traffic_folder = staging / "All New Traffic Cops, Traffic Cops S13 2025 [-2,4,27-30,35of_w0]"
+            cops_folder = staging / "Cops S13 [7-7,14,20of_w0]"
+            traffic_folder.mkdir(parents=True)
+            cops_folder.mkdir()
+            for episode in (1, 2, 4, 26, 27, 28, 29, 30, 35):
+                (traffic_folder / f"All.New.Traffic.Cops.S13E{episode:02}.mkv").write_bytes(b"episode")
+
+            traffic_title = "All New Traffic Cops S13E22 1080p HDTV H264-DARKFLiX"
+            traffic_path = staging / "All.New.Traffic.Cops.S13E22.1080p.HDTV.H264-DARKFLiX.mkv"
+            traffic_rule = MODULE.rule_for(None, {"name": traffic_title}, traffic_path)
+            assert traffic_rule is not None, traffic_rule
+            assert traffic_rule.display == "All New Traffic Cops", traffic_rule
+            assert (traffic_rule.season, traffic_rule.episode) == (13, 22), traffic_rule
+            assert traffic_rule.root == staging, traffic_rule
+            destination, _, rename_from, _, _ = MODULE.destination_for(traffic_rule, traffic_path)
+            expected = staging / "All New Traffic Cops, Traffic Cops S13 2025 [-2,4,22,26-30,35of_w0]"
+            assert destination == expected, (destination, expected, traffic_rule)
+            assert rename_from == traffic_folder, (rename_from, traffic_folder)
+
+            cops_title = "Cops S13E22 720p HEVC x265-MeGusta"
+            cops_path = staging / "Cops.S13E22.720p.HEVC.x265-MeGusta.mkv"
+            cops_rule = MODULE.rule_for(None, {"name": cops_title}, cops_path)
+            assert cops_rule is not None and cops_rule.display == "Cops", cops_rule
+            assert (cops_rule.season, cops_rule.episode) == (13, 22), cops_rule
+    finally:
+        MODULE.WESTERN_FINAL = original_western_final
+        MODULE.existing_season_folders.cache_clear()
+        MODULE.reset_library_index()
+
+
 def test_library_title_hints_include_known_aliases() -> None:
     info = {
         "hash": "chiramune-test",
@@ -2656,6 +2693,10 @@ def main() -> None:
         test_s01_alias_matches_legacy_seasonless_folder()
         print("PASS S01 aliases match legacy seasonless library folders")
         return
+    if focused_case == "traffic-cops":
+        test_traffic_cops_does_not_alias_cops()
+        print("PASS All New Traffic Cops does not match the unrelated Cops series")
+        return
     if focused_case:
         raise SystemExit(f"unknown MEDIA_SORT_TEST_CASE: {focused_case}")
     test_preferred_episode_in_stale_marker_folder()
@@ -2667,6 +2708,7 @@ def main() -> None:
     test_miraculous_megusta_is_animation_in_western_staging()
     test_miraculous_s06_mixed_orders_keep_separate_stories()
     test_short_cartoon_title_finds_existing_western_staging()
+    test_traffic_cops_does_not_alias_cops()
     label = "AOTU World Reborn, AOTU Shijie Reborn"
     for title in ("AOTU WORLD REBORN", "Aotu Shijie Reborn", label):
         assert MODULE.known_anime_aliases(title)[0] == label
