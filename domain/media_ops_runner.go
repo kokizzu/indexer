@@ -993,9 +993,15 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 				// a fresh streaming plan before any remaining sibling is applied.
 				if changed {
 					for _, sibling := range group[i+1:] {
-						if _, done := attempted[sibling.ID]; !done && sibling.State == "pending" {
+						if _, done := attempted[sibling.ID]; done {
+							continue
+						}
+						// A removed intermediate keeper can release a playback hold.
+						// Refresh its group before draining unrelated held titles.
+						if sibling.State == "pending" || (sibling.State == "held" &&
+							strings.Contains(sibling.Reason, "duplicate awaiting cached playback evidence")) {
+							delete(deferred, sibling.ID)
 							siblingsPending = true
-							break
 						}
 					}
 					break

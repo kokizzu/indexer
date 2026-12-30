@@ -682,6 +682,14 @@ func TestMediaOpsPauseBoundary(t *testing.T) {
 }
 
 func TestStartMediaOpsSortRefreshesSiblingsBeforeNextApply(t *testing.T) {
+	checkSiblingRefresh(t, false)
+}
+
+func TestStartMediaOpsSortRefreshesPlaybackHoldAfterDelete(t *testing.T) {
+	checkSiblingRefresh(t, true)
+}
+
+func checkSiblingRefresh(t *testing.T, deleteFirst bool) {
 	root := t.TempDir()
 	for _, dir := range []string{"state/media-sort/sorter", "scripts/media-sort"} {
 		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
@@ -697,7 +705,14 @@ func TestStartMediaOpsSortRefreshesSiblingsBeforeNextApply(t *testing.T) {
 			"source": "/incoming/" + title + ".mkv", "source_size": "123", "destination_dir": folder,
 			"destination": folder + "/" + title + ".mkv"}
 	}
-	initial := planGroupCommand(t, row(first, "Example S01E01", "/media/_as/Old"), row(sibling, "Example S01E02", "/media/_as/Old"))
+	primary := row(first, "Example S01E01", "/media/_as/Old")
+	next := row(sibling, "Example S01E02", "/media/_as/Old")
+	if deleteFirst {
+		primary["action"] = "delete_qbt_duplicate"
+		next["action"], next["status"] = "review", "review"
+		next["reason"] = "duplicate awaiting cached playback evidence; retain both copies"
+	}
+	initial := planGroupCommand(t, primary, next)
 	independent := planGroupCommand(t, row(other, "Another S01E03", "/media/_as/Another"))
 	held := row(strings.Repeat("d", 40), "Waiting S01E01", "/media/_as/Waiting")
 	held["status"] = "review"
@@ -708,7 +723,8 @@ func TestStartMediaOpsSortRefreshesSiblingsBeforeNextApply(t *testing.T) {
 		"\t@if test ! -f applied; then " + initial + "; " + independent + "; else echo \"$$QBT_SORT_ATTEMPTED\" >> skips; " + refresh + "; fi\n" +
 		"apply-sort-finished-qbt-current-selected:\n" +
 		"\t@echo \"$$QBT_SORT_HASHES\" >> applied\n" +
-		"\t@printf 'hash\\tresult\\tdetail\\n%s\\tmoved_and_qbt_removed\\tverified\\n' \"$$QBT_SORT_HASHES\" > state/media-sort/sorter/sort_finished_qbt_current_results.tsv\n" +
+		"\t@result=moved_and_qbt_removed; if test \"" + primary["action"] + "\" = delete_qbt_duplicate && test \"$$QBT_SORT_HASHES\" = " + first + "; then result=deleted_qbt_and_file; fi; " +
+		"printf 'hash\\tresult\\tdetail\\n%s\\t%s\\tverified\\n' \"$$QBT_SORT_HASHES\" \"$$result\" > state/media-sort/sorter/sort_finished_qbt_current_results.tsv\n" +
 		"verify-sort-finished-qbt-current-selected:\n\t@printf 'verify PASS\\n'\n"
 	if err := os.WriteFile(filepath.Join(root, "Makefile"), []byte(makefile), 0o600); err != nil {
 		t.Fatal(err)
@@ -720,7 +736,11 @@ func TestStartMediaOpsSortRefreshesSiblingsBeforeNextApply(t *testing.T) {
 	}
 	snapshot := waitMediaOpsRun(t, d, started.Run.ID)
 	order, err := os.ReadFile(filepath.Join(root, "applied"))
-	if err != nil || string(order) != first+"\n"+other+"\n"+sibling+"\n" || snapshot.Run.Moved != 3 {
+	wantDeleted := 0
+	if deleteFirst {
+		wantDeleted = 1
+	}
+	if err != nil || string(order) != first+"\n"+other+"\n"+sibling+"\n" || snapshot.Run.Moved != 3-wantDeleted || snapshot.Run.Deleted != wantDeleted {
 		t.Fatalf("apply order %q: %v, run %+v", order, err, snapshot.Run)
 	}
 	skips, err := os.ReadFile(filepath.Join(root, "skips"))
