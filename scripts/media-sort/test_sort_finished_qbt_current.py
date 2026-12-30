@@ -2299,6 +2299,32 @@ def test_qbt_merge_verifies_cross_volume_files_before_detaching():
         assert not qbt.active and not old.exists()
         assert all((destination_dir / source.name).is_file() for source in other)
 
+        # An incoming qB file outside the season selects the whole-folder rename path.
+        mixed = root / "The Husband S01 [1of_w0]"
+        mixed.mkdir()
+        first = mixed / "The.Husband.S01E01.mkv"
+        first.write_bytes(b"first")
+        foreign = mixed / "Lanterns.S01E04.mkv"
+        foreign.write_bytes(b"unrelated")
+        final = root / "The Husband S01 [2of_w0]"
+        external = HusbandQbt()
+        external.path = root / qbt_source.name
+        external.path.write_bytes(b"qB verified episode")
+        external.save_path = root
+        plan = dict(row, source=str(external.path), destination_dir=str(final),
+                    destination=str(final / qbt_source.name), rename_from=str(mixed),
+                    merge_sources=str(mixed), merge_plan=f"move=>{first}=>{final / first.name}")
+        with patch.object(MODULE, "MEDIA_MOUNT_PREFLIGHT_ACTIVE", False), \
+                patch.object(MODULE.time, "sleep", lambda _seconds: None):
+            malformed, blocked = MODULE.apply_rows(external, [dict(plan, merge_plan="broken"), plan])
+            assert malformed["result"] == "error", malformed
+            assert foreign.is_file() and first.is_file() and not final.exists(), blocked
+            assert external.active and "unplanned" in blocked["detail"], blocked
+            foreign.rename(root / foreign.name)
+            resumed = MODULE.apply_rows(external, [plan])[0]
+            assert resumed["result"] == "moved_and_qbt_removed", resumed
+            assert (final / first.name).is_file() and not mixed.exists()
+
 
 def test_miraculous_megusta_is_animation_in_western_staging():
     title = "Miraculous Tales Of Ladybug and Cat Noir S06E21 1080p HEVC x265-MeGusta"

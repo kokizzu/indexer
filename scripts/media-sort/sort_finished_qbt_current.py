@@ -7771,6 +7771,31 @@ def finish_qbt_merge(
     return deleted_extras
 
 
+def check_season_rename_members(folder: Path, row: dict[str, str]) -> None:
+    """A directory rename must not bypass the planner's file-level title filter."""
+    planned = set()
+    for item in filter(None, row.get("merge_plan", "").split("|")):
+        mode, source, destination = item.split("=>", 2)
+        if mode not in {"move", "delete"} or not source or not destination:
+            raise ValueError("invalid season merge member")
+        planned.add(Path(source))
+    planned.update(Path(entry["path"]) for entry in cleanup_entries(row.get("cleanup_extras", "[]")))
+    if row.get("cleanup_path"):
+        planned.add(Path(row["cleanup_path"]))
+    pending = [folder]
+    while pending:
+        directory = pending.pop()
+        if directory.is_symlink():
+            raise ValueError(f"unplanned symlink in season rename: {directory}")
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(path)
+                elif not entry.is_file(follow_symlinks=False) or path not in planned:
+                    raise ValueError(f"unplanned file in season rename: {path}")
+
+
 def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                pins: PinnedPaths | None = None) -> list[dict[str, str]]:
     results: list[dict[str, str]] = []
@@ -8085,6 +8110,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                     results.append(result)
                     continue
                 if not qbt_source_in_primary:
+                    check_season_rename_members(rename_from, row)
                     destination_dir.parent.mkdir(parents=True, exist_ok=True)
                     rename_from.rename(destination_dir)
             destination_dir.mkdir(parents=True, exist_ok=True)
