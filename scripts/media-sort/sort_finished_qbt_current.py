@@ -1020,11 +1020,20 @@ def display_title(name: str) -> str:
 
 
 WATATEN_ALIASES = ("Watashi ni Tenshi ga Maiorita!", "Wataten! An Angel Flew Down to Me", "Wataten")
+TENSEI_ELF_ALIASES = (
+    "Tensei Elf",
+    "The Reincarnated Elf Left on a Journey to Master His Magic and With His Extra Lifespan Became a Living Legend",
+    "Majutsu wo Kiwamete Tabi ni Deta Tensei Elf, Moteamashita Jumyo de Ikeru Densetsu to Naru",
+)
+TENSEI_ELF_LABEL = ", ".join(TENSEI_ELF_ALIASES[:2])
+TENSEI_ELF_KEYS = {norm(name) for name in (*TENSEI_ELF_ALIASES, TENSEI_ELF_LABEL)}
 
 
 def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     lower = title.casefold()
     normalized = norm(title)
+    if normalized in TENSEI_ELF_KEYS:
+        return TENSEI_ELF_LABEL, TENSEI_ELF_ALIASES
     if normalized in {"lockdownzonelevelx", "kankinkuikilevelx",
                       "lockdownzonelevelxkankinkuikilevelx", "kankinkuikilevelxlockdownzonelevelx"}:
         aliases = ("Lockdown Zone Level X", "Kankin Kuiki Level X")

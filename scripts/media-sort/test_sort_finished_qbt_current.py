@@ -3439,6 +3439,17 @@ def main() -> None:
         assert "Kyoto Teramachi Sanjou no Holmes" in aliases
     assert MODULE.known_anime_aliases("Sherlock Holmes")[0] != holmes
 
+    elf = ("The Reincarnated Elf Left on a Journey to Master His Magic and "
+           "With His Extra Lifespan Became a Living Legend")
+    label = "Tensei Elf, " + elf
+    for query in (
+        "Tensei Elf", elf.replace(" ", "."), label,
+        "Majutsu wo Kiwamete Tabi ni Deta Tensei Elf, Moteamashita Jumyo de Ikeru Densetsu to Naru",
+    ):
+        display, aliases = MODULE.known_anime_aliases(query)
+        assert display == label and "Tensei Elf" in aliases and elf in aliases, (query, display)
+    assert MODULE.known_anime_aliases("Tensei Elf Specials")[0] != label
+
     for query, expected_display in canonical_batch_titles:
         title = MODULE.display_title(query)
         display, aliases = MODULE.known_anime_aliases(title)
