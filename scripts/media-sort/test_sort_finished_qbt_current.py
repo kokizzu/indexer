@@ -1250,6 +1250,60 @@ def test_gift_forced_default_is_not_dialogue() -> None:
         inspect.assert_not_called()
 
 
+def test_grouped_elf_uses_verified_library_instead_of_intermediate_asw():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        season = root / "Tensei Elf S01 [1of_w0]"
+        season.mkdir()
+        kept = season / "[SubsPlease] Tensei Elf - 01 (480p) [C534D535].mkv"
+        asw = root / "[ASW] Tensei Elf - 01 [1080p HEVC][F2652429].mkv"
+        toon = root / (MODULE.TENSEI_ELF_ALIASES[1].replace(" ", ".") + ".S01E01.1080p.MSubs-ToonsHub.mkv")
+        kept.write_bytes(b"1")
+        asw.write_bytes(b"22")
+        toon.write_bytes(b"333")
+        sources = {"a" * 40: asw, "b" * 40: toon}
+        infos = [dict(hash=h, name=p.name, size=p.stat().st_size, progress=1, amount_left=0,
+                      save_path=str(root), content_path=str(p)) for h, p in sources.items()]
+        rule = MODULE.Rule("generic_anime_episode", "anime_episode", root,
+                           MODULE.TENSEI_ELF_LABEL, MODULE.TENSEI_ELF_ALIASES, 1, 1)
+
+        def plan():
+            return MODULE.build_plan(object(), infos, {h: [p] for h, p in sources.items()},
+                                     sources, library_index_ready=True)
+
+        def receipt(path):
+            if path != kept:
+                raise ValueError("no playback receipt")
+            return dict(full_decode="pass", english_subtitle_streams=[1])
+
+        with patch.object(MODULE, "rule_for", return_value=rule), \
+                patch.object(MODULE, "manual_alias_rows", return_value=[]), \
+                patch.object(MODULE, "qbt_video_entries", return_value=[{}]), \
+                patch.object(MODULE, "destination_for", side_effect=lambda r, p, **kw:
+                             (season, season / p.name, None, {1}, [])), \
+                patch.object(MODULE, "english_subtitle_status", return_value=True), \
+                patch.object(MODULE, "verify_media_integrity") as decode, \
+                patch.object(MODULE, "inspect_cached_receipt", side_effect=receipt) as cached:
+            rows = plan()
+            assert len(rows) == 2
+            for row in rows:
+                assert row["action"] == "delete_qbt_duplicate" and row["cleanup_path"] == str(kept), row
+            cached.side_effect = ValueError("missing")
+            assert plan()[1]["status"] == "review"
+            cached.side_effect = lambda path: dict(receipt(path), english_subtitle_streams=[])
+            assert plan()[1]["status"] == "review"
+            cached.side_effect = receipt
+            sources["c" * 40] = kept
+            assert plan()[1]["status"] == "review"
+            del sources["c" * 40]
+            with patch.object(MODULE, "display_title", return_value="Unrelated"):
+                assert plan()[1]["status"] == "review"
+            with patch.object(MODULE, "release_edition_status",
+                              side_effect=lambda name: "uncensored" if kept.name in name else "unknown"):
+                assert plan()[1]["status"] == "review"
+            decode.assert_not_called()
+
+
 def test_duplicate_plan_never_starts_decode():
     with tempfile.TemporaryDirectory() as folder:
         small = Path(folder) / "[SubsPlease] Paw and Palaces - 16 (480p) [B32E7D44].mkv"
@@ -2872,6 +2926,7 @@ def main() -> None:
     test_wonder_egg_special_is_not_an_extra_regular_episode()
     test_gift_season_year_not_repeated()
     test_duplicate_plan_never_starts_decode()
+    test_grouped_elf_uses_verified_library_instead_of_intermediate_asw()
     test_ace_finale_cross_group()
     test_dandivine_batch_uses_existing_title()
     test_zombie_batch_alias_uses_existing_staging_season()

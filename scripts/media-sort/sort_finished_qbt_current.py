@@ -5072,6 +5072,35 @@ def review_holds() -> dict[str, str]:
     return holds
 
 
+def verified_library_duplicate(rule: Rule, source: Path, managed: list[Path], pending: set[Path]) -> Path | None:
+    """Resolve a feed duplicate directly, not via a disposable qB sibling."""
+    if (rule.kind != "anime_episode" or rule.season is None or rule.episode is None
+            or group_of(source.name) not in {"ToonHub", "MeGusta"} or mixed_story_order(rule)):
+        return None
+    folder, _, rename_from, _, merges = destination_for(rule, source, pending_saves=pending)
+    if rename_from or merges or folder == source.parent or folder.is_symlink():
+        return None
+    matches = episode_files(folder, rule.season, rule.episode, rule.aliases,
+                            auxiliary_scope=episode_auxiliary_scope(source.name, source.parent.name))
+    if len(matches) != 1:
+        return None
+    keeper = matches[0]
+    if (keeper.parent != folder or keeper.is_symlink() or group_of(keeper.name) not in NON_JUDAS_PREFERRED
+            or norm(display_title(keeper.name)) not in episode_rule_title_keys(rule)
+            or release_edition_status(f"{keeper.name} {folder.name}") !=
+            release_edition_status(f"{source.name} {source.parent.name}")
+            or keeper.stat().st_size >= source.stat().st_size
+            or any(path == keeper or path in keeper.parents for path in managed)):
+        return None
+    try:
+        receipt = inspect_cached_receipt(keeper)
+    except (ValueError, OSError, sqlite3.Error):
+        return None
+    if receipt.get("full_decode") == "pass" and receipt.get("english_subtitle_streams"):
+        return keeper
+    return None
+
+
 def build_plan(
     client: QbtClient,
     infos_override: Iterable[dict[str, Any]] | None = None,
@@ -5244,6 +5273,11 @@ def build_plan(
                 rows.append(row)
                 continue
             duplicate_keeper = duplicate_losers.get(row_hash)
+            library_keeper = None
+            if row_hash in duplicate_losers:
+                library_keeper = verified_library_duplicate(rule, source, managed_paths, pending_saves)
+                if library_keeper is not None:
+                    duplicate_keeper = library_keeper
             if row_hash in duplicate_losers and duplicate_keeper is None:
                 row["reason"] = "duplicate awaiting cached playback evidence; retain both copies"
                 rows.append(row)
@@ -5255,7 +5289,7 @@ def build_plan(
                 row["cleanup_path"] = str(duplicate_keeper)
                 row["cleanup_size"] = str(duplicate_keeper.stat().st_size)
                 row["cleanup_extras"] = "[]"
-                row["reason"] = (
+                row["reason"] = "verified smaller English library copy" if library_keeper is not None else (
                     "same title, season, and episode as another completed qB torrent; "
                     "keeper selected by edition, preferred release group, and size after playability checks"
                 )
