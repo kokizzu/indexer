@@ -954,6 +954,29 @@ NAMED_TOTALS = {
 
 
 KNOWN_COVERAGE = "Local numbering covers known season total "
+NO_SEASON = "No unique season; verify movie, special or series identity"
+SPECIAL_COVERAGE = "One reviewed standalone special; not a numbered season"
+# Exact release manifests for numbering only. Two Go! Go! 575 encodes cover
+# the same bonus. Never use these numbers to recover gaps in a TV season.
+SPECIAL_RELEASES = {
+    "Go! Go! 575, Meippai ni, Hajiketeru Special 2014": {
+        "[DeadFish] Go! Go! 575 - 05 [720p][AAC].mp4": 67577456,
+        "[DeadFish] Go! Go! 575: Meippai ni, Hajiketeru - Special [BD][720p][AAC].mp4": 70410992,
+    },
+    "Inugami-san to Nekoyama-san, A Hot Springs Trip with Nekoyama-san Special 2014": {
+        "[DeadFish] Inugami-san to Nekoyama-san - 13 - Special [BD][720p][AAC].mp4": 56111940,
+    },
+    "Musashino!, Musasi-no A Bonus Special 2025": {
+        "[ASW] Musashino! - 13 [1080p HEVC][FDD90EA6].mkv": 60547081,
+    },
+    "Recorder to Randoseru Mi☆, Recorder and Randsell Mi Special 2013": {
+        "[DeadFish] Recorder to Randoseru Mi☆ - 13 - Special [BD][720p][AAC].mp4": 38308409,
+    },
+    "Wonder Egg Priority Special 2021": {
+        "[Judas] Wonder Egg Priority - S01E13.mkv": 445969650,
+    },
+}
+
 REVIEWED_BATCHES = {
     # The EMBER release omits the series title. Never infer membership from
     # bare SxxExx numbers alone or use this exception for episode recovery.
@@ -994,7 +1017,11 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
     named = NAMED_TOTALS.get(norm(prefix)) if not season else None
     inferred = not season and norm(prefix) in VERIFIED_FIRST_SEASONS
     if len(season) != 1 and not named and not inferred:
-        return "review", "No unique season; verify movie, special or series identity"
+        special = SPECIAL_RELEASES.get(prefix)
+        if special and not duplicate_peer and re.fullmatch(r"\[1Ew(?:\d+|X|E)\]", title[len(prefix):].strip()):
+            if len(files) == len(special) and {f.name: f.stat().st_size for f in files} == special:
+                return "completed", SPECIAL_COVERAGE
+        return "review", NO_SEASON
     number = int(season[0]) if season else (1 if inferred else None)
     aliases, ranges, totals = season_identity(prefix, number)
     if mixed_story_order(aliases, number):
@@ -1419,7 +1446,8 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
             r"No safe fresh cached source for E\d+(?:,E\d+)*", old)
         ambiguous = old.startswith("Ambiguous title or numbering: ")
         overlap = re.fullmatch(r"Possible season overlap \(1\); verify editions: (/.+)", old)
-        if not (overlap or recovery or ambiguous or old in (NESTED_REVIEW, UNKNOWN_TOTAL) or old.startswith("Unqueued: ")):
+        if not (overlap or recovery or ambiguous or old in (NESTED_REVIEW, UNKNOWN_TOTAL, NO_SEASON)
+                or old.startswith("Unqueued: ")):
             raise ValueError("No eligible gap review")
         with PinnedPaths([scope], write=token is not None) as pins:
             path = pins.resolve(scope)
@@ -1441,7 +1469,9 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
             if before != gate.stat_identity(scope, path.stat()):
                 raise ValueError("Scope changed during review")
             eligible = state == "review" and reason.startswith("Unqueued: ")
-            if overlap:
+            if old == NO_SEASON:
+                eligible = state == "completed" and reason == SPECIAL_COVERAGE
+            elif overlap:
                 eligible = state == "completed" and reason.startswith(KNOWN_COVERAGE)
             elif ambiguous:
                 # A newly discovered peer is still a hold, not proof of episode coverage.

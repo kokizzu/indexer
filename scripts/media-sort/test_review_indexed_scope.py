@@ -677,6 +677,47 @@ class FollowUpTest(unittest.TestCase):
                 review.review(batch, "english-subtitles")
             pin.assert_called_once_with([batch])
 
+    def test_special_with_two_editions_requires_the_reviewed_pair(self):
+        title = "Go! Go! 575, Meippai ni, Hajiketeru Special 2014"
+        with tempfile.TemporaryDirectory() as tmp:
+            files = []
+            for name, size in review.SPECIAL_RELEASES[title].items():
+                path = Path(tmp) / name
+                with path.open("wb") as handle:
+                    handle.truncate(size)
+                files.append(path)
+            self.assertEqual(review.episodes(title + " [1Ew0]", files, self.fail)[0], "completed")
+            self.assertEqual(review.episodes(title + " [1Ew0]", files[:1], self.fail)[0], "review")
+            self.assertEqual(review.episodes(title + " [2Ew0]", files, self.fail)[0], "review")
+
+    def test_reviewed_special_refresh_excludes_other_episodes(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
+            scope = Path(tmp).resolve() / "Musashino!, Musasi-no A Bonus Special 2025 [1Ew0]"
+            scope.mkdir()
+            pins.return_value.__enter__.return_value.resolve.return_value = scope
+            db = scope.parent / "progress.sqlite"
+            with sqlite3.connect(db) as conn:
+                conn.executescript((Path(__file__).resolve().parents[2] / "mediaops/schema.sql").read_text())
+                conn.execute("INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES "
+                             "(?,'episode-coverage','review',?,'old')",
+                             (str(scope), "No unique season; verify movie, special or series identity"))
+            bonus = scope / "[ASW] Musashino! - 13 [1080p HEVC][FDD90EA6].mkv"
+            with bonus.open("wb") as handle:
+                handle.truncate(60547081)
+            plan = review.refresh_gap(db, scope)
+            self.assertEqual(plan["state"], "completed")
+            other = scope / "[ASW] Musashino! - 12 [1080p HEVC][FDD90EA6].mkv"
+            other.write_bytes(b"other")
+            self.assertNotIn("token", review.refresh_gap(db, scope))
+            with self.assertRaises(ValueError):
+                review.refresh_gap(db, scope, plan["token"])
+            saved = bonus.rename(scope.parent / bonus.name)
+            self.assertNotIn("token", review.refresh_gap(db, scope))
+            other.rename(bonus)
+            self.assertNotIn("token", review.refresh_gap(db, scope))
+            saved.replace(bonus)
+            self.assertTrue(review.refresh_gap(db, scope, plan["token"])["applied"])
+
     def test_named_installments_without_season_tags(self):
         for title, total in (("PSYCHO-PASS 3", 8), ("Higurashi no Naku Koro ni Sotsu", 15)):
             label = f"{title} [{total}of_w0]"
