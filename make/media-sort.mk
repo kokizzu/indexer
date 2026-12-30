@@ -622,6 +622,7 @@ media-ops-record-english-hardsub:
 	MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -B scripts/media-sort/review_indexed_scope.py record-english-hardsub
 
 # Refresh a stale gap or subtitle reason; apply with the preview's MEDIA_REVIEW_TOKEN.
+# For reviewed mixed orders, MEDIA_REVIEW_STORIES maps each basename to [bytes, production number, receipt SHA256].
 .PHONY: media-ops-gap-plan media-ops-gap-apply media-ops-subtitle-plan media-ops-subtitle-apply
 media-ops-gap-plan media-ops-gap-apply media-ops-subtitle-plan media-ops-subtitle-apply:
 	MEDIA_OPS_DB="$(MEDIA_OPS_DB)" MEDIA_OPS_URL="$(MEDIA_OPS_URL)" python3 -B scripts/media-sort/review_indexed_scope.py $(@:media-ops-%=%)

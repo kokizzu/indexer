@@ -1506,7 +1506,31 @@ def disjoint_predecessor(scope, peer):
     return True
 
 
-def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
+def reviewed_stories(scope, path, stories):
+    """Account for different distributor orders without inferring any numeric gaps."""
+    if not isinstance(stories, dict) or not stories or set(stories) != {p.name for p in path.iterdir()}:
+        raise ValueError("Story manifest does not match directory")
+    ids, hashes = set(), set()
+    receipts = (gate.ROOT / "receipts.sqlite").absolute().as_uri()
+    with sqlite3.connect(receipts + "?mode=ro", uri=True) as db:
+        for name, (size, story, digest) in stories.items():
+            member = path / name
+            info = member.lstat()
+            if (not stat.S_ISREG(info.st_mode) or member.suffix.lower() not in sorter.VIDEO_EXTENSIONS
+                    or info.st_size != size or size <= 0 or type(story) is not int
+                    or not re.match(r"(?i)^Miraculous\.Tales\.Of\.Ladybug\.(?:and\.)?Cat\.Noir\.S06E\d{2}\.", name)):
+                raise ValueError("Unexpected story member")
+            hit = bound_receipt(db, scope / name, info)
+            if not hit or hit[0] != digest or digest in hashes:
+                raise ValueError("Missing, changed or repeated playback evidence")
+            hashes.add(digest)
+            ids.add(story)
+    if ids != set(range(1, 27)):
+        raise ValueError("Expected all 26 production stories")
+    return f"Reviewed 26 production stories across {len(stories)} files; preserve editions"
+
+
+def refresh_gap(database, scope, token=None, *, lane="episode-coverage", stories=None):
     """Reconcile an existing gap report after direct arrivals, without recovery callbacks."""
     if lane not in {"episode-coverage", "english-subtitles"}:
         raise ValueError("Unsupported review lane")
@@ -1543,6 +1567,14 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
             else:
                 state, reason = review(scope, lane)
             plan = dict(scope=str(scope), generation=generation, previous=old, reason=reason, state=state)
+            if stories is not None:
+                if (lane != "episode-coverage" or not ambiguous or state != "review"
+                        or reason != "Mixed episode orders; verify by story title"):
+                    raise ValueError("Not an ambiguous mixed-order coverage review")
+                reason = reviewed_stories(scope, path, stories)
+                state = "completed"
+                plan.update(reason=reason, state=state,
+                            manifest=hashlib.sha256(json.dumps(stories, sort_keys=True).encode()).hexdigest())
             if lane == "english-subtitles":
                 plan["lane"] = lane
             pins.recheck()
@@ -1556,8 +1588,8 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
             elif ambiguous:
                 # A newly discovered peer is still a hold, not proof of episode coverage.
                 deadfish = old.startswith("Ambiguous title or numbering: [DeadFish] ")
-                eligible = state == "review" and (reason.startswith("Possible season overlap (")
-                                                  or (deadfish and reason.startswith("Unqueued: ")))
+                eligible = stories is not None or (state == "review" and (
+                    reason.startswith("Possible season overlap (") or (deadfish and reason.startswith("Unqueued: "))))
                 if deadfish and state == "completed" and reason == NUMBERED_SPECIAL_COVERAGE:
                     eligible = True
                 if state == "completed" and reason.startswith(KNOWN_COVERAGE) and reason.endswith(" (reviewed batch)"):
@@ -1616,7 +1648,7 @@ if __name__ == "__main__":
         lane = "english-subtitles" if sys.argv[1].startswith("subtitle-") else "episode-coverage"
         print(json.dumps(refresh_gap(Path(os.environ["MEDIA_OPS_DB"]), Path(os.environ["MEDIA_REVIEW_SCOPE"]),
                                      os.environ["MEDIA_REVIEW_TOKEN"] if sys.argv[1].endswith("-apply") else None,
-                                     lane=lane)))
+                                     lane=lane, stories=json.loads(os.getenv("MEDIA_REVIEW_STORIES", "null")))))
     elif sys.argv[1:] == ["record-english-hardsub"]:
         record_english_hardsub(Path(os.environ["MEDIA_AUDIT_FILE"]), os.environ["MEDIA_REVIEW_SHA256"],
                                int(os.environ["MEDIA_SAMPLE_PERCENT"]))

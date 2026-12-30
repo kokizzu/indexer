@@ -8,6 +8,47 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_mixed_order_requires_exact_playback_and_all_stories(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
+            root = Path(tmp).resolve()
+            scope = root / "Miraculous Tales of Ladybug and Cat Noir S06 [1-18,20-26of26Ew0]=check"
+            scope.mkdir()
+            pins.return_value.__enter__.return_value.resolve.return_value = scope
+            db = root / "progress.sqlite"
+            with sqlite3.connect(db) as conn:
+                conn.executescript((Path(__file__).resolve().parents[2] / "mediaops/schema.sql").read_text())
+                conn.execute("INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES "
+                             "(?,'episode-coverage','review','Ambiguous title or numbering: E22','old')",
+                             (str(scope),))
+            manifest = {}
+            for i in range(1, 30):
+                name = f"Miraculous.Tales.Of.Ladybug.Cat.Noir.S06E{min(i, 23):02}.Cut{i}.mkv"
+                (scope / name).write_bytes(b"x")
+                manifest[name] = [1, i if i <= 26 else i-12, f"{i:064x}"]
+            digests = {name: data[2] for name, data in manifest.items()}
+            def receipt(db, path, info):
+                return digests[path.name], "{}"
+            with patch.object(review.gate, "ROOT", root), patch.object(review, "bound_receipt", receipt):
+                (root / "receipts.sqlite").touch()
+                def refresh(token=None):
+                    return review.refresh_gap(db, scope, token, stories=manifest)
+                plan = refresh()
+                self.assertEqual(plan["state"], "completed")
+                self.assertIn("26", plan["reason"])
+                manifest[name][1] = 3
+                with self.assertRaises(ValueError):
+                    refresh(plan["token"])
+                first = next(iter(manifest))
+                manifest[first][1] = 2
+                with self.assertRaises(ValueError):
+                    refresh()
+                manifest[first][1] = 1
+                digests[first] = "a" * 64
+                with self.assertRaises(ValueError):
+                    refresh()
+                digests[first] = manifest[first][2]
+                self.assertTrue(refresh(refresh()["token"])["applied"])
+
     def test_disjoint_legacy_season_refresh_requires_both_exact_ranges(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
             root = Path(tmp).resolve()
