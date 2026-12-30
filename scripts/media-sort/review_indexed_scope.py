@@ -1024,7 +1024,8 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
             if others != {str(duplicate_peer)}:
                 return "review", "Expected exactly the reviewed staging peer"
         elif others and not (releases := release_episodes(others)):
-            return "review", f"Possible season overlap ({len(others)}); verify editions: {min(others)}"
+            if len(others) != 1 or not disjoint_predecessor(scope, Path(min(others))):
+                return "review", f"Possible season overlap ({len(others)}); verify editions: {min(others)}"
     reviewed = reviewed_batch_total(title, files)
     if reviewed and not duplicate_peer and not releases and (not totals or reviewed in totals):
         return "completed", f"{KNOWN_COVERAGE}{reviewed} (reviewed batch)"
@@ -1366,6 +1367,39 @@ def review(scope, lane, *, on_gaps=None, queue_reader=None, duplicate_peer=None,
         return result
 
 
+def disjoint_predecessor(scope, peer):
+    # Only a complete absolute-numbered run can disambiguate an unseasoned sibling.
+    title, season = split_title(scope)
+    if season != 2 or peer.parent != scope.parent or not re.fullmatch(
+            re.escape(title) + r" \[\d+(?:of_|E)w\w+\](?:=.*)?", peer.name):
+        return False
+    _, ranges, totals = season_identity(title, season)
+    offsets = {offset for first, last, s, offset in ranges
+               if s == season and first == offset + 1 and {last - offset} == totals}
+    if len(offsets) != 1:
+        return False
+    offset = offsets.pop()
+    release = re.compile(r"\[(?:HorribleSubs|SubsPlease)\] " + re.escape(title) +
+                         r" - (\d{1,4})(?:v\d+)? (?:\[\d+p\]|\(\d+p\))(?: \[[A-Fa-f0-9]{8}\])?\.mkv")
+    with PinnedPaths([peer, scope]) as pins:
+        for directory, expected in ((peer, range(1, offset + 1)),
+                                    (scope, range(offset + 1, offset + 1 + next(iter(totals))))):
+            path = pins.resolve(directory)
+            if path.resolve(strict=True) != directory:
+                return False
+            before = path.stat()
+            numbers = []
+            for item in path.iterdir():
+                match = release.fullmatch(item.name)
+                if not match or item.is_symlink() or not item.is_file() or item.stat().st_dev != before.st_dev:
+                    return False
+                numbers.append(int(match[1]))
+            if sorted(numbers) != list(expected) or path.stat().st_mtime_ns != before.st_mtime_ns:
+                return False
+        pins.recheck()
+    return True
+
+
 def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
     """Reconcile an existing gap report after direct arrivals, without recovery callbacks."""
     if lane not in {"episode-coverage", "english-subtitles"}:
@@ -1384,12 +1418,22 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
             r"Episode recovery: Unqueued: (\d+(?:,\d+)*); qB: none; stalled 7d: none; "
             r"No safe fresh cached source for E\d+(?:,E\d+)*", old)
         ambiguous = old.startswith("Ambiguous title or numbering: ")
-        if not (recovery or ambiguous or old in (NESTED_REVIEW, UNKNOWN_TOTAL) or old.startswith("Unqueued: ")):
+        overlap = re.fullmatch(r"Possible season overlap \(1\); verify editions: (/.+)", old)
+        if not (overlap or recovery or ambiguous or old in (NESTED_REVIEW, UNKNOWN_TOTAL) or old.startswith("Unqueued: ")):
             raise ValueError("No eligible gap review")
         with PinnedPaths([scope], write=token is not None) as pins:
             path = pins.resolve(scope)
             before = gate.stat_identity(scope, path.stat())
-            state, reason = review(scope, lane)
+            if overlap:
+                # Require the same indexed peer; do not clear a vanished edition.
+                peer = Path(overlap[1])
+                if not disjoint_predecessor(scope, peer):
+                    if token is not None:
+                        raise ValueError("Overlapping seasons not resolved")
+                    return dict(scope=str(scope), state="review", reason=old, outcome="held")
+                state, reason = review(scope, lane, duplicate_peer=peer)
+            else:
+                state, reason = review(scope, lane)
             plan = dict(scope=str(scope), generation=generation, previous=old, reason=reason, state=state)
             if lane == "english-subtitles":
                 plan["lane"] = lane
@@ -1397,7 +1441,9 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
             if before != gate.stat_identity(scope, path.stat()):
                 raise ValueError("Scope changed during review")
             eligible = state == "review" and reason.startswith("Unqueued: ")
-            if ambiguous:
+            if overlap:
+                eligible = state == "completed" and reason.startswith(KNOWN_COVERAGE)
+            elif ambiguous:
                 # A newly discovered peer is still a hold, not proof of episode coverage.
                 deadfish = old.startswith("Ambiguous title or numbering: [DeadFish] ")
                 eligible = state == "review" and (reason.startswith("Possible season overlap (")

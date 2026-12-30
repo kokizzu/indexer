@@ -8,6 +8,39 @@ import review_indexed_scope as review
 
 
 class FollowUpTest(unittest.TestCase):
+    def test_disjoint_legacy_season_refresh_requires_both_exact_ranges(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
+            root = Path(tmp).resolve()
+            scope = root / "Black Clover S02 2026 [13Ew0]=check"
+            peer = root / "Black Clover [170of_w83]=horri=480p"
+            peer.mkdir()
+            scope.mkdir()
+            pins.return_value.__enter__.return_value.resolve.side_effect = lambda path: path
+            for n in range(1, 184):
+                folder = peer if n <= 170 else scope
+                (folder / f"[SubsPlease] Black Clover - {n:02} (480p) [A87443EA].mkv").touch()
+            db = root / "progress.sqlite"
+            old = f"Possible season overlap (1); verify editions: {peer}"
+            with sqlite3.connect(db) as conn:
+                conn.executescript((Path(__file__).resolve().parents[2] / "mediaops/schema.sql").read_text())
+                conn.execute("INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES "
+                             "(?,'episode-coverage','review',?,'old')", (str(scope), old))
+            with patch.object(review.sorter, "load_library_index", return_value=True), patch.object(
+                    review.sorter, "indexed_children", return_value=[
+                        {"path": str(path), "is_dir": 1} for path in (scope, peer)]):
+                self.assertEqual(review.review(scope, "episode-coverage"),
+                                 ("completed", review.KNOWN_COVERAGE + "13"))
+                plan = review.refresh_gap(db, scope)
+                self.assertEqual(plan["outcome"], "changed", plan)
+                self.assertEqual(plan["reason"], review.KNOWN_COVERAGE + "13")
+                extra = peer / "[SubsPlease] Black Clover - 171 (480p).mkv"
+                extra.touch()
+                with self.assertRaises(ValueError):
+                    review.refresh_gap(db, scope, plan["token"])
+                extra.unlink()
+                next(scope.glob("*183 *")).unlink()
+                self.assertNotEqual(review.refresh_gap(db, scope)["outcome"], "changed")
+
     def test_reviewed_complete_releases_require_the_whole_matching_set(self):
         ko = "K.O. Beast, KO Seiki Beast Sanjuushi, KO Century Beast Warriors OVA S01 1992 [7Ew0]"
         garo = "Garo: Vanishing Line (2017) S01 [24Ew0]"
