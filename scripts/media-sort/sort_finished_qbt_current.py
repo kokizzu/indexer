@@ -37,7 +37,7 @@ from media_integrity_gate import (
 )
 from media_mount_guard import PinnedPaths, preflight as preflight_media_mounts
 from inspect_archive import installer_matches, suspicious_release
-from media_library_roots import EASTERN_MOVIE_ROOT, WESTERN_MOVIE_ROOT, validate_qbt_destination
+from media_library_roots import EASTERN_MOVIE_ROOT, WESTERN_MOVIE_ROOT, WESTERN_SEQUELS_ROOT, validate_qbt_destination
 
 
 STATE_DIR = Path(os.environ.get("MEDIA_SORT_STATE_DIR", "state/media-sort/sorter"))
@@ -8796,8 +8796,19 @@ def main(argv: list[str]) -> int:
                 if target.is_symlink() or pinned.resolve(strict=True) != target:
                     raise ValueError("refusing an aliased source directory")
                 managed_paths = qbt_content_paths(QbtClient().info())
+                roots = qbt_media_paths([])
+                # A flattened sequel leaves a release wrapper, not an empty title.
+                if target.parent.parent == WESTERN_SEQUELS_ROOT and target.parent.name.endswith("[w0]"):
+                    if any(path_under(target, owner) for owner in managed_paths):
+                        raise ValueError("qB still owns a parent of the release wrapper")
+                    if any(
+                        p.stem == target.name and p.suffix.lower() in VIDEO_EXTENSIONS
+                        and not p.is_symlink() and p.is_file() and p.stat().st_size > 0
+                        for p in pinned.parent.iterdir()
+                    ):
+                        roots = [pinned.parent]
                 pins.recheck()
-                remove_empty_source_directory(pinned, managed_paths, qbt_media_paths([]))
+                remove_empty_source_directory(pinned, managed_paths, roots)
             print(json.dumps({"removed": True, "path": str(target)}, ensure_ascii=False))
             return 0
         except (QbtError, OSError, ValueError, RuntimeError) as exc:

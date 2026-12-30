@@ -814,6 +814,7 @@ def test_planner_appends_only_recognized_directory_extras() -> None:
 
 
 def test_directory_cleanup_regressions() -> None:
+    test_remove_empty_qbt_source_directory_is_non_recursive_and_scoped()
     test_planner_appends_only_recognized_directory_extras()
     test_reviewed_directory_merge_extras_are_frozen_and_scoped()
     test_reviewed_directory_extras_apply_and_verify_exact_snapshot()
@@ -2646,6 +2647,25 @@ def test_remove_empty_qbt_source_directory_is_non_recursive_and_scoped() -> None
                 assert MODULE.main(["sort", "remove-empty-dir", str(guarded)]) == 0
             pins.resolve.assert_called_with(guarded)
             assert not guarded.exists()
+            title = root / "_wSequels" / "The Kissing Booth 2018 [w0]"
+            wrapper = title / "The Kissing Booth 2018 720p WEB-HD 750 MB - iExTV"
+            wrapper.mkdir(parents=True)
+            pins.resolve.return_value = wrapper
+            with patch.object(MODULE, "WESTERN_SEQUELS_ROOT", title.parent), \
+                    patch.object(MODULE, "qbt_media_paths", return_value=[]), \
+                    patch.object(sys, "stdout", io.StringIO()):
+                args = ["sort", "remove-empty-dir", str(wrapper)]
+                assert MODULE.main(args) == 1  # no matching movie
+                movie = title / (wrapper.name + ".mp4")
+                movie.write_bytes(b"movie")
+                client.return_value.info.return_value = [{"content_path": str(title)}]
+                assert MODULE.main(args) == 1
+                client.return_value.info.return_value = []
+                (wrapper / "art.jpg").touch()
+                assert MODULE.main(args) == 1
+                (wrapper / "art.jpg").unlink()
+                assert MODULE.main(args) == 0
+                assert not wrapper.exists() and movie.read_bytes() == b"movie"
         empty = root / "empty-source"
         empty.mkdir()
         assert MODULE.remove_empty_source_directory(empty, [], [root]) is True
