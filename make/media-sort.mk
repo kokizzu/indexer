@@ -161,6 +161,11 @@ media-sort-folder-rename-verify:
 media-sort-folder-rename-test:
 	python3 -B scripts/media-sort/test_rename_media_folder.py
 
+# Retire a duplicate coverage reminder after an indexed alias-only rename.
+.PHONY: media-sort-folder-coverage-plan media-sort-folder-coverage-apply
+media-sort-folder-coverage-plan media-sort-folder-coverage-apply:
+	python3 -B scripts/media-sort/rename_media_folder.py $(@:media-sort-folder-%=%) "$(MEDIA_SORT_FOLDER_RENAME_PLAN)" "$(MEDIA_OPS_DB)"
+
 MEDIA_SORT_ALIAS_RECONCILE_STATE ?= state/media-sort/anime-alias-reconcile
 MEDIA_SORT_MARKER_FOLDER ?= /media/kyz/sshflashtor/_as-new/Uchi no Otouto-domo ga Sumimasen, Please Excuse My Younger Brothers S01 2026 [24of_w0]=check
 MEDIA_SORT_MARKER_SEASON ?= 1

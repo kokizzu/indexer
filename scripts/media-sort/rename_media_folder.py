@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+import hashlib
 import json
 import os
+import re
 import sqlite3
 from pathlib import Path
 import stat
@@ -174,7 +177,65 @@ def verify(plan_path: Path) -> None:
     print(f"VERIFIED\t{destination}\tfiles={len(plan['entries'])}")
 
 
+def alias_coverage(database: Path, plan: dict, token=None) -> dict:
+    """Supersede only a duplicate unknown-total reminder; never move files."""
+    src, dst = Path(plan["source"]), Path(plan["destination"])
+    title = re.fullmatch(r"(.+)( S\d{2} \[\d+of_w0\])", src.name)
+    if (plan.get("version") != 1 or plan.get("applied") is not True or not title
+            or not src.is_absolute() or src.parent != dst.parent or ".." in src.parts
+            or not dst.name.startswith(title[1] + ", ") or not dst.name.endswith(title[2])):
+        raise ValueError("expected applied sibling alias expansion with unchanged season marker")
+    mode = "ro" if token is None else "rw"
+    with PinnedPaths([src, dst], write=token is not None) as pins, sqlite3.connect(
+            database.absolute().as_uri() + "?mode=" + mode, uri=True) as db:
+        old, new = pins.resolve(src), pins.resolve(dst)
+        if old.resolve() != src or new.resolve(strict=True) != dst:
+            raise ValueError("unexpected path alias")
+        try:
+            old.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise ValueError("source folder still exists")
+        current_matches(new, plan["entries"])
+        pins.recheck()
+        db.execute("BEGIN" if token is None else "BEGIN IMMEDIATE")
+        moves = db.execute("""SELECT run_id,created_at FROM media_ops_moves
+            WHERE source_path=? AND destination_path=? AND destination_scope=? AND indexed=1
+              AND run_id LIKE 'external-path-%' AND item_id='reconcile'""",
+                           (str(src), str(dst), str(dst))).fetchall()
+        rows = [db.execute("""SELECT generation,updated_at FROM media_ops_followups
+            WHERE scope=? AND lane='episode-coverage' AND state='review'
+              AND reason='Contiguous so far; authoritative total unknown'""",
+                           (str(folder),)).fetchone() for folder in (src, dst)]
+        if len(moves) != 1 or not all(rows):
+            raise ValueError("missing unique indexed rename or matching coverage reviews")
+        before, moved, after = (datetime.fromisoformat(t.replace("Z", "+00:00"))
+                                for t in (rows[0][1], moves[0][1], rows[1][1]))
+        if not before < moved < after:
+            raise ValueError("review timestamps do not bracket rename")
+        digest = hashlib.sha256(json.dumps([plan, moves, rows], sort_keys=True).encode()).hexdigest()
+        result = dict(supersede=str(src), retain=str(dst), lane="episode-coverage", move=moves[0], reviews=rows)
+        if token is None:
+            return dict(result, token=digest)
+        if token != digest:
+            raise ValueError("coverage changed since preview")
+        updated = db.execute("""UPDATE media_ops_followups SET state='superseded',
+            generation=generation+1, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            WHERE scope=? AND lane='episode-coverage' AND state='review' AND generation=?""",
+                             (str(src), rows[0][0]))
+        if updated.rowcount != 1:
+            raise ValueError("expected one source review")
+        pins.recheck()
+        return dict(result, applied=True)
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) == 4 and argv[1] in {"coverage-plan", "coverage-apply"}:
+        token = os.environ.get("MEDIA_REVIEW_TOKEN", "") if argv[1] == "coverage-apply" else None
+        plan = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
+        print(json.dumps(alias_coverage(Path(argv[3]), plan, token)))
+        return 0
     if len(argv) == 5 and argv[1] == "plan":
         source, destination, plan_path = map(Path, argv[2:])
         try:

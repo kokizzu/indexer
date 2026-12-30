@@ -173,7 +173,52 @@ def test_shared_save_root_requires_disjoint_manifest_at_both_stages() -> None:
             MODULE.verify(plan)
 
 
+def test_alias_coverage_supersession():
+    with tempfile.TemporaryDirectory() as temp, patch.object(MODULE, "PinnedPaths", RecordingPinnedPaths):
+        root = Path(temp)
+        src = root / "Tensei Elf S01 [1of_w0]"
+        dst = root / "Tensei Elf, The Reincarnated Elf S01 [1of_w0]"
+        src.mkdir()
+        (src / "01.mkv").write_bytes(b"episode")
+        plan = MODULE.build_plan(src, dst, [])
+        src.rename(dst)
+        plan["applied"] = True
+        db = root / "test.sqlite"
+        with sqlite3.connect(db) as conn:
+            conn.executescript((MODULE.REPO / "mediaops/schema.sql").read_text())
+            conn.execute("INSERT INTO media_ops_moves VALUES ('external-path-1','reconcile',?,?,?,1,?)",
+                         (str(src), str(dst), str(dst), "2026-12-31T01:35:00Z"))
+            for folder, minute in [(src, 30), (dst, 40)]:
+                conn.execute("INSERT INTO media_ops_followups VALUES (?, 'episode-coverage', 1, 'review', ?, ?)",
+                             (str(folder), "Contiguous so far; authoritative total unknown", f"2026-12-31T01:{minute}:00Z"))
+            conn.commit()
+            token = MODULE.alias_coverage(db, plan)["token"]
+            def reject():
+                try:
+                    MODULE.alias_coverage(db, plan, token)
+                except ValueError:
+                    return
+                raise AssertionError("accepted changed alias evidence")
+
+            src.mkdir()
+            reject()
+            src.rmdir()
+            conn.execute("UPDATE media_ops_moves SET indexed=0")
+            conn.commit()
+            reject()
+            conn.execute("UPDATE media_ops_moves SET indexed=1")
+            conn.execute("UPDATE media_ops_followups SET generation=2 WHERE scope=?", (str(dst),))
+            conn.commit()
+            reject()
+            token = MODULE.alias_coverage(db, plan)["token"]
+            MODULE.alias_coverage(db, plan, token)
+            reject()
+            assert dict(conn.execute("SELECT scope,state FROM media_ops_followups")) == {
+                str(src): "superseded", str(dst): "review"}
+
+
 def main() -> None:
+    test_alias_coverage_supersession()
     test_shared_save_root_requires_disjoint_manifest_at_both_stages()
     test_rename_preserves_nested_extras_and_is_resumable()
     test_plan_rejects_qbt_owned_source_and_colliding_destination()
