@@ -5295,6 +5295,17 @@ def build_plan(
                     continue
                 # qB owns the source season directory; its native location change
                 # must carry the complete nested torrent layout into the target.
+                # A title-named torrent wrapper can match its own library alias,
+                # including when an episode rule was expanded into a batch.
+                wrapper = Path(manifest[0]["source"]).parent
+                if wrapper == rename_from or wrapper in merge_sources:
+                    members = batch_with_cover(client, info, manifest, destination_dir)
+                    if not plain_batch_wrapper(members, destination_dir):
+                        raise ValueError("source overlaps a season folder with unverified contents")
+                    if wrapper == rename_from:
+                        rename_from = None
+                        row["rename_from"] = ""
+                    merge_sources = [path for path in merge_sources if path != wrapper]
                 if rule.kind == "anime_batch":
                     row["rename_from"] = ""
                 if rename_from or merge_sources or destination_dir.is_dir():
@@ -5688,7 +5699,7 @@ def build_plan(
                 ]
                 append_directory_auxiliary_cleanup(row, auxiliary_dirs)
                 flat_members = (batch_with_cover(client, info, manifest, destination_dir)
-                                if episode_batch and rule.kind == "anime_batch" and not auxiliary_dirs else [])
+                                if episode_batch and rule.kind in {"anime_batch", "anime_episode"} and not auxiliary_dirs else [])
                 if plain_batch_wrapper(flat_members, destination_dir):
                     for member in flat_members:
                         member["flat_destination"] = str(destination_dir / Path(member["name"]).name)
@@ -7294,6 +7305,9 @@ def apply_qbt_batch_duplicate(
     keepers = json.loads(row.get("batch_keeper_plan") or "[]")
     if not planned or not keepers or len(planned) != len(keepers):
         raise ValueError("qB batch duplicate keeper plan is incomplete")
+    sources = {Path(m["source"]).resolve() for m in planned}
+    if any(Path(k["path"]).resolve() in sources for k in keepers):
+        raise ValueError("qB batch cannot be its own keeper")
     stamp = os.environ.get("QBT_BATCH_REVIEW")
     review_required = (stamp or any(k.get("require_remux_review") for k in keepers)
                        or has_state(STATE_DIR / (torrent_hash + ".evidence-v1")))

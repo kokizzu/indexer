@@ -203,6 +203,47 @@ def test_previous_as_batch_results_through_full_planner() -> None:
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
 
 
+def test_title_named_batch_is_not_its_own_keeper() -> None:
+    with tempfile.TemporaryDirectory() as temp, patch.object(
+        MODULE, "ANIME_STAGING", Path(temp) / "_as-new"
+    ), patch.object(MODULE, "ANIME_FINAL", Path(temp) / "_as"):
+        MODULE.ANIME_FINAL.mkdir()
+        title = "Kyoto Teramachi Sanjou no Holmes"
+        content = MODULE.ANIME_STAGING / title
+        content.mkdir(parents=True)
+        names = [f"[zza] {title} - {n:02d} [1080p.x265].mkv" for n in range(1, 13)]
+        entries = []
+        for name in [*names, "folder.jpg"]:
+            (content / name).write_bytes(b"test")
+            entries.append({"name": f"{title}/{name}", "size": 4, "priority": 1, "progress": 1})
+        digest = "a" * 40
+        info = {"hash": digest, "name": f"[zza] {title} [1080p.x265][multisubs:eng,ara]",
+                "save_path": str(content.parent), "content_path": str(content),
+                "size": 52, "progress": 1, "amount_left": 0}
+
+        class Client:
+            def files(self, _digest):
+                return entries
+
+        row, = MODULE.build_plan(Client(), infos_override=[info], managed_paths_by_hash_override={},
+                                 source_by_hash_override={digest: content / names[0]}, library_index_ready=True)
+        assert row["action"] == "move_remove_qbt", (row["action"], row["reason"])
+        assert not row["rename_from"] and not row["merge_sources"]
+        assert {Path(m["flat_destination"]).name for m in json.loads(row["batch_members"])} == {
+            *names, "folder.jpg",
+        }
+        members = json.loads(row["batch_members"])[:-1]
+        stale = dict(row, batch_members=json.dumps(members), batch_keeper_plan=json.dumps([
+            {"path": m["source"], "size": m["size"], "episode": m["episode"]} for m in members
+        ]))
+        try:
+            MODULE.apply_qbt_batch_duplicate(Client(), stale, info)
+        except ValueError as exc:
+            assert "own keeper" in str(exc), exc
+        else:
+            raise AssertionError("accepted stale self-deletion plan")
+
+
 def test_kanata_batch_stays_in_existing_incomplete_season() -> None:
     assert MODULE.global_anime_season_total("Kanata kara S01E12", 1) == 24
     with tempfile.TemporaryDirectory() as temp:
@@ -2678,6 +2719,7 @@ def test_inspect_hash_shows_partial_members():
 
 
 def main() -> None:
+    test_title_named_batch_is_not_its_own_keeper()
     test_inspect_hash_shows_partial_members()
     test_direct_episode_without_cleanup_does_not_expand_other_manifests()
     test_pending_sibling_in_temp_keeps_existing_season()
