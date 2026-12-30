@@ -2,6 +2,7 @@
 """Regression tests for exact rename-only media folder operations."""
 
 import importlib.util
+import sqlite3
 from pathlib import Path
 import sys
 import tempfile
@@ -59,15 +60,26 @@ def test_rename_preserves_nested_extras_and_is_resumable() -> None:
             episode.parent.mkdir(parents=True)
             episode.write_bytes(b"episode-content")
             extra.parent.mkdir()
-            extra.write_bytes(b"extra-content")
+            extra.write_bytes(b"another-content")
             plan_path = root / "plan.json"
             plan = MODULE.build_plan(source, destination, [])
             MODULE.atomic_json(plan_path, plan)
-            MODULE.apply(plan_path)
+            gate = MODULE.gate
+            with patch.object(gate, "ROOT", root), sqlite3.connect(root / "receipts.sqlite") as db:
+                gate.ensure_receipt_schema(db)
+                gate.remember_file_identity(db, episode, episode.stat(), "known")
+                # Same size, but the recorded inode belongs to another file.
+                gate.remember_file_identity(db, extra, episode.stat(), "stale")
+                db.commit()
+                MODULE.apply(plan_path)
+                moved = destination / "episode.mkv"
+                other = destination / "Extras" / "NCOP.mkv"
+                assert gate.identity_digest(db, moved, moved.stat()) == "known"
+                assert gate.identity_digest(db, other, other.stat()) is None
             MODULE.verify(plan_path)
             assert not source.exists()
             assert (destination / "episode.mkv").read_bytes() == b"episode-content"
-            assert (destination / "Extras" / "NCOP.mkv").read_bytes() == b"extra-content"
+            assert (destination / "Extras" / "NCOP.mkv").read_bytes() == b"another-content"
             MODULE.apply(plan_path)
     finally:
         MODULE.sorter.QbtClient = old_qbt
@@ -169,4 +181,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with tempfile.TemporaryDirectory() as cache, patch.object(MODULE.gate, "ROOT", Path(cache)):
+        main()

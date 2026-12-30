@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 from pathlib import Path
 import stat
 import sys
@@ -15,6 +16,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO = SCRIPT_DIR.parents[1]
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
+import media_integrity_gate as gate
 import sort_finished_qbt_current as sorter
 from media_mount_guard import PinnedPaths
 
@@ -105,6 +107,26 @@ def current_matches(folder: Path, expected: list[dict[str, Any]]) -> None:
         raise ValueError(f"folder contents or file metadata changed since plan: {folder}")
 
 
+def carry_receipt_identities(source: Path, destination: Path, pinned: Path, entries: list[dict[str, Any]]) -> None:
+    # Only the parent was renamed. Reuse a digest only if the old path's
+    # device, inode, size, mtime and ctime still match the pinned file.
+    database = gate.ROOT.absolute() / "receipts.sqlite"
+    if not database.is_file():
+        return
+    matches = []
+    with sqlite3.connect(database.as_uri() + "?mode=rw", uri=True, timeout=5) as db:
+        for entry in entries:
+            relative = entry["relative_path"]
+            info = (pinned / relative).lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size != entry["size_bytes"] or info.st_mtime_ns != entry["mtime_ns"]:
+                continue
+            digest = gate.identity_digest(db, source / relative, info)
+            if digest:
+                matches.append((destination / relative, info, digest))
+        for path, info, digest in matches:
+            gate.remember_file_identity(db, path, info, digest)
+
+
 def apply(plan_path: Path) -> None:
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     if plan.get("version") != 1:
@@ -131,6 +153,11 @@ def apply(plan_path: Path) -> None:
             raise FileExistsError(f"destination appeared before apply: {destination}")
         current_matches(pinned_source, expected)
         pinned_source.rename(pinned_destination)
+        pinned.recheck()
+        try:
+            carry_receipt_identities(source, destination, pinned_destination, expected)
+        except (OSError, sqlite3.Error) as exc:
+            print(f"Receipt cache unavailable after successful rename: {exc}", file=sys.stderr)
         pinned.recheck()
     plan["applied"] = True
     atomic_json(plan_path, plan)
