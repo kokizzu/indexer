@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -902,6 +903,7 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 	}
 
 	attempted := map[string]mediaops.PlanItem{}
+	deferred := map[string]mediaops.PlanItem{}
 	attempts := map[string]int{}
 	var runErrors []string
 	for pass := 1; ; pass++ {
@@ -926,7 +928,13 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 		activityMu.Lock()
 		currentPhase, current = "planning", ""
 		activityMu.Unlock()
-		planErr := workflow.AfterAttempts(attempted).PlanGroupsBuffered(ctx, func(line string) { activity("planning", nil, line) }, func(group []mediaops.PlanItem) error {
+		// A hold is not an apply attempt. Skip unchanged groups during sibling
+		// passes, then re-read their evidence once the ready work drains.
+		skippedHolds := len(deferred) > 0
+		exclusions := maps.Clone(attempted)
+		maps.Copy(exclusions, deferred)
+		siblingsPending := false
+		planErr := workflow.AfterAttempts(exclusions).PlanGroupsBuffered(ctx, func(line string) { activity("planning", nil, line) }, func(group []mediaops.PlanItem) error {
 			guardPlanItems(group)
 			sort.SliceStable(group, func(left, right int) bool {
 				if group[left].State != group[right].State {
@@ -943,7 +951,12 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 			}, group); err != nil {
 				return fmt.Errorf("persist streamed title group: %w", err)
 			}
-			for _, item := range group {
+			for i, item := range group {
+				if item.State == "held" {
+					deferred[item.ID] = item
+				} else {
+					delete(deferred, item.ID)
+				}
 				if prior, ok := attempted[item.ID]; ok {
 					_ = store.UpdateItem(runID, item.ID, prior.State, prior.Reason, prior.Error)
 					continue
@@ -979,6 +992,12 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 				// keeper. Continue independent groups; passActions already ensures
 				// a fresh streaming plan before any remaining sibling is applied.
 				if changed {
+					for _, sibling := range group[i+1:] {
+						if _, done := attempted[sibling.ID]; !done && sibling.State == "pending" {
+							siblingsPending = true
+							break
+						}
+					}
 					break
 				}
 			}
@@ -988,7 +1007,10 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 			runErrors = append(runErrors, planErr.Error())
 			break
 		}
-		if passActions == 0 && passRetries == 0 {
+		if !siblingsPending {
+			clear(deferred)
+		}
+		if passActions == 0 && passRetries == 0 && !skippedHolds {
 			break
 		}
 	}
