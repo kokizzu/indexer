@@ -672,6 +672,11 @@ media-ops-delete-queue:
 	@test -n "$(MEDIA_OPS_SOURCE)" || { printf '%s\n' 'Set MEDIA_OPS_SOURCE to the exact reviewed duplicate path'; exit 2; }
 	MEDIA_OPS_MANAGE_ACTION=delete MEDIA_OPS_MANAGE_SOURCE="$(MEDIA_OPS_SOURCE)" MEDIA_OPS_URL="$(MEDIA_OPS_URL)" go run main.go cli manage remote-queue
 
+# Existing full-decode run only: MEDIA_ARRIVAL_RUN and reviewed JSON MEDIA_INTEGRITY_IDS.
+.PHONY: media-ops-integrity-priority-plan media-ops-integrity-priority-apply
+media-ops-integrity-priority-plan media-ops-integrity-priority-apply:
+	go run ./cmd/arrival-check $(patsubst media-ops-integrity-%,%,$@)
+
 .PHONY: media-ops-arrivals-plan media-ops-arrivals-start media-ops-arrivals-resume media-ops-arrivals-worker
 # MEDIA_ARRIVALS is a JSON array of exact indexed paths on one verified mount.
 # Start with MEDIA_ARRIVAL_TOKEN from plan; resume a queued/interrupted MEDIA_ARRIVAL_RUN only.

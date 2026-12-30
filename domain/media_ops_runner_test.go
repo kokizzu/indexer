@@ -17,6 +17,54 @@ import (
 	"indexer/model"
 )
 
+func TestIntegrityPriorityBetweenFiles(t *testing.T) {
+	store, err := mediaops.Open(filepath.Join(t.TempDir(), "ops.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	run := mediaops.Run{ID: "volume-run", Task: mediaOpsIntegrityTask, QueueName: mediaOpsIntegrityQueue}
+	items := []mediaops.PlanItem{
+		{ID: "a", SourcePath: "/one/a", State: "pending", SizeBytes: 1},
+		{ID: "b", SourcePath: "/one/b", State: "pending", SizeBytes: 2},
+		{ID: "c", SourcePath: "/one/c", State: "pending", SizeBytes: 3},
+		{ID: "d", SourcePath: "/two/d", State: "pending", SizeBytes: 1},
+	}
+	if _, created, err := store.EnqueueRunWithItemsUnique(run, items); err != nil || !created {
+		t.Fatalf("enqueue: %v %v", created, err)
+	}
+	next := integrityPicker(items[:3])
+	if next(nil).ID != "a" {
+		t.Fatal("ordinary order changed")
+	}
+	if err := store.UpdateItem(run.ID, "a", "running", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PrioritizeIntegrity(run.ID, []string{"b", "a"}, true); err == nil {
+		t.Fatal("accepted running item")
+	}
+	for _, apply := range []bool{false, true, true} {
+		if _, err := store.PrioritizeIntegrity(run.ID, []string{"d", "c"}, apply); err != nil {
+			t.Fatal(err)
+		}
+		ids, err := store.IntegrityPriorities(run.ID)
+		if err != nil || (!apply && len(ids) != 0) || (apply && len(ids) != 2) {
+			t.Fatalf("priority list %v: %v", ids, err)
+		}
+	}
+	ids, err := store.IntegrityPriorities(run.ID)
+	if err != nil || next(ids).ID != "c" || next(ids).ID != "b" {
+		t.Fatalf("priority must not repeat or cross volumes: %v %v", ids, err)
+	}
+	if err := store.UpdateItem(run.ID, "c", "held", "edition", ""); err != nil {
+		t.Fatal(err)
+	}
+	ids, err = store.IntegrityPriorities(run.ID)
+	if err != nil || len(ids) != 1 || ids[0] != "d" {
+		t.Fatalf("held claim still prioritized: %v %v", ids, err)
+	}
+}
+
 func TestMediaOpsIntegrityOrder(t *testing.T) {
 	items := []mediaops.PlanItem{
 		{SourcePath: "/disk/_ws/Other/1.mkv", SizeBytes: 1},

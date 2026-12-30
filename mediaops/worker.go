@@ -29,6 +29,64 @@ func AttachWorker(path string) (*Store, error) {
 	return s, nil
 }
 
+// PrioritizeIntegrity changes dispatch order only. Never enqueue, reset or take
+// over a claim. Return exact identities for review before applying the same IDs.
+func (s *Store) PrioritizeIntegrity(run string, ids []string, apply bool) ([]PlanItem, error) {
+	if len(ids) == 0 || len(ids) > 256 {
+		return nil, fmt.Errorf("select 1 to 256 pending integrity items")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	items := make([]PlanItem, 0, len(ids))
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if id == "" || seen[id] {
+			return nil, fmt.Errorf("expected unique item IDs")
+		}
+		seen[id] = true
+		item := PlanItem{ID: id, State: "pending"}
+		err = tx.QueryRow(`SELECT i.source_path,i.size_bytes,i.file_modified_at
+FROM media_ops_items i JOIN media_ops_runs r ON r.id=i.run_id
+WHERE i.run_id=? AND i.item_id=? AND i.state='pending' AND r.task='full-video-decode'
+AND r.queue_name='integrity-check' AND r.status IN ('queued','running')`, run, id).
+			Scan(&item.SourcePath, &item.SizeBytes, &item.FileModifiedAt)
+		if err != nil {
+			return nil, fmt.Errorf("check pending integrity item %s: %w", id, err)
+		}
+		items = append(items, item)
+		if apply {
+			if _, err := tx.Exec(`INSERT INTO media_ops_integrity_priority(run_id,item_id)
+VALUES (?,?) ON CONFLICT DO NOTHING`, run, id); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return items, tx.Commit()
+}
+
+func (s *Store) IntegrityPriorities(run string) ([]string, error) {
+	// Drive the lookup from the short list, never the full library queue.
+	rows, err := s.db.Query(`SELECT p.item_id FROM media_ops_integrity_priority p
+CROSS JOIN media_ops_items i ON i.run_id=p.run_id AND i.item_id=p.item_id
+WHERE p.run_id=? AND i.state='pending' ORDER BY i.size_bytes,p.item_id`, run)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // ActiveItem uses the run/item primary key to avoid walking the library.
 func (s *Store) ActiveItem(id string) (bool, error) {
 	var active bool

@@ -546,15 +546,50 @@ func (d *Domain) runMediaOpsIntegrity(ctx context.Context, workflow mediaops.Wor
 	), strings.Join(uniqueStrings(failures), "; "))
 }
 
+// Keep the original per-device order for ordinary items. Removing dispatched
+// IDs also skips priority picks when the ordinary cursor reaches them later.
+func integrityPicker(items []mediaops.PlanItem) func([]string) mediaops.PlanItem {
+	positions := make(map[string]int, len(items))
+	for i, item := range items {
+		positions[item.ID] = i
+	}
+	cursor := 0
+	return func(priority []string) mediaops.PlanItem {
+		for _, id := range priority {
+			if i, ok := positions[id]; ok {
+				delete(positions, id)
+				return items[i]
+			}
+		}
+		for cursor < len(items) {
+			item := items[cursor]
+			cursor++
+			if _, ok := positions[item.ID]; ok {
+				delete(positions, item.ID)
+				return item
+			}
+		}
+		return mediaops.PlanItem{}
+	}
+}
+
 func (d *Domain) runMediaOpsIntegrityGroup(
 	ctx context.Context, workflow mediaops.Workflow, store *mediaops.Store, runID, device string,
 	items []mediaops.PlanItem,
 ) []string {
 	var failures []string
-	for index, item := range items {
+	next := integrityPicker(items)
+	warned := false
+	for index := range items {
 		if err := waitMediaOpsResume(ctx, store, mediaOpsIntegrityQueue); err != nil {
 			return append(failures, err.Error())
 		}
+		priority, err := store.IntegrityPriorities(runID)
+		if err != nil && !warned {
+			log.Printf("media-ops integrity %s: using ordinary order on %s: %v", runID, device, err)
+			warned = true
+		}
+		item := next(priority)
 		if err := store.UpdateItem(runID, item.ID, "running", "", ""); err != nil {
 			failures = append(failures, fmt.Sprintf("%s: could not persist running state: %v", item.Title, err))
 			continue

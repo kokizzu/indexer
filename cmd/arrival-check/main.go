@@ -8,11 +8,12 @@ import (
 
 	"indexer/conf"
 	"indexer/domain"
+	"indexer/mediaops"
 )
 
 func main() {
 	if len(os.Args) != 2 {
-		log.Fatal("expected plan, start, resume or worker")
+		log.Fatal("expected plan, start, resume, worker, priority-plan or priority-apply")
 	}
 	cfg, err := conf.LoadConfig(".env")
 	if err != nil {
@@ -20,6 +21,24 @@ func main() {
 	}
 	id := os.Getenv("MEDIA_ARRIVAL_RUN")
 	switch os.Args[1] {
+	case "priority-plan", "priority-apply":
+		var ids []string
+		if err := json.Unmarshal([]byte(os.Getenv("MEDIA_INTEGRITY_IDS")), &ids); err != nil {
+			log.Fatal(err)
+		}
+		store, err := mediaops.AttachWorker(cfg.MediaOpsDB)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer store.Close()
+		items, err := store.PrioritizeIntegrity(id, ids, os.Args[1] == "priority-apply")
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(items); err != nil {
+			log.Fatal(err)
+		}
+		return
 	case "plan", "start":
 		var paths []string
 		if err := json.Unmarshal([]byte(os.Getenv("MEDIA_ARRIVALS")), &paths); err != nil {
