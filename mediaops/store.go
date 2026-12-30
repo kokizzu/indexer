@@ -992,12 +992,18 @@ VALUES(?, ?, ?, ?, 'queued', 'queued', '', ?, '', 0, ?, '', '', ?)`, fresh.ID, f
 }
 
 func (s *Store) UpdateItem(runID, itemID, state, reason, itemError string) error {
+	return updateItem(s.db, runID, itemID, state, reason, itemError)
+}
+
+func updateItem(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, runID, itemID, state, reason, itemError string) error {
 	now := time.Now().UTC().Format(timeLayout)
 	finishedAt := ""
 	if isTerminalItemState(state) {
 		finishedAt = now
 	}
-	result, err := s.db.Exec(`UPDATE media_ops_items SET state=?, reason=CASE WHEN ?='' THEN reason ELSE ? END,
+	result, err := db.Exec(`UPDATE media_ops_items SET state=?, reason=CASE WHEN ?='' THEN reason ELSE ? END,
 error=?, activity=CASE WHEN ?='running' THEN activity ELSE '' END,
 active_started_at=CASE WHEN ?='running' AND active_started_at='' THEN ? ELSE active_started_at END,
 finished_at=CASE WHEN ?='' THEN '' ELSE ? END,
@@ -1014,7 +1020,7 @@ updated_at=? WHERE run_id=? AND item_id=?`, state, reason, reason, itemError, st
 	if count == 0 {
 		return fmt.Errorf("media ops item not found: %s/%s", runID, itemID)
 	}
-	_, err = s.db.Exec(`UPDATE media_ops_runs SET updated_at=? WHERE id=?`, now, runID)
+	_, err = db.Exec(`UPDATE media_ops_runs SET updated_at=? WHERE id=?`, now, runID)
 	return err
 }
 
@@ -1282,15 +1288,44 @@ AND indexed=0 AND source_path=? AND destination_path=? RETURNING destination_sco
 	// Publish only committed inventory changes. A later merge invalidates older
 	// results for that scope, but cannot reopen a policy hold.
 	for scope := range scopes {
-		_, err = tx.Exec(`INSERT INTO media_ops_followups(scope,lane,reason,updated_at) VALUES
+		if err := scheduleScopeFollowUps(tx, scope); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func scheduleScopeFollowUps(tx *sql.Tx, scope string) error {
+	_, err := tx.Exec(`INSERT INTO media_ops_followups(scope,lane,reason,updated_at) VALUES
 (?1,'episode-coverage','Awaiting season identity and coverage',?2),
 (?1,'english-subtitles','Awaiting subtitle receipt comparison',?2)
 ON CONFLICT(scope,lane) DO UPDATE SET generation=generation+1, state='pending',
 reason=excluded.reason, updated_at=excluded.updated_at WHERE state NOT IN ('blocked','cancelled')`,
-			scope, time.Now().UTC().Format(timeLayout))
-		if err != nil {
-			return err
-		}
+		scope, time.Now().UTC().Format(timeLayout))
+	return err
+}
+
+// RecordVerifiedDetach leaves the retained file indexed at its original path.
+func (s *Store) RecordVerifiedDetach(runID, itemID, reason string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var source string
+	if err := tx.QueryRow(`SELECT source_path FROM media_ops_items
+WHERE run_id=? AND item_id=? AND state='running'`, runID, itemID).Scan(&source); err != nil {
+		return err
+	}
+	scope := cleanDestinationScope(filepath.Dir(source))
+	if !filepath.IsAbs(scope) || filepath.Clean(source) != source {
+		return errors.New("invalid retained file path")
+	}
+	if err := updateItem(tx, runID, itemID, "verified", reason, ""); err != nil {
+		return err
+	}
+	if err := scheduleScopeFollowUps(tx, scope); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

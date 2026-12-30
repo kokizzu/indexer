@@ -1003,7 +1003,7 @@ func (d *Domain) runMediaOpsSort(ctx context.Context, workflow mediaops.Workflow
 	if snapshot.Run.Pending > 0 || snapshot.Run.Running > 0 || snapshot.Run.Held > 0 || snapshot.Run.Failed > 0 || lastError != "" {
 		status = "partial"
 	}
-	d.finishMediaOpsRun(store, runID, status, "completed", fmt.Sprintf("Sort pass finished: %d moved, %d deleted, %d held, %d failed", snapshot.Run.Moved, snapshot.Run.Deleted, snapshot.Run.Held, snapshot.Run.Failed), lastError)
+	d.finishMediaOpsRun(store, runID, status, "completed", fmt.Sprintf("Sort pass finished: %d moved, %d deleted, %d verified, %d held, %d failed", snapshot.Run.Moved, snapshot.Run.Deleted, snapshot.Run.Verified, snapshot.Run.Held, snapshot.Run.Failed), lastError)
 	_, _ = d.StartMediaOpsIndexSync()
 }
 
@@ -1047,6 +1047,8 @@ func (d *Domain) applyMediaOpsSortItem(
 	state, reason := applyResultState(result), result.Detail
 	var receiptErr error
 	switch state {
+	case "detached":
+		// Keep the item running until the selected verifier confirms the keeper.
 	case "moved":
 		receiptErr = store.RecordMoveScoped(runID, item.ID, item.SourcePath, item.DestinationPath, item.DestinationScope)
 	case "deleted":
@@ -1065,7 +1067,8 @@ func (d *Domain) applyMediaOpsSortItem(
 		_ = store.UpdateItem(runID, item.ID, state, reason, "")
 	}
 	item.State, item.Reason = state, reason
-	changed := state == "moved" || state == "deleted"
+	pathChanged := state == "moved" || state == "deleted"
+	changed := pathChanged || state == "detached"
 	var errorsFound []string
 	if receiptErr != nil {
 		errorsFound = append(errorsFound, receiptErr.Error())
@@ -1076,17 +1079,36 @@ func (d *Domain) applyMediaOpsSortItem(
 	if result.Result == "error" && !sorterGuardHold(reason) {
 		errorsFound = append(errorsFound, reason)
 	}
-	if changed {
+	if pathChanged {
 		if _, syncErr := d.StartMediaOpsIndexSync(); syncErr != nil {
 			errorsFound = append(errorsFound, "could not queue ClickHouse path sync: "+syncErr.Error())
 		}
-		var verifyFailure bool
+	}
+	if changed {
+		var verifyFailure, verifyPass bool
 		verifyErr := workflow.VerifySelected(ctx, []string{item.ID}, func(line string) {
 			activity("verifying", []mediaops.PlanItem{item}, line)
+			if line == "verify PASS "+item.Title {
+				verifyPass = true
+			}
 			if strings.HasPrefix(line, "verify FAIL ") {
 				verifyFailure = true
 			}
 		})
+		if state == "detached" && verifyErr == nil && !verifyFailure {
+			switch {
+			case applyErr != nil:
+				verifyErr = applyErr
+			case !verifyPass:
+				verifyErr = errors.New("missing retained-file verification receipt")
+			default:
+				verifyErr = store.RecordVerifiedDetach(runID, item.ID, reason)
+				if verifyErr == nil {
+					item.State = "verified"
+					d.startMediaFollowUps(store)
+				}
+			}
+		}
 		if verifyErr != nil || verifyFailure {
 			if verifyErr == nil {
 				verifyErr = errors.New("selected post-apply verification failed")
@@ -1205,6 +1227,8 @@ func selectedResult(results []mediaops.ApplyResult, hash string) (mediaops.Apply
 
 func applyResultState(result mediaops.ApplyResult) string {
 	switch result.Result {
+	case "removed_qbt_record_retained_file":
+		return "detached"
 	case "moved_and_qbt_removed", "merged_qbt_collision", "merged_qbt_batch_and_qbt_removed":
 		return "moved"
 	case "deleted_qbt_and_file", "deleted_qbt_batch_duplicate", "deleted_qbt_duplicate_and_merged":

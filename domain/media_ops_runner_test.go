@@ -381,6 +381,64 @@ func TestNextMediaOpsBatchAppliesOneItemThenReplans(t *testing.T) {
 	}
 }
 
+func TestMediaOpsRetainedFileDetach(t *testing.T) {
+	for _, verify := range []string{"verify PASS Example", "verify FAIL Example", "verify PASS Other", "nothing selected"} {
+		t.Run(verify, func(t *testing.T) {
+			root := t.TempDir()
+			scripts := filepath.Join(root, "scripts", "media-sort")
+			if err := os.MkdirAll(scripts, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(scripts, "sort_finished_qbt_current.py"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(root, "state", "media-sort", "sorter")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			makefile := "apply-sort-finished-qbt-current-selected:\n" +
+				"\t@printf 'hash\\tresult\\tdetail\\n%s\\tremoved_qbt_record_retained_file\\tretained\\n' \"$$QBT_SORT_HASHES\" > '" + filepath.Join(dir, "sort_finished_qbt_current_results.tsv") + "'\n" +
+				"verify-sort-finished-qbt-current-selected:\n\t@echo '" + verify + "'\n"
+			if err := os.WriteFile(filepath.Join(root, "Makefile"), []byte(makefile), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			store, err := mediaops.Open(filepath.Join(root, "progress.sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			const scope = "/library/_as/Example S01"
+			item := mediaops.PlanItem{ID: strings.Repeat("a", 40), State: "pending", Title: "Example", SourcePath: scope + "/01.mkv"}
+			if err := store.UpsertPlan(mediaops.Run{ID: "sort", Task: "qbt-sort", Status: "running"}, []mediaops.PlanItem{item}); err != nil {
+				t.Fatal(err)
+			}
+			// Keep both workers occupied so the queued receipts can be inspected.
+			d := New(conf.Config{})
+			d.mediaOpsWorkers["episode-coverage"] = true
+			d.mediaOpsWorkers["english-subtitles"] = true
+			got, changed, retry, detail := d.applyMediaOpsSortItem(context.Background(), mediaops.Workflow{Dir: root}, store, "sort", item, func(string, []mediaops.PlanItem, string) {})
+			wantState, wantScope := "failed", ""
+			if verify == "verify PASS Example" {
+				wantState, wantScope = "verified", scope
+			}
+			if got.State != wantState || !changed || retry || (detail == "") != (wantState == "verified") {
+				t.Fatalf("state=%s changed=%v retry=%v detail=%s", got.State, changed, retry, detail)
+			}
+			if snap, err := store.Snapshot(); err != nil || len(snap.Items) != 1 || snap.Items[0].State != wantState {
+				t.Fatalf("persisted state: %+v, %v", snap.Items, err)
+			}
+			if n, err := store.PendingSyncCount(); err != nil || n != 0 {
+				t.Fatalf("unexpected path changes: %d, %v", n, err)
+			}
+			for _, lane := range []string{"episode-coverage", "english-subtitles"} {
+				if job, err := store.NextFollowUp(lane); err != nil || job.Scope != wantScope {
+					t.Fatalf("%s job=%+v err=%v", lane, job, err)
+				}
+			}
+		})
+	}
+}
+
 func TestApplyResultStateRecognizesBatchDuplicateDeletion(t *testing.T) {
 	got := applyResultState(mediaops.ApplyResult{Result: "deleted_qbt_batch_duplicate"})
 	if got != "deleted" {
