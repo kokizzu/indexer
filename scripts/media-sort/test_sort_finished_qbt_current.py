@@ -247,6 +247,43 @@ def test_title_named_batch_is_not_its_own_keeper() -> None:
             raise AssertionError("accepted stale self-deletion plan")
 
 
+def test_batch_owner_paths_resolved_once_per_preview() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        library = root / "Example"
+        library.mkdir()
+        other = root / "other"
+        other.mkdir()
+        alias = root / "alias"
+        alias.symlink_to(other)
+        rule = MODULE.Rule("example", "anime_episode", root, "Example", ("Example",), 1, 1)
+        files = [library / f"Example.S01E{i:02}.mkv" for i in range(1, 13)]
+        for path in files:
+            path.write_bytes(b"test")
+        manifest = [{"name": p.name, "size": 20} for p in files]
+        calls = []
+        original = Path.resolve
+
+        def resolve(path, *args, **kwargs):
+            if path == alias:
+                calls.append(path)
+            return original(path, *args, **kwargs)
+
+        def preview(owner):
+            return MODULE.plan_qbt_batch_duplicate_keepers(manifest, rule, [library], [owner])
+
+        with patch.object(Path, "resolve", resolve), patch.object(
+            MODULE, "choose_episode_keeper", side_effect=lambda g, s, paths, *a, **kw: ("existing", paths[0], [])
+        ):
+            assert len(preview(alias)[0]) == 12
+            assert len(calls) == 1, len(calls)
+            alias.unlink()
+            alias.symlink_to(library)
+            assert preview(alias) is None
+            assert preview(files[-1]) is None
+            assert preview(files[-1] / "child") is None
+
+
 def test_batch_keeper_digest_reuses_exact_receipt_only() -> None:
     gate = sys.modules["media_integrity_gate"]
     with tempfile.TemporaryDirectory() as temp, patch.object(gate, "ROOT", Path(temp)):
@@ -2873,6 +2910,7 @@ def test_ko_beast_exact_ova():
 
 def main() -> None:
     test_ko_beast_exact_ova()
+    test_batch_owner_paths_resolved_once_per_preview()
     test_batch_keeper_digest_reuses_exact_receipt_only()
     test_romelia_first_cour_batches_share_staging_target()
     test_title_named_batch_is_not_its_own_keeper()

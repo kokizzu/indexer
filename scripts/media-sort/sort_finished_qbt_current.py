@@ -3692,6 +3692,22 @@ def remux_keepers(manifest, folder):
     return keepers
 
 
+def batch_owner_check(managed_paths: list[Path]):
+    """Resolve owners once per planning decision. Apply rechecks live paths."""
+    @lru_cache(maxsize=1)
+    def owners():
+        return {path.resolve() for path in managed_paths}
+
+    def overlaps(candidate: Path) -> bool:
+        if not managed_paths:
+            return False
+        resolved = candidate.resolve()
+        return any(resolved.is_relative_to(owner) or owner.is_relative_to(resolved)
+                   for owner in owners())
+
+    return overlaps
+
+
 def plan_qbt_batch_duplicate_keepers(
     manifest: list[dict[str, Any]], rule: Rule, existing_dirs: list[Path],
     managed_paths: list[Path],
@@ -3714,6 +3730,7 @@ def plan_qbt_batch_duplicate_keepers(
 
     keepers: list[dict[str, Any]] = []
     losers: set[str] = set()
+    owned = batch_owner_check(managed_paths)
     seen_episodes: set[int] = set()
     for member in manifest:
         name = str(member.get("name") or "")
@@ -3731,10 +3748,7 @@ def plan_qbt_batch_duplicate_keepers(
         )
         if winner != "existing" or keeper is None:
             return None
-        if any(
-            path_under(managed, keeper) or path_under(keeper, managed)
-            for managed in managed_paths
-        ):
+        if owned(keeper):
             return None
         keepers.append({
             "episode": episode,
@@ -3778,6 +3792,7 @@ def plan_qbt_batch_source_wins(
                 existing_by_episode.setdefault(episode, []).append(video)
 
     losers: set[Path] = set()
+    owned = batch_owner_check(managed_paths)
     for episode, paths in existing_by_episode.items():
         member = source_by_episode[episode]
         winner, _, discarded = choose_episode_keeper(
@@ -3787,11 +3802,7 @@ def plan_qbt_batch_source_wins(
         )
         if winner != "source":
             return None
-        if any(
-            path_under(managed, path) or path_under(path, managed)
-            for path in discarded
-            for managed in managed_paths
-        ):
+        if any(owned(path) for path in discarded):
             return None
         losers.update(discarded)
     return sorted(losers, key=lambda path: str(path).casefold())
@@ -3836,6 +3847,7 @@ def plan_qbt_batch_keepers(
     if not source_by_episode:
         return None
 
+    owned = batch_owner_check(managed_paths)
     existing_by_episode: dict[int, list[Path]] = {}
     seen_dirs: set[Path] = set()
     for folder in existing_dirs:
@@ -3847,7 +3859,7 @@ def plan_qbt_batch_keepers(
                 continue
             episode = episode_key_for_rule(video, rule)
             if episode in source_by_episode:
-                if any(path_under(managed, video) or path_under(video, managed) for managed in managed_paths):
+                if owned(video):
                     return None
                 existing_by_episode.setdefault(episode, []).append(video)
 
