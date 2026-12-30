@@ -247,6 +247,30 @@ def test_title_named_batch_is_not_its_own_keeper() -> None:
             raise AssertionError("accepted stale self-deletion plan")
 
 
+def test_romelia_first_cour_batches_share_staging_target() -> None:
+    with tempfile.TemporaryDirectory() as temp, patch.object(
+        MODULE, "ANIME_STAGING", Path(temp) / "_as-new"
+    ), patch.object(MODULE, "ANIME_FINAL", Path(temp) / "_as"):
+        MODULE.ANIME_STAGING.mkdir()
+        MODULE.ANIME_FINAL.mkdir()
+        for release, pattern in (
+            ("[Judas] Romelia Senki (Romelia War Chronicle) (Season 01) [1080p]",
+             "[Judas] Romelia War - S01E{:02d}.mkv"),
+            ("[SubsPlease] Romelia Senki (01-12) (480p) [Batch]",
+             "[SubsPlease] Romelia Senki - {:02d} (480p).mkv"),
+        ):
+            entries = [{"name": pattern.format(n), "size": 32} for n in range(1, 13)]
+            client = Mock()
+            client.files.return_value = entries
+            source = MODULE.ANIME_STAGING / entries[0]["name"]
+            rule = MODULE.rule_for(client, {"name": release, "hash": "a" * 40}, source)
+            assert rule.total == 24, rule
+            target = MODULE.destination_for(rule, source, additional_episodes=set(range(1, 13)))[0]
+            assert target == MODULE.ANIME_STAGING / (
+                "Romelia War Chronicle, Romelia Senki S01 2026 [12of24Ew0]"
+            ), target
+
+
 def test_kanata_batch_stays_in_existing_incomplete_season() -> None:
     assert MODULE.global_anime_season_total("Kanata kara S01E12", 1) == 24
     with tempfile.TemporaryDirectory() as temp:
@@ -2722,6 +2746,7 @@ def test_inspect_hash_shows_partial_members():
 
 
 def main() -> None:
+    test_romelia_first_cour_batches_share_staging_target()
     test_title_named_batch_is_not_its_own_keeper()
     test_inspect_hash_shows_partial_members()
     test_direct_episode_without_cleanup_does_not_expand_other_manifests()

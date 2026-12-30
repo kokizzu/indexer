@@ -2429,8 +2429,9 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
         )
 
     if "romelia senki" in lower or "romelia war chronicle" in lower:
-        loose = parsed or loose_episode(name) or loose_episode(source.name)
-        if loose:
+        # The torrent title can describe a cour; read S01E## from its member.
+        loose = parsed or parse_season_episode(source.name) or loose_episode(name) or loose_episode(source.name)
+        if loose and loose[0] == 1:
             title = "Romelia War Chronicle, Romelia Senki"
             return Rule(
                 "romelia_senki_s01",
