@@ -592,6 +592,24 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(row["owned"], list(range(1, 13)))
         self.assertEqual(row["missing"], [])
 
+    def test_miraculous_distributor_numbers_are_not_story_gaps_or_duplicates(self):
+        scope = Path("Miraculous Tales of Ladybug and Cat Noir S06 [1-1,3-4,6-7,9-14,17,20-26of26Ew0]=check")
+        peer = Path("Miraculous Tales Of Ladybug Cat Noir S06 [19-19of_w0]")
+        files = [scope / f"Miraculous.Tales.of.Ladybug.and.Cat.Noir.S06E{n:02}.720p.HEVC.x265-MeGusta.mkv"
+                 for n in range(1, 27) if n not in (19, 22)]
+        files += [scope / "Miraculous.Tales.Of.Ladybug.Cat.Noir.S06E22.Lady.Chaos.720p.HEVC.x265-MeGusta.mkv",
+                  scope / "Miraculous.Tales.of.Ladybug.and.Cat.Noir.S06E16.Vampigami.1080p.DSNP.WEB-DL-TBK.mkv"]
+        for peers in ([], [peer]):
+            row = inspect_season(scope, files, [], peers, [], 0, explain=True)
+            self.assertEqual(row["state"], "overlap" if peers else "numbering-review")
+            self.assertEqual(row.get("others", []), [str(p) for p in peers])
+            self.assertFalse({"missing", "coverage", "repeated"} & row.keys())
+            self.assertEqual(row["story_order"]["files"], 26)
+            self.assertIn(files[-1].name, row["story_order"]["members"])
+            self.assertIn(str(scope), report_rows({str(scope): row}))
+        files.append(scope / "Miraculous.Tales.of.Ladybug.and.Cat.Noir.S06E19.Lady.Chaos.720p.mkv")
+        self.assertEqual(inspect_season(scope, files, [], [], [], 0)["state"], "numbering-review")
+
     def test_act_ii_mixed_folder_reports_both_installments_without_queueing(self):
         scope = Path("Ace of Diamond Act II S02 [1-5,25-52of_w0]")
         files = [scope / f"[HorribleSubs] Ace of Diamond Act II - {n} [480p].mkv" for n in range(25, 53)]

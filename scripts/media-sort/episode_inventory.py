@@ -12,7 +12,7 @@ from media_mount_guard import PinnedPaths, preflight
 from review_indexed_scope import (BLEACH_WAR, BUNNY_GIRL_S2, KIMIAI, NAMED_TOTALS, NIKKO_ARC, SANTA_CLAUS,
                                   alias_index, batch_identity,
                                   check_segment_order, expand_aliases, folder_index,
-                                  member_number, member_numbers, norm, regular_files, season_identity,
+                                  member_number, member_numbers, mixed_story_order, norm, regular_files, season_identity,
                                   queue_coverage, release_episodes, season_overlaps, single_release, split_title,
                                   scheduled_holds, stalled, trailing_aliases)
 import sort_finished_qbt_current as sorter
@@ -395,6 +395,14 @@ def inspect_season(scope, files, queue, folders, rows, now, *, video_reader=inde
     lookup = rows if isinstance(rows, dict) else alias_index(rows, season)
     expand_aliases(aliases, lookup)
     others = season_overlaps(scope, season, aliases | trailing_aliases(scope), folders)
+    if mixed_story_order(aliases, season):
+        # As in recovery, different distributors can assign one number to
+        # different stories. Even a contiguous set cannot establish coverage.
+        story = dict(files=len(files), reason="Mixed episode orders; verify by story title")
+        if explain:
+            story["members"] = sorted(file.name for file in files)
+        return dict(state="overlap" if others else "numbering-review",
+                    others=sorted(others), story_order=story)
     # https://www.mission-yozakura-family.com/bddvd/2ndbox02.html
     # Report only: a fully tagged S01 set is not evidence of an S02 overlap.
     # Never relax the recovery veto for missing episodes or mixed folders.
@@ -485,7 +493,7 @@ def report_rows(results, focus=""):
     # A folder marker alone is not evidence of a released, unowned episode.
     return {p: r for p, r in results.items()
             if r["state"] in ("covered", "total-review", "queue-review") or r.get("stalled") or r.get("coverage")
-            or r.get("repeated") or r.get("installments") or r.get("release_review")
+            or r.get("repeated") or r.get("installments") or r.get("release_review") or r.get("story_order")
             or (r["state"] == "candidate" and r.get("known") and r.get("missing"))}
 
 
