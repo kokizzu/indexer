@@ -959,6 +959,9 @@ SPECIAL_COVERAGE = "One reviewed standalone special; not a numbered season"
 # Exact release manifests for numbering only. Two Go! Go! 575 encodes cover
 # the same bonus. Never use these numbers to recover gaps in a TV season.
 SPECIAL_RELEASES = {
+    "Yama no Susume, Encouragement of Climb, Kabette Kowakunai no Special 2013": {
+        "[DeadFish] Yama no Susume: Kabette Kowakunai no? - 13 - Special [BD][720p][AAC].mp4": 68242341,
+    },
     "Go! Go! 575, Meippai ni, Hajiketeru Special 2014": {
         "[DeadFish] Go! Go! 575 - 05 [720p][AAC].mp4": 67577456,
         "[DeadFish] Go! Go! 575: Meippai ni, Hajiketeru - Special [BD][720p][AAC].mp4": 70410992,
@@ -1031,7 +1034,8 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
     inferred = not season and norm(prefix) in VERIFIED_FIRST_SEASONS
     if len(season) != 1 and not named and not inferred:
         special = SPECIAL_RELEASES.get(prefix)
-        if special and not duplicate_peer and re.fullmatch(r"\[1Ew(?:\d+|X|E)\]", title[len(prefix):].strip()):
+        if special and not duplicate_peer and re.fullmatch(
+                r"\[1Ew(?:\d+|X|E)\](?:=dup\d+(?:\.\d+)?GB)?", title[len(prefix):].strip()):
             if len(files) == len(special) and {f.name: f.stat().st_size for f in files} == special:
                 return "completed", SPECIAL_COVERAGE
         return "review", NO_SEASON

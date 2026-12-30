@@ -677,6 +677,18 @@ class FollowUpTest(unittest.TestCase):
                 review.review(batch, "english-subtitles")
             pin.assert_called_once_with([batch])
 
+    def test_reviewed_special_allows_comparison_size_but_not_unknown_editions(self):
+        title = "Yama no Susume, Encouragement of Climb, Kabette Kowakunai no Special 2013 [1Ew0]"
+        with tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / "[DeadFish] Yama no Susume: Kabette Kowakunai no? - 13 - Special [BD][720p][AAC].mp4"
+            with video.open("wb") as handle:
+                handle.truncate(68242341)
+            self.assertEqual(review.episodes(title + "=dup0.06GB", [video]), ("completed", review.SPECIAL_COVERAGE))
+            for suffix in ("=unc", "=dup0.06GB=check", "=dupXGB"):
+                self.assertEqual(review.episodes(title + suffix, [video])[0], "review")
+            video.write_bytes(b"short")
+            self.assertEqual(review.episodes(title + "=dup0.06GB", [video])[0], "review")
+
     def test_numbered_specials_are_not_tv_gaps(self):
         title = "Teekyuu S03 Specials 2014 [2Ew0]"
         with tempfile.TemporaryDirectory() as tmp:
