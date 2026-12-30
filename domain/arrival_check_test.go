@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,31 @@ func TestArrivalLooseAnimeScope(t *testing.T) {
 	}
 }
 
+func TestArrivalFlatAnimeBatch(t *testing.T) {
+	scope := "/library/_as-new/Garo - Vanishing Line S01"
+	rows := []model.FileEntry{{Path: scope, IsDir: 1}}
+	var paths []string
+	for ep := 1; ep <= 24; ep++ {
+		path := fmt.Sprintf("%s/S01E%02d.mkv", scope, ep)
+		paths = append(paths, path)
+		rows = append(rows, model.FileEntry{Path: path, Size: 100, ModifiedAt: time.Unix(123, 0), Fingerprint: path})
+	}
+	if err := checkArrivalInventory(scope, scope, paths, rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]model.FileEntry{
+		rows[1:], rows[:24], append(rows, model.FileEntry{Path: scope + "/extra.mkv"}),
+		append(rows[:24:24], rows[1]), append(rows[:24:24], model.FileEntry{Path: paths[23], Size: 100, ModifiedAt: time.Unix(123, 0)}),
+	} {
+		if checkArrivalInventory(scope, scope, paths, bad) == nil {
+			t.Fatal("accepted incomplete or ambiguous batch")
+		}
+	}
+	if checkArrivalInventory(scope, scope, paths[:23], rows) == nil {
+		t.Fatal("accepted partial selection")
+	}
+}
+
 func TestArrivalNestedAnimeBatch(t *testing.T) {
 	root := RootInfo{Path: "/library/_as-new", Kind: "unsorted"}
 	title := root.Path + "/Wataten S01 [0of12Ew0]"
@@ -45,11 +71,11 @@ func TestArrivalNestedAnimeBatch(t *testing.T) {
 		paths = append(paths, p)
 		rows = append(rows, model.FileEntry{Path: p, Size: 123, ModifiedAt: time.Unix(123, 0), Fingerprint: ep})
 	}
-	if err := checkNestedArrival(scope, paths, rows); err != nil {
+	if err := checkArrivalInventory(title, scope, paths, rows); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range [][]model.FileEntry{rows[1:], append(rows, model.FileEntry{Path: title + "/extra.mkv"}), {rows[0], rows[1], rows[2], rows[2]}} {
-		if checkNestedArrival(scope, paths, bad) == nil {
+		if checkArrivalInventory(title, scope, paths, bad) == nil {
 			t.Fatalf("accepted unreviewed layout: %v", bad)
 		}
 	}

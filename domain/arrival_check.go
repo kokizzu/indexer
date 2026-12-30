@@ -135,11 +135,11 @@ func nestedAnimeScope(scope string, root RootInfo) bool {
 }
 
 // Only bootstrap an entire reviewed release. Never import siblings or replace existing inventory.
-func checkNestedArrival(scope string, paths []string, rows []model.FileEntry) error {
-	if len(rows) != len(paths)+2 {
-		return fmt.Errorf("unexpected nested arrival inventory")
+func checkArrivalInventory(title, scope string, paths []string, rows []model.FileEntry) error {
+	dirs := map[string]bool{scope: true, title: true}
+	if len(rows) != len(paths)+len(dirs) {
+		return fmt.Errorf("unexpected arrival inventory")
 	}
-	dirs := map[string]bool{scope: true, filepath.Dir(scope): true}
 	for _, row := range rows {
 		if row.IsDir == 1 && dirs[row.Path] {
 			delete(dirs, row.Path)
@@ -172,8 +172,11 @@ func (d *Domain) reviewArrivalScope(store *mediaops.Store, scope string, paths [
 	}
 	var rows []model.FileEntry
 	bootstrap := false
+	title := scope
 	if nested {
-		title := filepath.Dir(scope)
+		title = filepath.Dir(scope)
+	}
+	if nested || looseAnimeScope(filepath.Dir(scope), root) {
 		rows, err = d.Store.LoadEntriesUnder(title)
 		if err == nil && len(rows) == 0 {
 			bootstrap = true
@@ -182,8 +185,8 @@ func (d *Domain) reviewArrivalScope(store *mediaops.Store, scope string, paths [
 				return nil
 			})
 		}
-		if err == nil {
-			err = checkNestedArrival(scope, paths, rows)
+		if err == nil && (nested || bootstrap) {
+			err = checkArrivalInventory(title, scope, paths, rows)
 		}
 	} else if loose {
 		rows, err = d.Store.LoadExactEntries(paths)
@@ -217,7 +220,6 @@ func (d *Domain) reviewArrivalScope(store *mediaops.Store, scope string, paths [
 		if err := pin.Recheck(scope, true); err != nil {
 			return nil, "", err
 		}
-		title := filepath.Dir(scope)
 		if err := d.Store.InsertNewSubtree(title, rows); err != nil {
 			return nil, "", err
 		}
@@ -229,8 +231,8 @@ func (d *Domain) reviewArrivalScope(store *mediaops.Store, scope string, paths [
 			return nil, "", err
 		}
 		indexed, err := arrivalItems(scope, paths, saved)
-		if err != nil || arrivalToken(indexed) != token || checkNestedArrival(scope, paths, saved) != nil {
-			return nil, "", fmt.Errorf("could not verify nested arrival import")
+		if err != nil || arrivalToken(indexed) != token || checkArrivalInventory(title, scope, paths, saved) != nil {
+			return nil, "", fmt.Errorf("could not verify arrival import")
 		}
 	}
 	if err := pin.Recheck(scope, false); err != nil {
