@@ -3988,18 +3988,27 @@ def qbt_episode_duplicate_losers(
         seen.add(key)
         eligible.append((key, info, source, rule, title_keys))
 
-    grouped: list[list[tuple[dict[str, Any], Path, str, Rule, frozenset[str], str]]] = []
+    # Resolve folders only when aliases cannot establish the group. Keep this
+    # cache local: the library may change between plans.
+    @lru_cache(maxsize=None)
+    def route_key(rule: Rule, source: Path) -> str:
+        try:
+            return str(destination_for(rule, source)[0]).casefold()
+        except (OSError, ValueError):
+            return ""
+
+    grouped: list[list[tuple[dict[str, Any], Path, str, Rule, frozenset[str]]]] = []
     for key, info, source, rule, title_keys in eligible:
         if key not in repeated:
             continue
         auxiliary_scope = episode_auxiliary_scope(
             str(info.get("name") or source.name), source.stem, source.parent.name,
         )
-        try:
-            route_key = str(destination_for(rule, source)[0]).casefold()
-        except (OSError, ValueError):
-            route_key = ""
-        candidate = (info, source, group_of(str(info.get("name") or source.name)), rule, title_keys, route_key)
+        def same_route(members):
+            target = route_key(rule, source)
+            return bool(target) and all(route_key(item[3], item[1]) == target for item in members)
+
+        candidate = (info, source, group_of(str(info.get("name") or source.name)), rule, title_keys)
         matches = [
             episode_group for episode_group in grouped
             if all(
@@ -4014,7 +4023,7 @@ def qbt_episode_duplicate_losers(
             )
             and (
                 title_keys.intersection(set.intersection(*(set(item[4]) for item in episode_group)))
-                or (route_key and all(item[5] == route_key for item in episode_group))
+                or same_route(episode_group)
             )
         ]
         if not matches:
@@ -4024,8 +4033,7 @@ def qbt_episode_duplicate_losers(
         common_keys = set(title_keys)
         for episode_group in matches:
             common_keys.intersection_update(set.intersection(*(set(item[4]) for item in episode_group)))
-        all_same_route = bool(route_key) and all(item[5] == route_key for item in combined)
-        if not common_keys and not all_same_route:
+        if not common_keys and not same_route(combined):
             grouped.append([candidate])
             continue
         combined.append(candidate)
@@ -4076,7 +4084,7 @@ def qbt_episode_duplicate_losers(
                     members_to_check = []
         else:
             members_to_check = members
-        for info, source, group, rule, _, _ in members_to_check:
+        for info, source, group, rule, _ in members_to_check:
             passed = planner_keeper_pass(source)
             if passed is None:
                 # Missing evidence is not a failed decode. Never discard an
@@ -4100,7 +4108,7 @@ def qbt_episode_duplicate_losers(
         keeper_path = choose_qbt_episode_keeper(playable)
         if keeper_path is None:
             continue
-        for info, source, _, _, _, _ in members:
+        for info, source, _, _, _ in members:
             if source != keeper_path and not same_file_identity(source, keeper_path):
                 torrent_hash = str(info.get("hash") or "").lower()
                 if torrent_hash:

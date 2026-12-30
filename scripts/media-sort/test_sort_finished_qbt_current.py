@@ -1393,6 +1393,23 @@ def test_duplicate_plan_never_starts_decode():
             decode.assert_not_called()
 
 
+def test_tantei_alias_duplicate_skips_destination_scan() -> None:
+    with tempfile.TemporaryDirectory() as folder:
+        small = Path(folder) / "[ASW] Tantei wa Mou, Shindeiru. S2 - 13 [1080p HEVC][D7A43317].mkv"
+        larger = Path(folder) / "[Judas] Tanmoshi - S02E13.mkv"
+        small.write_bytes(b"a")
+        larger.write_bytes(b"ab")
+        pairs = [({"name": p.name, "hash": p.name.lower()}, p) for p in (small, larger)]
+        aliases = ("Tantei wa Mou, Shindeiru", "The Detective Is Already Dead", "Tanmoshi")
+        rule = MODULE.Rule("existing_library_title_season", "anime_episode",
+                           MODULE.ANIME_STAGING, ", ".join(aliases), aliases, 2, 13)
+        with patch.object(MODULE, "rule_for", return_value=rule), patch.object(
+            MODULE, "destination_for"
+        ) as destination, patch.object(MODULE, "planner_keeper_pass", return_value=None):
+            assert MODULE.qbt_episode_duplicate_losers(pairs) == {larger.name.lower(): None}
+            destination.assert_not_called()
+
+
 def test_ace_finale_cross_group() -> None:
     from tempfile import TemporaryDirectory
     from unittest.mock import patch
@@ -3018,6 +3035,7 @@ def main() -> None:
     test_duplicate_plan_never_starts_decode()
     test_grouped_elf_uses_verified_library_instead_of_intermediate_asw()
     test_ace_finale_cross_group()
+    test_tantei_alias_duplicate_skips_destination_scan()
     test_dandivine_batch_uses_existing_title()
     test_zombie_batch_alias_uses_existing_staging_season()
     test_dark_summoner_episode_routes_to_existing_season_not_omake_folder()
