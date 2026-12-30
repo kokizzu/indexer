@@ -4379,6 +4379,10 @@ def destination_for(
     exclude_source_folder: bool = False, pending_saves=(),
 ) -> tuple[Path, Path, Path | None, set[int], list[Path]]:
     """Return destination, old primary directory, prior episodes, and merge sources."""
+    if (rule.kind in {"anime_episode", "anime_batch"} and rule.season == 1
+            and rule.total is None and "Kyoto Teramachi Sanjou no Holmes" in rule.aliases):
+        # TV Tokyo's 2018-09-24 finale is episode 12. Coverage is checked below.
+        rule = replace(rule, total=12)
     if rule.kind in {
         "anime_movie_existing", "western_movie_existing", "eastern_movie_existing",
     }:

@@ -228,6 +228,9 @@ def test_title_named_batch_is_not_its_own_keeper() -> None:
         row, = MODULE.build_plan(Client(), infos_override=[info], managed_paths_by_hash_override={},
                                  source_by_hash_override={digest: content / names[0]}, library_index_ready=True)
         assert row["action"] == "move_remove_qbt", (row["action"], row["reason"])
+        assert Path(row["destination_dir"]) == MODULE.ANIME_FINAL / (
+            "Holmes of Kyoto, Kyoto Teramachi Sanjou no Holmes S01 [12Ew0]"
+        ), row["destination_dir"]
         assert not row["rename_from"] and not row["merge_sources"]
         assert {Path(m["flat_destination"]).name for m in json.loads(row["batch_members"])} == {
             *names, "folder.jpg",
