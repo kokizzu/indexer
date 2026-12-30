@@ -39,6 +39,24 @@ class InventoryTest(unittest.TestCase):
         row = inspect_season(lone, members, queued, [lone, de], [], 0)
         self.assertEqual((row["queued"], row["missing"]), ([6], []))
 
+    def test_savanaclaw_release_window(self):
+        from datetime import datetime
+        scope = Path("/staging/Disney Twisted-Wonderland The Animation S02 [2of_w0]")
+        files = [scope / f"Disney.Twisted-Wonderland.The.Animation.S02E{ep:02}.1080p.DSNP.mkv"
+                 for ep in (1, 2)]
+        for date, released in (("2026-12-31", 2), ("2027-01-06", 2), ("2027-01-07", 3),
+                               ("2027-02-10", 7), ("2027-02-11", 8)):
+            now = datetime.fromisoformat(date + "T00:00:00+00:00").timestamp()
+            row = inspect_season(scope, files, [], [scope], [], now)
+            self.assertEqual(row["known"], 8)
+            self.assertEqual(row.get("release_review", []), list(range(released + 1, 9)))
+            self.assertEqual(row["missing"], list(range(3, released + 1)))
+            with patch("review_indexed_scope.time.time", return_value=now):
+                calls = []
+                episodes(scope.name, files, lambda: [],
+                         on_gaps=lambda *a, **kw: calls.append((a[-1], kw.get("excluded", set()))))
+                self.assertEqual(calls, [(set(row["missing"]), set(row.get("release_review", [])))])
+
     def test_wentworth_spinoff_release_window_and_alias_ownership(self):
         import sort_finished_qbt_current as sorter
         root = sorter.ws_root_for(None)

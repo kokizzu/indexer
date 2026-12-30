@@ -59,8 +59,16 @@ AIRED_THROUGH = {(title, 8): 13 for title in OTHER_WAY_TITLES}
 # https://thetvdb.com/series/the-1-club-au/seasons/official/4
 AIRED_EPISODES = {("the1percentclubau", 4): {1, 3, 4}}
 
+# https://anihk.com/en/news/twisted-wonderland-savanaclaw-eight-episode-calendar
+SAVANACLAW_TITLE = "disneytwistedwonderlandtheanimation"
+SAVANACLAW_DATES = ("2026-12-23", "2026-12-30", "2027-01-06", "2027-01-13",
+                    "2027-01-20", "2027-01-27", "2027-02-03", "2027-02-10")
+
 
 def scheduled_holds(aliases, season, now):
+    if season == 2 and SAVANACLAW_TITLE in aliases:
+        today = time.strftime("%Y-%m-%d", time.gmtime(now))
+        return {ep for ep, day in enumerate(SAVANACLAW_DATES, 1) if today <= day}
     # Only the restart is confirmed. Re-evaluate on that date rather than
     # inventing a weekly release calendar for the remainder of either show.
     if season == 1:
@@ -848,6 +856,7 @@ INSTALLMENT_ALIASES = (
 
 SEASON_TOTALS = {
     **sorter.EXACT_WESTERN_TOTALS,
+    (SAVANACLAW_TITLE, 2): len(SAVANACLAW_DATES),
     ("the1percentclub", 4): 15,  # https://www.tvmaze.com/seasons/180438/the-1-club-season-4/episodeguide
     ("presidentcurtis", 1): sorter.PRESIDENT_CURTIS_S01_TOTAL,
     ("falsememory", 1): 7,  # https://www.bilibili.com/bangumi/media/md23774118
