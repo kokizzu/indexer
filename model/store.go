@@ -236,6 +236,11 @@ func (s *Store) RefreshMoveStats(source, destination string) error {
 	return s.refreshDirectoryStats([]string{source, destination}, []string{destination})
 }
 
+// RefreshRenamedDirectory repairs stale totals without rescanning unchanged parents.
+func (s *Store) RefreshRenamedDirectory(destination string) error {
+	return s.refreshDirectoryStats(nil, []string{destination})
+}
+
 func (s *Store) refreshDirectoryStats(paths, directories []string) error {
 	ancestors := make(map[string]struct{})
 	for _, dir := range directories {

@@ -142,6 +142,7 @@ func TestDoMoveUpdatesClickHousePathsAndRootKind(t *testing.T) {
 	}
 
 	var queries []string
+	statsPath := destination
 	failInsertOnce := false
 	failDeleteOnce := false
 	failStatsOnce := false
@@ -160,7 +161,7 @@ func TestDoMoveUpdatesClickHousePathsAndRootKind(t *testing.T) {
 		}
 		if strings.HasPrefix(string(query), "SELECT ancestor,") {
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"ancestor": destination, "subtreeSize": 7, "subtreeFiles": 1, "subtreeDirs": 0,
+				"ancestor": statsPath, "subtreeSize": 7, "subtreeFiles": 1, "subtreeDirs": 0,
 			})
 			return
 		}
@@ -293,7 +294,26 @@ func TestDoMoveUpdatesClickHousePathsAndRootKind(t *testing.T) {
 	}
 	checkScope(destination)
 	renamed := filepath.Join(destinationRoot, "Show S01 2025 [12Ew0]")
+	queries = nil
+	statsPath = renamed
 	if err := dom.executeManageTask(&ManageTask{Action: "rename", SrcPath: destination, DstPath: renamed}); err != nil {
+		t.Fatal(err)
+	}
+	checkScope(renamed)
+	if len(queries) < 4 || !strings.Contains(queries[2], "ARRAY JOIN ['"+renamed+"']") ||
+		!strings.Contains(queries[3], "subtree_files = multiIf(path = '"+renamed+"', 1,") {
+		t.Fatalf("folder rename did not refresh just the renamed scope: %d requests", len(queries))
+	}
+	failStatsOnce = true
+	statsPath = destination
+	queries = nil
+	if err := dom.doRename(renamed, destination); err == nil || failStatsOnce {
+		t.Fatal("expected a failed stats refresh on rename")
+	}
+	if len(queries) != 6 || !strings.Contains(queries[5], "DELETE WHERE path = '"+destination+"'") {
+		t.Fatal("missing compensating index rename")
+	}
+	if _, err := os.Stat(filepath.Join(renamed, "Show S01E01.mkv")); err != nil {
 		t.Fatal(err)
 	}
 	checkScope(renamed)

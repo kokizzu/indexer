@@ -923,6 +923,10 @@ func (d *Domain) doRename(oldPath, newPath string) error {
 			return err
 		}
 	}
+	entry, err := os.Lstat(pinnedOldPath)
+	if err != nil {
+		return err
+	}
 	if err := os.Rename(pinnedOldPath, pinnedNewPath); err != nil {
 		return err
 	}
@@ -940,7 +944,18 @@ func (d *Domain) doRename(oldPath, newPath string) error {
 		d.invalidateMediaLibrarySnapshot()
 		return nil
 	}
-	if err := d.Store.RenameEntries(oldPath, newPath); err != nil {
+	var indexRollbackErr error
+	if err = d.Store.RenameEntries(oldPath, newPath); err == nil {
+		if filepath.Dir(oldPath) != filepath.Dir(newPath) {
+			err = d.Store.RefreshMoveStats(oldPath, newPath)
+		} else if entry.IsDir() {
+			err = d.Store.RefreshRenamedDirectory(newPath)
+		}
+		if err != nil {
+			indexRollbackErr = d.Store.RenameEntries(newPath, oldPath)
+		}
+	}
+	if err != nil {
 		rollbackOldPath := newPath
 		rollbackNewPath := oldPath
 		if destinationPin != nil {
@@ -950,7 +965,10 @@ func (d *Domain) doRename(oldPath, newPath string) error {
 			rollbackNewPath, _ = sourcePin.Resolve(oldPath)
 		}
 		if rollbackErr := os.Rename(rollbackOldPath, rollbackNewPath); rollbackErr != nil {
-			return fmt.Errorf("update index after rename: %w (rollback failed: %v)", err, rollbackErr)
+			return fmt.Errorf("update index after rename: %w (rollback failed: %v, index rollback: %v)", err, rollbackErr, indexRollbackErr)
+		}
+		if indexRollbackErr != nil {
+			return fmt.Errorf("update index after rename: %w (filesystem rolled back; index rollback failed: %v)", err, indexRollbackErr)
 		}
 		return fmt.Errorf("update index after rename: %w", err)
 	}

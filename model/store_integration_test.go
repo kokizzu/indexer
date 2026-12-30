@@ -135,18 +135,23 @@ func TestStoreIntegrationWithClickHouse(t *testing.T) {
 		t.Fatalf("renamed directory lost its totals: %+v", moved)
 	}
 	// A staged directory can have an inode size but no prior subtree totals.
-	if err := store.Exec("ALTER TABLE entries UPDATE subtree_size = 0, subtree_files = 0 WHERE is_dir = 1 SETTINGS mutations_sync=2"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.RefreshMoveStats(entries[0].Path, renamed); err != nil {
-		t.Fatal(err)
-	}
-	refreshed, err := store.LoadEntriesUnder(renamed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(refreshed) != 3 || refreshed[0].SubtreeFiles != 2 || refreshed[0].SubtreeSize != moved[0].SubtreeSize {
-		t.Fatalf("moved directory retained stale totals: %+v", refreshed)
+	for name, refresh := range map[string]func(string) error{
+		"move":   func(dst string) error { return store.RefreshMoveStats(entries[0].Path, dst) },
+		"rename": store.RefreshRenamedDirectory,
+	} {
+		if err := store.Exec("ALTER TABLE entries UPDATE subtree_size = 0, subtree_files = 0 WHERE is_dir = 1 SETTINGS mutations_sync=2"); err != nil {
+			t.Fatal(err)
+		}
+		if err := refresh(renamed); err != nil {
+			t.Fatal(err)
+		}
+		refreshed, err := store.LoadEntriesUnder(renamed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(refreshed) != 3 || refreshed[0].SubtreeFiles != 2 || refreshed[0].SubtreeSize != moved[0].SubtreeSize {
+			t.Fatalf("%s retained stale totals: %+v", name, refreshed)
+		}
 	}
 
 	historyEntry := ManageHistoryEntry{
