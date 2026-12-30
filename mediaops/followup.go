@@ -55,7 +55,7 @@ WHERE scope=?1 OR substr(scope,1,length(?1)+1)=?1 || '/'`, src, dst)
 	return err
 }
 
-// SupersedeSubtitleReview retires only a fully enumerated old reminder after
+// SupersedeSubtitleReview retires only an inventory-backed old reminder after
 // the caller verifies the move chain and the final flat inventory. Empty token
 // previews; a matching token updates the old row, retaining its original reason.
 func (s *Store) SupersedeSubtitleReview(src, dst string, started, finished time.Time, files map[string]string, token string) (string, error) {
@@ -108,6 +108,50 @@ func mergedGapReason(src, dst, member string, files map[string]string) (string, 
 	return "Unqueued: " + strings.Join(missing, ",") + "; qB: none; stalled 7d: none; verify library aliases and total", nil
 }
 
+// Older subtitle reviews sampled just one name. Require one complete, verified
+// pre-move inventory, not a union of unrelated checks or a filename-only match.
+func verifiedArrival(tx *sql.Tx, src string, started time.Time, files map[string]string) (string, error) {
+	rows, err := tx.Query(`SELECT r.id,r.finished_at,i.source_path,i.size_bytes,i.file_modified_at,i.state
+FROM media_ops_runs r CROSS JOIN media_ops_items i ON i.run_id=r.id
+WHERE r.task='arrival-decode' AND r.status='completed' AND substr(i.source_path,1,length(?1))=?1
+ORDER BY r.id`, src+"/")
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var run string
+	var seen map[string]bool
+	for rows.Next() {
+		var id, finished, path, state string
+		var size, modified int64
+		if err := rows.Scan(&id, &finished, &path, &size, &modified, &state); err != nil {
+			return "", err
+		}
+		if id != run {
+			if len(seen) == len(files) {
+				return run, nil
+			}
+			run, seen = id, make(map[string]bool)
+		}
+		name := filepath.Base(path)
+		end, err := time.Parse(timeLayout, finished)
+		if seen == nil || err != nil || !end.Before(started) || state != "verified" ||
+			size <= 0 || modified <= 0 || path != filepath.Join(src, name) || seen[name] ||
+			!strings.HasPrefix(files[name], fmt.Sprintf("%d:%d:", size, modified)) {
+			seen = nil
+			continue
+		}
+		seen[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if len(seen) != len(files) {
+		return "", errors.New("no matching complete pre-move arrival verification")
+	}
+	return run, nil
+}
+
 func (s *Store) supersedeReview(src, dst string, started, finished time.Time, files map[string]string, token string, merge *SubtitleMerge, lane string) (string, error) {
 	if merge != nil && (merge.Bytes <= 0 || !strings.HasPrefix(files[merge.Member], fmt.Sprintf("%d:", merge.Bytes)) ||
 		merge.Finished.Before(merge.Started) || finished.Before(merge.Finished)) {
@@ -126,7 +170,7 @@ func (s *Store) supersedeReview(src, dst string, started, finished time.Time, fi
 		Generation             int
 	}
 	rows := []snapshot{{Scope: src}, {Scope: dst}}
-	var gap string
+	var gap, arrival string
 	if lane == "episode-coverage" {
 		if merge == nil {
 			return "", errors.New("missing merge")
@@ -171,8 +215,16 @@ WHERE scope=? AND lane=? AND state=?`, r.Scope, lane, state).Scan(&r.Reason, &r.
 		if merge != nil && i == 0 && (total != 1 || sample != merge.Member) {
 			return "", errors.New("old subtitle reminder does not name the merged member")
 		}
-		if (i == 0 && (missing != total || total > 3)) || len(names) != min(3, missing) {
+		if i == 0 && merge == nil && total == len(files) && missing > 3 && (len(names) == 1 || len(names) == 3) {
+			arrival, err = verifiedArrival(tx, src, started, files)
+			if err != nil {
+				return "", err
+			}
+		} else if (i == 0 && (missing != total || total > 3)) || len(names) != min(3, missing) {
 			return "", errors.New("incomplete subtitle review member list")
+		}
+		if i == 1 && arrival != "" && r.Reason != rows[0].Reason && !strings.HasPrefix(r.Reason, rows[0].Reason+", ") {
+			return "", errors.New("successor subtitle sample or count differs")
 		}
 		seen := map[string]bool{}
 		for _, name := range names {
@@ -183,6 +235,9 @@ WHERE scope=? AND lane=? AND state=?`, r.Scope, lane, state).Scan(&r.Reason, &r.
 		}
 	}
 	evidence := []any{rows, files, started, finished}
+	if arrival != "" {
+		evidence = append(evidence, arrival)
+	}
 	if merge != nil {
 		evidence = append(evidence, merge)
 	}

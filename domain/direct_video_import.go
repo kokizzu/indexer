@@ -183,7 +183,7 @@ func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 			members := make(map[string]string)
 			for _, row := range files {
 				if row.IsDir == 0 {
-					members[filepath.Base(row.Path)] = fmt.Sprintf("%d:%s", row.Size, row.Fingerprint)
+					members[filepath.Base(row.Path)] = fmt.Sprintf("%d:%d:%s", row.Size, row.ModifiedAt.UnixMilli(), row.Fingerprint)
 				}
 			}
 			if coverage && merge != nil {

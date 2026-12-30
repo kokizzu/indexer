@@ -1135,6 +1135,55 @@ func TestMergedSubtitleReviewRequiresExactMember(t *testing.T) {
 	}
 }
 
+func TestSupersedeSubtitleReviewTruncatedSample(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	before := start.Add(-time.Minute).Format(timeLayout)
+	after := start.Add(time.Minute).Format(timeLayout)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := s.db.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const prefix = "Check hardsubs, sidecars or dialogue (4/5): "
+	exec(`INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES
+('/old','english-subtitles','review',?,?),('/new','english-subtitles','review',?,?)`,
+		prefix+"A.mkv", before, prefix+"A.mkv, B.mkv, C.mkv", after)
+	exec(`INSERT INTO media_ops_runs(id,task,status,started_at,updated_at,finished_at)
+VALUES ('run','arrival-decode','completed',?,?,?)`, before, before, before)
+	files := map[string]string{}
+	for _, name := range []string{"A.mkv", "B.mkv", "C.mkv", "D.mkv", "E.mkv"} {
+		files[name] = "100:1234:fp"
+		exec(`INSERT INTO media_ops_items(run_id,item_id,title,state,source_path,size_bytes,file_modified_at,created_at,updated_at)
+VALUES ('run',?,?,'verified',?,100,1234,?,?)`, name, name, "/old/"+name, before, before)
+	}
+	check := func(token string) (string, error) {
+		return s.SupersedeSubtitleReview("/old", "/new", start, start, files, token)
+	}
+	token, err := check("")
+	if err != nil || token == "" {
+		t.Fatal(err)
+	}
+	files["E.mkv"] = "100:1235:fp"
+	if _, err := check(""); err == nil {
+		t.Fatal("changed unsampled file")
+	}
+	files["E.mkv"] = "100:1234:fp"
+	exec("UPDATE media_ops_items SET state='failed' WHERE title='D.mkv'")
+	if _, err := check(token); err == nil {
+		t.Fatal("lost verification between preview and apply")
+	}
+	exec("UPDATE media_ops_items SET state='verified'")
+	if _, err := check(token); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSupersedeSubtitleReview(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "progress.sqlite"))
 	if err != nil {
