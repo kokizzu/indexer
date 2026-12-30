@@ -99,6 +99,10 @@ def season_identity(title, season):
         aliases.update(LOCKDOWN_TITLES)
     totals = set()
     ranges = []
+    # https://en.wikipedia.org/wiki/Suzakinishi_the_Animation
+    # https://www.crunchyroll.com/watch/GY1903Q2R/exciting-surprise
+    if season == 1 and aliases & {"suzakinishitheanimation", "wagamamahighspec"}:
+        totals.add(12)
     # https://www.iq.com/album/paw-palaces-2025-eyx28fpns9
     palace_titles = {"zijinyumiaofang", "pawspalaces", "pawandpalaces", "pawpalaces"}
     if season == 1 and aliases & palace_titles:
@@ -248,6 +252,8 @@ def member_number(stem, season, aliases, ranges):
     if season == 1 and "welshshedar" in aliases:
         if stem in sorter.WELSH_SHEDAR_PAYLOADS:
             return sorter.WELSH_SHEDAR_PAYLOADS[stem]
+    if stem.startswith("[DeadFish] "):
+        stem = re.sub(r"(?<=\[720p\])\[AAC\]$", "", stem)
     stem = re.sub(r"^\[[^]]+\]\s*", "", stem)
     # A collision suffix identifies a copy, not an additional episode.
     stem = re.sub(r"(?i)(?<=\])\.dup-[0-9a-f]{12}$", "", stem)
@@ -1388,7 +1394,9 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage"):
             eligible = state == "review" and reason.startswith("Unqueued: ")
             if ambiguous:
                 # A newly discovered peer is still a hold, not proof of episode coverage.
-                eligible = state == "review" and reason.startswith("Possible season overlap (")
+                deadfish = old.startswith("Ambiguous title or numbering: [DeadFish] ")
+                eligible = state == "review" and (reason.startswith("Possible season overlap (")
+                                                  or (deadfish and reason.startswith("Unqueued: ")))
                 if state == "completed" and reason.startswith(KNOWN_COVERAGE) and reason.endswith(" (reviewed batch)"):
                     eligible = True
             elif recovery:

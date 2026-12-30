@@ -146,6 +146,18 @@ class FollowUpTest(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT reason FROM media_ops_followups WHERE lane='episode-coverage'")
                                  .fetchone(), (review.NESTED_REVIEW,))
 
+    def test_deadfish_audio_tag_does_not_hide_versioned_episodes(self):
+        for name in ("Suzakinishi The Animation", "Wagamama High Spec"):
+            files = [Path(f"[DeadFish] {name} - {ep} [720p][AAC].mp4")
+                     for ep in ("01v3", "02v2", "03", "04")]
+            files.append(Path(f"[HorribleSubs] {name} - 01 [480p].mkv"))
+            state, reason = review.episodes(name + " S01 [4of12Ew0]", files, queue_reader=lambda: [])
+            self.assertEqual(state, "review")
+            self.assertTrue(reason.startswith("Unqueued: 5,6,7,8,9,10,11,12; qB: none;"), reason)
+            for stem in (name + " - 01 - Special", name + " - 01-03", "Unrelated - 01"):
+                self.assertIsNone(review.member_number("[DeadFish] " + stem + " [720p][AAC]",
+                                                       1, {review.norm(name)}, []))
+
     def test_paw_palaces_counts_distinct_episodes_across_releases(self):
         title = "Zi Jin Yu Miao Fang, Paws & Palaces, Paw and Palaces S01 2025 [16Ew0]=check"
         files = [Path(f"[SubsPlease] Paw and Palaces - {n:02} (480p) [BF90BC2B].mkv")
