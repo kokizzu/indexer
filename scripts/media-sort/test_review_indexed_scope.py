@@ -367,6 +367,14 @@ class FollowUpTest(unittest.TestCase):
         self.assertEqual(check(range(1, 14)), [])
         self.assertEqual(check([*range(1, 13), 15]), [])
 
+    def test_high_korea_native_owner(self):
+        aliases, ranges, totals = review.season_identity("High Korea Under the Influence", 1)
+        native = "High.Korea.약한.사람들.S01E02.1080p.mkv"
+        self.assertEqual(review.queue_coverage([{"name": native}], 1, aliases, ranges, {2}, 0)["queued"], {2})
+        self.assertEqual(totals, {7})
+        self.assertIn("highkoreaundertheinfluence", review.season_identity("High Korea: 약한 사람들", 1)[0])
+        self.assertNotIn("highkoreaundertheinfluence", review.season_identity("High Korea: 다른 사람들", 1)[0])
+
     def test_final_table_dated_korean_release(self):
         stem = "파이널 테이블.E03.261031.720p-NEXT"
         aliases, ranges, _ = review.season_identity("Final Table", 1)

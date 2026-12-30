@@ -1796,6 +1796,11 @@ def test_high_korea_eastern_staging():
     rule = MODULE.rule_for(None, {"name": name}, source)
     assert (rule.root, rule.season, rule.episode, rule.total) == (MODULE.EASTERN_STAGING, 1, 4, 7)
     assert "highkoreayakhansaramdeul" in MODULE.library_title_hints([{"name": name}])
+    native = "High Korea: 약한 사람들 S01E04 1080p"
+    assert MODULE.rule_for(None, {"name": native}, source) == rule
+    assert "highkoreaundertheinfluence" in MODULE.library_title_hints([{"name": native}])
+    other = native.replace("약한 사람들", "다른 사람들")
+    assert "highkoreaundertheinfluence" not in MODULE.library_title_hints([{"name": other}])
 
 
 def test_husband_2026_eastern_routing_avoids_parallel_season():

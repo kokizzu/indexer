@@ -646,6 +646,8 @@ VERIFIED_FIRST_SEASONS = {
 INSTALLMENT_ALIASES = (
     *((season, 6, sorter.MAXTON_KEYS) for season in (2, 3)),
     (1, 6, sorter.BEYOND_BARS_KEYS),
+    # https://www.netflix.com/title/82082996
+    (1, 7, sorter.HIGH_KOREA_UNICODE_KEYS),
     *((1, total, set(map(norm, names))) for names, total in sorter.KOREAN_DRAMAS_2026),
     # Peacock counts Aftersun E28 and the reunion E36 in S08.
     # https://www.peacocktv.com/watch-online/tv/love-island-usa/7128307173688504112

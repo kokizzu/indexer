@@ -1606,6 +1606,8 @@ HUSBAND_2026_TITLES = ("The Husband 2026", "Gyeolhonui Wanseong")
 HUSBAND_2026_KEYS = frozenset(map(norm, HUSBAND_2026_TITLES))
 HIGH_KOREA_TITLES = ("High Korea Under the Influence", "High Korea Yakhan Saramdeul")
 HIGH_KOREA_KEYS = frozenset(map(norm, HIGH_KOREA_TITLES))
+# Keep Hangul for exact matching; norm() would collapse unrelated titles to "highkorea".
+HIGH_KOREA_UNICODE_KEYS = HIGH_KOREA_KEYS | {"highkorea약한사람들"}
 KOREAN_DRAMAS_2026 = (
     # https://www.netflix.com/title/82007623
     (("Boyfriend on Demand", "Wolgannamchin"), 10),
@@ -1614,6 +1616,10 @@ KOREAN_DRAMAS_2026 = (
 )
 KOREAN_DRAMA_BY_TITLE = {norm(title): (names, total)
                          for names, total in KOREAN_DRAMAS_2026 for title in names}
+
+
+def high_korea_title(value: str) -> bool:
+    return re.sub(r"[\W_]+", "", value.casefold()) in HIGH_KOREA_UNICODE_KEYS
 
 
 def title_keys(value: str) -> set[str]:
@@ -1628,7 +1634,7 @@ def title_keys(value: str) -> set[str]:
         keys.update(OTHER_WAY_KEYS)
     if keys & HUSBAND_2026_KEYS:
         keys.update(HUSBAND_2026_KEYS)
-    if keys & HIGH_KOREA_KEYS:
+    if keys & HIGH_KOREA_KEYS or ("약한" in value and high_korea_title(value)):
         keys.update(HIGH_KOREA_KEYS)
     for key in keys.intersection(KOREAN_DRAMA_BY_TITLE):
         keys.update(map(norm, KOREAN_DRAMA_BY_TITLE[key][0]))
@@ -2352,7 +2358,7 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
         return Rule("korean_drama_2026", "live_action_episode", EASTERN_STAGING,
                     ", ".join(names), names, parsed[0], parsed[1], year=2026, total=total)
 
-    if parsed and parsed[0] == 1 and norm(display_title(name)) in HIGH_KOREA_KEYS:
+    if parsed and parsed[0] == 1 and high_korea_title(display_title(name)):
         return Rule(
             "high_korea", "live_action_episode", EASTERN_STAGING,
             ", ".join(HIGH_KOREA_TITLES), HIGH_KOREA_TITLES,
