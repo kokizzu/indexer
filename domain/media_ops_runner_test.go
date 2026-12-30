@@ -17,6 +17,39 @@ import (
 	"indexer/model"
 )
 
+func TestIntegrityPendingFolderPromotion(t *testing.T) {
+	s, err := mediaops.Open(filepath.Join(t.TempDir(), "ops.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	run := mediaops.Run{ID: "run", Task: mediaOpsIntegrityTask, QueueName: mediaOpsIntegrityQueue}
+	src := "/disk/_ws2sort/Home Town Takeover Canada S01 2026 [-3,7-8of_w0]=check"
+	stage := "/disk/_ws2sort/Home Town Takeover Canada S01 2026 [8Ew0]"
+	final := "/disk/_ws/Home Town Takeover Canada S01 2026 [8Ew0]"
+	file := "/Home Town Takeover Canada S01E03.mkv"
+	item := mediaops.PlanItem{ID: mediaIntegrityItemID(src+file, 100, 123), SourcePath: src + file,
+		SizeBytes: 100, FileModifiedAt: 123, State: "pending"}
+	if _, ok, err := s.EnqueueRunWithItemsUnique(run, []mediaops.PlanItem{item}); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	move := func(from, to string) {
+		t.Helper()
+		row := model.FileEntry{Path: to + file, Size: 100, ModifiedAt: time.UnixMilli(123)}
+		if err := followIntegrityRename(s, from, to, []model.FileEntry{row}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	move(src, stage)
+	move(stage, "/other"+final)
+	move(stage, final+" another title")
+	move(stage, final)
+	got, err := s.ClaimIntegrityItem(run.ID, item)
+	if err != nil || got.SourcePath != final+file {
+		t.Fatalf("worker claimed %q after promotion: %v", got.SourcePath, err)
+	}
+}
+
 func TestIntegrityPendingFolderRename(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ops.sqlite")
 	s, err := mediaops.Open(path)

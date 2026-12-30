@@ -121,7 +121,7 @@ func (d *Domain) mediaOpsStore() (*mediaops.Store, error) {
 }
 
 func followIntegrityRename(store *mediaops.Store, src, dst string, rows []model.FileEntry) error {
-	if filepath.Dir(src) != filepath.Dir(dst) || src == dst {
+	if !mediaops.IntegrityFolderChange(src, dst) {
 		return nil
 	}
 	var changes []mediaops.IntegrityRename
@@ -144,7 +144,10 @@ func (d *Domain) relocateManageFollowUps(task *ManageTask) {
 		return
 	}
 	store, err := d.mediaOpsStore()
-	if err == nil && task.Action == "rename" && d.Store != nil && d.Cfg.ClickHouseURL != "" && filepath.Dir(task.SrcPath) == filepath.Dir(task.DstPath) {
+	// Both managed operations use os.Rename, so a successful promotion
+	// remains on the same filesystem and keeps its volume worker.
+	if err == nil && (task.Action == "rename" || task.Action == "move") && d.Store != nil &&
+		d.Cfg.ClickHouseURL != "" && mediaops.IntegrityFolderChange(task.SrcPath, task.DstPath) {
 		rows, lookupErr := d.Store.LoadEntriesUnder(task.DstPath)
 		if lookupErr == nil {
 			lookupErr = followIntegrityRename(store, task.SrcPath, task.DstPath, rows)

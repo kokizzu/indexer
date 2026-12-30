@@ -154,6 +154,12 @@ func TestDoMoveUpdatesClickHousePathsAndRootKind(t *testing.T) {
 			return
 		}
 		queries = append(queries, string(query))
+		if strings.HasPrefix(string(query), "SELECT path, dir,") {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"path": filepath.Join(statsPath, "Show S01E01.mkv"), "size": 7, "modifiedAt": "1970-01-01 00:00:00.123",
+			})
+			return
+		}
 		if failStatsOnce && strings.HasPrefix(string(query), "ALTER TABLE entries UPDATE subtree_size") {
 			failStatsOnce = false
 			http.Error(w, "stats failed", http.StatusInternalServerError)
@@ -218,6 +224,13 @@ func TestDoMoveUpdatesClickHousePathsAndRootKind(t *testing.T) {
 			t.Fatalf("subtitle scope = %q, want %q: %v", job.Scope, want, err)
 		}
 	}
+	oldPath := filepath.Join(source, "Show S01E01.mkv")
+	item := mediaops.PlanItem{ID: mediaIntegrityItemID(oldPath, 7, 123), SourcePath: oldPath,
+		SizeBytes: 7, FileModifiedAt: 123, State: "pending"}
+	run := mediaops.Run{ID: "verify", Task: mediaOpsIntegrityTask, QueueName: mediaOpsIntegrityQueue}
+	if _, ok, err := store.EnqueueRunWithItemsUnique(run, []mediaops.PlanItem{item}); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
 	if err := dom.executeManageTask(&ManageTask{Action: "move", SrcPath: source, DstDir: destinationRoot, DstPath: destination}); err != nil {
 		t.Fatal(err)
 	}
@@ -228,8 +241,11 @@ func TestDoMoveUpdatesClickHousePathsAndRootKind(t *testing.T) {
 	if _, err := os.Stat(source); !os.IsNotExist(err) {
 		t.Fatalf("source folder remains after move: err=%v", err)
 	}
-	if len(queries) != 4 {
-		t.Fatalf("expected path updates and directory stats refresh, got %d requests", len(queries))
+	if len(queries) != 5 || !strings.Contains(queries[4], "WHERE path = '"+destination+"'") {
+		t.Fatalf("expected scoped lookup after path and stats updates: %v", queries)
+	}
+	if got, err := store.ClaimIntegrityItem(run.ID, item); err != nil || got.SourcePath != filepath.Join(destination, "Show S01E01.mkv") {
+		t.Fatalf("worker claimed %q after managed move: %v", got.SourcePath, err)
 	}
 	for _, path := range []string{sourceRoot, destinationRoot, destination} {
 		if !strings.Contains(queries[2], "'"+path+"'") {

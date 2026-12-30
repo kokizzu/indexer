@@ -92,6 +92,19 @@ type IntegrityRename struct {
 	Before, After PlanItem
 }
 
+// IntegrityFolderChange limits path updates to sibling renames and promotions
+// of an unchanged title between sibling library roots. The caller must have
+// completed the filesystem rename; this is not a mount or ownership check.
+func IntegrityFolderChange(src, dst string) bool {
+	if src == dst || !filepath.IsAbs(src) || !filepath.IsAbs(dst) ||
+		filepath.Clean(src) != src || filepath.Clean(dst) != dst {
+		return false
+	}
+	from, to := filepath.Dir(src), filepath.Dir(dst)
+	return from == to || (filepath.Base(src) == filepath.Base(dst) &&
+		filepath.Dir(from) == filepath.Dir(to) && filepath.Dir(from) != "/")
+}
+
 func (s *Store) FollowIntegrityRenames(changes []IntegrityRename) error {
 	if len(changes) == 0 {
 		return nil
@@ -106,7 +119,7 @@ func (s *Store) FollowIntegrityRenames(changes []IntegrityRename) error {
 		if old.ID == "" || next.ID == "" || old.SizeBytes <= 0 || old.FileModifiedAt <= 0 ||
 			old.SizeBytes != next.SizeBytes || old.FileModifiedAt != next.FileModifiedAt ||
 			filepath.Base(old.SourcePath) != filepath.Base(next.SourcePath) ||
-			filepath.Dir(filepath.Dir(old.SourcePath)) != filepath.Dir(filepath.Dir(next.SourcePath)) {
+			!IntegrityFolderChange(filepath.Dir(old.SourcePath), filepath.Dir(next.SourcePath)) {
 			return fmt.Errorf("invalid integrity rename")
 		}
 		var run, id string
