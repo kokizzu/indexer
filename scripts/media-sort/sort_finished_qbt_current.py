@@ -1030,9 +1030,19 @@ TENSEI_ELF_LABEL = ", ".join(TENSEI_ELF_ALIASES[:2])
 TENSEI_ELF_KEYS = {norm(name) for name in (*TENSEI_ELF_ALIASES, TENSEI_ELF_LABEL)}
 
 
+NARUMI_SHORTS = (
+    "Kaijuu 8-gou - Narumi no Heijitsu", "Narumi's Week at Work",
+    "Kaiju No 8 Original Short Anime Narumis Week at Work", "Kaiju No 8 Narumis Week at Work",
+)
+NARUMI_LABEL = ", ".join(NARUMI_SHORTS[:2])
+NARUMI_KEYS = {norm(name) for name in (*NARUMI_SHORTS, NARUMI_LABEL)}
+
+
 def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     lower = title.casefold()
     normalized = norm(title)
+    if normalized in NARUMI_KEYS:
+        return NARUMI_LABEL, NARUMI_SHORTS
     if normalized in TENSEI_ELF_KEYS:
         return TENSEI_ELF_LABEL, TENSEI_ELF_ALIASES
     if normalized in {"lockdownzonelevelx", "kankinkuikilevelx",

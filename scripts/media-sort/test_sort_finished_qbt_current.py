@@ -3015,7 +3015,28 @@ def test_stale_index_filters_before_remote_metadata() -> None:
             assert {record[4] for record in records} == {str(season), str(nested)}
 
 
+def test_narumi_shorts_share_bilingual_season_not_main_series() -> None:
+    source = "Kaiju.No.8.Original.Short.Anime.Narumis.Week.at.Work.S01E01.1080p.BILI.WEB-DL.JPN.AAC2.0.H.265.MSubs-ToonsHub.mkv"
+    japanese = "Kaijuu 8-gou - Narumi no Heijitsu"
+    english = "Narumi's Week at Work"
+    label = f"{japanese}, {english}"
+    hints = MODULE.library_title_hints([{"name": source}])
+    assert MODULE.norm(japanese) in hints, hints
+    for title in (MODULE.display_title(source), japanese, english, label):
+        display, aliases = MODULE.known_anime_aliases(title)
+        assert display == label and japanese in aliases, (title, display)
+    assert MODULE.known_anime_aliases("Kaijuu 8-gou")[0] != label
+    assert MODULE.known_anime_aliases("Kaiju No. 8: Hoshina's Day Off")[0] != label
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        season = root / f"{japanese} S01 [4Ew0]"
+        season.mkdir()
+        (root / "Kaijuu 8-gou S01 [12Ew0]").mkdir()
+        assert MODULE.matching_dirs(root, aliases, 1) == [season]
+
+
 def main() -> None:
+    test_narumi_shorts_share_bilingual_season_not_main_series()
     test_stale_index_filters_before_remote_metadata()
     test_ko_beast_exact_ova()
     test_batch_owner_paths_resolved_once_per_preview()
