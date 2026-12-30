@@ -4764,6 +4764,17 @@ def main() -> None:
             assert len(final_folders) == 1
             assert final_folders[0].name == "Merry Berry Love S01 2026 [10Ew0]=check"
             assert not list(staging_root.iterdir())
+
+            gap = staging_root / "Beyond the Bar S01 2025 KOREAN [-3,5-12of12Ew0]=check"
+            gap.mkdir()
+            for ep in range(1, 13):
+                if ep != 4:
+                    (gap / f"Beyond.the.Bar.S01E{ep:02d}.mkv").write_bytes(b"episode")
+            incoming = gap / "Beyond the Bar S01E04 1080p NF WEB-DL.mkv"
+            rule = MODULE.Rule("generic_live_action_episode", "live_action_episode",
+                               staging_root, "Beyond the Bar", ("Beyond the Bar",), 1, 4)
+            target = MODULE.destination_for(rule, incoming)[0]
+            assert target == final_root / "Beyond the Bar S01 2025 KOREAN [12Ew0]=check", target
         finally:
             MODULE.EASTERN_FINAL, MODULE.EASTERN_STAGING = old_final, old_staging
 

@@ -4797,8 +4797,13 @@ def destination_for(
     year_suffix = ""
     if year is not None and not re.search(rf"(?<!\d){year}$", display):
         year_suffix = f" {year}"
+    language_suffix = ""
+    if old and rule.root == EASTERN_STAGING and rule.key == "generic_live_action_episode":
+        label = re.search(r" (KOREAN|JAPANESE|CHINESE|HINDI)(?= \[[-\d])", old.name)
+        if label:
+            language_suffix = label[0]
     marker = format_episode_marker(all_eps, watch_state=watch_state, total=total)
-    target = target_root / f"{display} S{rule.season:02d}{year_suffix} {marker}{suffix}"
+    target = target_root / f"{display} S{rule.season:02d}{year_suffix}{language_suffix} {marker}{suffix}"
     if old and not merge_sources and old != target and defer_marker(
         old, target,
         pending_saves=pending_saves,
