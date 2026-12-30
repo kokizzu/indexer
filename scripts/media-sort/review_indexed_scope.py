@@ -345,7 +345,12 @@ def member_numbers(stem, season, aliases, ranges):
 
 def stalled(item, now):
     last = int(item.get("last_activity") or 0)
-    return (item.get("state") == "stalledDL" and 0 < last <= now - 7 * 86400
+    # A magnet with no metadata never reaches stalledDL. Only flag an
+    # empty, inactive owner for review; it still owns the episode in qB.
+    waiting = (item.get("state") == "metaDL" and item.get("progress") == 0
+               and item.get("size") == 0 and item.get("content_path") == ""
+               and item.get("num_seeds") == 0 and item.get("dlspeed") == 0)
+    return ((item.get("state") == "stalledDL" or waiting) and 0 < last <= now - 7 * 86400
             and 0 < int(item.get("added_on") or 0) <= now - 7 * 86400
             and item.get("progress", 1) < 1 and not item.get("dlspeed"))
 

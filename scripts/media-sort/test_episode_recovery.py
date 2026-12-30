@@ -718,6 +718,24 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(result["index"], 2)
         self.assertIsNone(select(rows, [dict(hash="c"*40, name="Elsewhere")], 2, 3, {"exampleshow"}, []))
 
+    def test_kiff_metadata_wait_requires_full_week_and_no_activity(self):
+        name = "Kiff S02E23 Arrested Dehelenment"
+        owner = dict(name=name + " XviD-AFG", hash="a"*40, state="metaDL",
+                     added_on=1, last_activity=1, progress=0, dlspeed=0,
+                     size=0, content_path="", num_seeds=0, num_complete=0)
+        rows = [release(owner["name"], seeds=3), release(name + " 1080p", "b", seeds=4)]
+        with patch.object(recovery.time, "time", return_value=604801):
+            def choose(**changes):
+                return select(rows, [dict(owner, **changes)], 2, 23, {"kiff"}, [])
+
+            for changes in (dict(added_on=2), dict(last_activity=2), dict(last_activity=0),
+                            dict(dlspeed=1), dict(progress=.1), dict(num_seeds=1),
+                            dict(size=10), dict(content_path="/video"), dict(state="pausedDL")):
+                self.assertIsNone(choose(**changes), changes)
+            self.assertEqual(choose()["index"], 1)
+            rows[1]["nbSeeders"] = 3
+            self.assertIsNone(choose())
+
     def test_stalled_requires_distinct_better_seeded_hash(self):
         name = "Example.Show.S02E03.480p"
         queue = [dict(hash="a"*40, name=name, num_complete=2, num_seeds=0,
