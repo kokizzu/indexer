@@ -1318,6 +1318,36 @@ def test_gift_forced_default_is_not_dialogue() -> None:
         inspect.assert_not_called()
 
 
+def test_jet_lag_moving_sibling_defers_only_same_episode():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        infos = []
+        sources = {}
+        for n, (ep, resolution) in enumerate(((4, 720), (4, 1080), (5, 720))):
+            title = f"Jet Lag The Game 2022 S20E{ep:02} {resolution}p HEVC x265-MeGusta"
+            source = root / (title.replace(" ", ".") + ".mkv")
+            source.write_bytes(b"1")
+            digest = str(n) * 40
+            sources[digest] = source
+            infos.append(dict(hash=digest, name=title, state="moving" if not n else "queuedUP",
+                              size=1, progress=1, amount_left=0, save_path=str(root), content_path=str(source)))
+        with patch.object(MODULE, "rule_for", return_value=None), patch.object(
+                MODULE, "qbt_video_entries", return_value=[{}]), redirect_stdout(io.StringIO()):
+            rows = MODULE.build_plan(object(), infos, {}, sources, library_index_ready=True)
+            def selected():
+                row, = MODULE.build_plan(object(), infos, {}, sources, library_index_ready=True,
+                                         plan_hashes=infos[1]["hash"])
+                return row
+
+            assert "moving" in selected()["reason"]
+            infos[0]["state"] = "stalledUP"
+            assert "moving" not in selected()["reason"]
+        assert len(rows) == 3
+        for row in rows:
+            assert ("moving" in row["reason"]) == ("S20E04" in row["qbt_name"]), row
+            assert row["status"] == "review"
+
+
 def test_grouped_elf_uses_verified_library_instead_of_intermediate_asw():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3141,6 +3171,7 @@ def main() -> None:
     test_wonder_egg_special_is_not_an_extra_regular_episode()
     test_gift_season_year_not_repeated()
     test_duplicate_plan_never_starts_decode()
+    test_jet_lag_moving_sibling_defers_only_same_episode()
     test_grouped_elf_uses_verified_library_instead_of_intermediate_asw()
     test_ace_finale_cross_group()
     test_tantei_alias_duplicate_skips_destination_scan()

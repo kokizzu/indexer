@@ -5190,6 +5190,14 @@ def verified_library_duplicate(rule: Rule, source: Path, managed: list[Path], pe
     return None
 
 
+def moving_episode_key(info: dict[str, Any]) -> tuple[str, int, int] | None:
+    name = str(info.get("name") or "")
+    match = re.search(r"(?i)\bs(\d{1,3})e(\d{1,4})(?!\d)", name)
+    if match and (title := norm(name[:match.start()])):
+        return title, int(match[1]), int(match[2])
+    return None
+
+
 def build_plan(
     client: QbtClient,
     infos_override: Iterable[dict[str, Any]] | None = None,
@@ -5224,6 +5232,10 @@ def build_plan(
         complete_infos = [info for info in complete_infos if str(info.get("hash")).lower() in requested]
         if sorted(str(info["hash"]).lower() for info in complete_infos) != sorted(requested):
             raise ValueError("Selected torrents missing, ambiguous or incomplete")
+    # qB reports 100% while relocating a finished payload from temporary
+    # storage. Don't promote its larger sibling before both paths settle.
+    moving = [info for info in infos if info.get("state") == "moving"]
+    moving_keys = {key for info in moving if (key := moving_episode_key(info))}
     holds = review_holds()
     if holds:
         # Leave infos intact: the held torrent still owns its paths.
@@ -5236,6 +5248,20 @@ def build_plan(
             row = row_base(info, None)
             row.update(reason="review required: " + holds[key], source_size=str(info.get("size") or 0))
             rows.append(row)
+        complete_infos = available
+        if not complete_infos:
+            return rows
+    if moving:
+        available = []
+        for info in complete_infos:
+            if (not is_hnime_scope(info) and (
+                    info.get("state") == "moving" or moving_episode_key(info) in moving_keys)):
+                row = row_base(info, None)
+                row.update(reason="qB still moving this payload or episode sibling; retry after relocation",
+                           source_size=str(info.get("size") or 0))
+                rows.append(row)
+            else:
+                available.append(info)
         complete_infos = available
         if not complete_infos:
             return rows
