@@ -16,12 +16,19 @@ from urllib.parse import quote
 UNRESOLVED_STATES = ("pending", "running", "held", "failed")
 
 
-def report(database_path: Path, run: str = "", titles: str = "", state: str = "") -> dict[str, object]:
+def report(database_path: Path, run: str = "", titles: str = "", state: str = "",
+           *, priorities: bool = False) -> dict[str, object]:
     decode_scope = ("i.run_id=? AND (r.queue_name='integrity-check' OR "
                     "(r.task='arrival-decode' AND r.queue_name GLOB 'arrival-check-*'))")
     condition = "i.state IN (?, ?, ?, ?)"
     params = UNRESOLVED_STATES
-    if state:
+    if priorities:
+        if not run.strip() or state or titles:
+            raise ValueError("priority snapshot requires only the integrity run")
+        condition = """i.run_id=? AND r.queue_name='integrity-check' AND r.task='full-video-decode'
+            AND i.item_id IN (SELECT item_id FROM media_ops_integrity_priority WHERE run_id=?)"""
+        params = (run, run)
+    elif state:
         if not run.strip() or titles or state not in UNRESOLVED_STATES:
             raise ValueError("provide one unresolved state and an integrity run without title fragments")
         condition = decode_scope + " AND i.state=?"
@@ -54,7 +61,7 @@ def report(database_path: Path, run: str = "", titles: str = "", state: str = ""
                          WHEN 'held' THEN 3
                          ELSE 4
                      END,
-                     r.updated_at DESC, i.run_id, i.item_id
+                     r.updated_at DESC, i.run_id, {"i.size_bytes," if priorities else ""} i.item_id
             {"LIMIT 2001" if run else ""}
         """, params).fetchall()
         if run and len(rows) > 2000:
@@ -260,6 +267,9 @@ def main(argv: list[str]) -> int:
         if filename is not None and (run or titles or state):
             raise ValueError("filename history cannot be combined with integrity filters")
         receipts = os.getenv("MEDIA_REVIEW_RECEIPTS")
+        priorities = os.getenv("MEDIA_REVIEW_PRIORITIES") == "1"
+        if priorities and (filename is not None or os.getenv("MEDIA_REVIEW_MOVES") == "1" or receipts is not None):
+            raise ValueError("priority snapshot requires only the integrity run")
         if os.getenv("MEDIA_REVIEW_MOVES") == "1":
             if filename is not None or titles or state or receipts is not None:
                 raise ValueError("move candidates require only the integrity run")
@@ -267,7 +277,8 @@ def main(argv: list[str]) -> int:
             return 0
         if receipts is not None and state != "failed" and not titles.strip():
             raise ValueError("receipt hints require MEDIA_REVIEW_STATE=failed or scoped titles")
-        data = history(Path(argv[0]), filename) if filename is not None else report(Path(argv[0]), run, titles, state)
+        data = history(Path(argv[0]), filename) if filename is not None else report(
+            Path(argv[0]), run, titles, state, priorities=priorities)
         if receipts is not None:
             annotate_receipts(Path(receipts), data["items"], pending=bool(titles),
                               by_size=os.getenv("MEDIA_REVIEW_LEGACY_SIZES") == "1")

@@ -23,6 +23,29 @@ def digest(path: Path) -> str:
 
 
 class UnresolvedMediaOpsReportTests(unittest.TestCase):
+    def test_priority_snapshot_tracks_dispatch_without_writes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "progress.sqlite"
+            self.make_database(path)
+            with sqlite3.connect(path) as db:
+                db.executescript("""
+                    UPDATE media_ops_runs SET queue_name='integrity-check', task='full-video-decode'
+                        WHERE id='live-run';
+                    CREATE TABLE media_ops_integrity_priority(run_id,item_id,PRIMARY KEY(run_id,item_id));
+                    INSERT INTO media_ops_integrity_priority VALUES ('live-run','pending-1'),('other','running-1');
+                """)
+            env = dict(os.environ, MEDIA_REVIEW_INTEGRITY_RUN="live-run", MEDIA_REVIEW_PRIORITIES="1")
+            for state in ("pending", "running", "verified"):
+                with sqlite3.connect(path) as db:
+                    db.execute("UPDATE media_ops_items SET state=? WHERE item_id='pending-1'", (state,))
+                before = digest(path)
+                result = subprocess.run([sys.executable, str(SCRIPT), str(path)], env=env,
+                                        check=True, capture_output=True, text=True)
+                self.assertEqual(before, digest(path))
+                data = json.loads(result.stdout)
+                self.assertEqual(data["counts"]["by_state"], {state: 1})
+                self.assertEqual(data["items"][0]["item_id"], "pending-1")
+
     def test_pending_move_candidates_match_only_direct_parent(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "progress.sqlite"
