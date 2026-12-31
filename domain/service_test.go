@@ -144,6 +144,8 @@ func TestValidateSortedMoveAcceptsCompletedAndStagingMarkers(t *testing.T) {
 		"Ichigo Aika, Strawberry Elegy S01 2026 [12Ew0]=unc",
 		"Mr. Example S02 [12EwX]=cen",
 		"Show Name S01 [12Ew0]=unc.mkv",
+		"Blade Runner Black Out 2022 Movie 2017 [w0]",
+		"Mr. Example 2020 [wX]=cen.mkv",
 	} {
 		if err := dom.ValidateSortedMove(filepath.Join(root, name), sorted); err != nil {
 			t.Errorf("unexpected error for sorted marker %q: %v", name, err)
@@ -152,6 +154,9 @@ func TestValidateSortedMoveAcceptsCompletedAndStagingMarkers(t *testing.T) {
 	for _, name := range []string{
 		"Show Name S01", "Show Name S01=unc", "Show Name S01 [12Ew0]=unc=cen",
 		"Show Name S01 [12Ew0]=unknown", "Show Name S01 [12Ew0]=check",
+		"Show Name S01 [w0]", "Movie 2017 [w0]=check", "Movie 2017 [1080pw0]",
+		"Movie 2017 [w]", "Movie 2017 [w0]=unc=cen",
+		"Show S01 2020 [w0]", "Show S01E01 2020 [w0]",
 	} {
 		if err := dom.ValidateSortedMove(filepath.Join(root, name), sorted); err == nil {
 			t.Errorf("expected validation error for %q", name)
