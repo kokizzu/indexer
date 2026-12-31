@@ -1712,7 +1712,14 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage", stories
             elif old.startswith("Unqueued: ") and state == "completed":
                 eligible = reason.startswith(KNOWN_COVERAGE)
             if lane == "english-subtitles":
-                eligible = state == "completed" or (state == "review" and sample.match(reason) is not None)
+                remaining = sample.match(reason)
+                eligible = state == "completed" or (state == "review" and remaining is not None)
+                # Metadata alone cannot disprove previously reviewed dialogue.
+                # Show the discrepancy without authorizing a stale overwrite.
+                if (sample_review and remaining and not reviewed_tracks
+                        and remaining["total"] == sample_review["total"]
+                        and int(remaining["missing"]) > int(sample_review["missing"])):
+                    eligible = False
             elif old in (NESTED_REVIEW, UNKNOWN_TOTAL):
                 eligible = state == "completed" and reason.startswith(KNOWN_COVERAGE)
                 if old == UNKNOWN_TOTAL and state == "review" and reason.startswith("Unqueued: "):

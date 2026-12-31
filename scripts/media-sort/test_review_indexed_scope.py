@@ -292,6 +292,12 @@ class FollowUpTest(unittest.TestCase):
                 applied = review.refresh_gap(db, scope, plan["token"], lane=lane, reviewed_tracks=choices)
                 self.assertTrue(applied["applied"])
                 self.assertEqual(applied["state"], "review")
+                refresh = review.refresh_gap(db, scope, lane=lane)
+                self.assertEqual(refresh["previous"], plan["reason"])
+                self.assertEqual(refresh["outcome"], "held")
+                self.assertNotIn("token", refresh)
+                with self.assertRaisesRegex(ValueError, "No changed"):
+                    review.refresh_gap(db, scope, plan["token"], lane=lane)
                 with self.assertRaises(ValueError):
                     review.refresh_gap(db, scope, plan["token"], lane=lane, reviewed_tracks=choices)
 
