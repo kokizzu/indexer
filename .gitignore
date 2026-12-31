@@ -3,7 +3,6 @@ _tmp/media-ops-build-cache/
 backup/
 .env.override
 /docker-compose.override.yml
-/backup-sqlite.local.json
 indexer
 tmp/
 .idea
