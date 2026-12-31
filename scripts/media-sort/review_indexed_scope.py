@@ -1629,7 +1629,7 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage", stories
         if not row:
             raise ValueError("No eligible gap review")
         generation, old = row
-        sample = re.compile(r"Check hardsubs, sidecars or dialogue \(\d+/(\d+)\): ")
+        sample = re.compile(r"Check hardsubs, sidecars or dialogue \((?P<missing>\d+)/(?P<total>\d+)\): ")
         sample_review = lane == "english-subtitles" and sample.match(old)
         if reviewed_tracks is not None and not (sample_review and isinstance(reviewed_tracks, dict) and reviewed_tracks):
             raise ValueError("Expected a nonempty track map for an existing subtitle review")
@@ -1656,14 +1656,20 @@ def refresh_gap(database, scope, token=None, *, lane="episode-coverage", stories
                     return dict(scope=str(scope), state="review", reason=old, outcome="held")
                 state, reason = review(scope, lane, duplicate_peer=peer)
             elif sample_review:
-                state, reason = review(scope, lane, minimum_videos=int(sample_review[1]),
+                state, reason = review(scope, lane, minimum_videos=int(sample_review["total"]),
                                        reviewed_tracks=reviewed_tracks)
             else:
                 state, reason = review(scope, lane)
             plan = dict(scope=str(scope), generation=generation, previous=old, reason=reason, state=state)
             if reviewed_tracks:
                 if state != "completed":
-                    raise ValueError("Review all unresolved tracks before applying")
+                    # Keep the remaining files in review. A changed inventory or
+                    # unrelated tag change cannot stand in for reviewed dialogue.
+                    remaining = sample.match(reason)
+                    if (state != "review" or not remaining or remaining["total"] != sample_review["total"]
+                            or int(remaining["missing"]) < 1
+                            or int(remaining["missing"]) + len(reviewed_tracks) != int(sample_review["missing"])):
+                        raise ValueError("Partial dialogue review does not account for the change")
                 plan["manifest"] = hashlib.sha256(json.dumps(reviewed_tracks, sort_keys=True).encode()).hexdigest()
             if stories is not None:
                 if (lane != "episode-coverage" or not ambiguous or state != "review"

@@ -257,6 +257,44 @@ class FollowUpTest(unittest.TestCase):
                 self.assertIn("1 unlabelled", reason)
                 verify.assert_called_with(video, selection[video.name], metadata)
 
+    def test_partial_dialogue_keeps_head_girl_review_open(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
+            scope = Path(tmp).resolve() / "Head Girl S01 [6Ew0]"
+            scope.mkdir()
+            pins.return_value.__enter__.return_value.resolve.return_value = scope
+            db = scope.parent / "progress.sqlite"
+            lane = "english-subtitles"
+            names = [f"Head.Girl.S01E{i:02}.mkv" for i in range(1, 7)]
+            for name in names:
+                (scope / name).touch()
+            prefix = "Check hardsubs, sidecars or dialogue "
+            with sqlite3.connect(db) as conn:
+                conn.executescript((Path(__file__).resolve().parents[2] / "mediaops/schema.sql").read_text())
+                conn.execute("INSERT INTO media_ops_followups(scope,lane,state,reason,updated_at) VALUES "
+                             "(?,?,'review',?,'old')", (str(scope), lane,
+                             prefix + "(4/6): " + ", ".join(names[i] for i in (1, 2, 4))))
+            choices = {names[i]: [2, "a"*64] for i in (2, 4, 5)}
+            metadata = {"streams": [dict(index=2, codec_type="subtitle", tags={})]}
+
+            def tracks(original, file):
+                return ([{"forced": False, "title": "English"}] if original.name in (names[0], names[3]) else []), False
+
+            with patch.object(review, "tracks", side_effect=tracks), \
+                    patch.object(review, "probe_metadata", return_value=(metadata, False)), \
+                    patch("inspect_embedded_subtitle.reviewed_english") as verify:
+                plan = review.refresh_gap(db, scope, lane=lane, reviewed_tracks=choices)
+                self.assertEqual(verify.call_count, 3)
+                self.assertEqual(plan["state"], "review")
+                self.assertEqual(plan["reason"], prefix + "(1/6): " + names[1])
+                changed = {**choices, names[2]: [2, "b"*64]}
+                with self.assertRaisesRegex(ValueError, "changed since preview"):
+                    review.refresh_gap(db, scope, plan["token"], lane=lane, reviewed_tracks=changed)
+                applied = review.refresh_gap(db, scope, plan["token"], lane=lane, reviewed_tracks=choices)
+                self.assertTrue(applied["applied"])
+                self.assertEqual(applied["state"], "review")
+                with self.assertRaises(ValueError):
+                    review.refresh_gap(db, scope, plan["token"], lane=lane, reviewed_tracks=choices)
+
     def test_forced_dialogue_needs_exact_reviewed_track_and_fresh_preview(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(review, "PinnedPaths") as pins:
             scope = Path(tmp).resolve() / "Beyond the Bar S01 2025 KOREAN [12Ew0]=check"
