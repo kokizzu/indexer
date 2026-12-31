@@ -256,6 +256,8 @@ def check_segment_order(title, season, files, totals):
 
 
 def member_number(stem, season, aliases, ranges):
+    if season == 2 and "gakkatsu" in aliases and stem.startswith("[Silent-Raws] Gakkatsu! 2nd Season - "):
+        stem = re.sub(r" \(NHK-E 1280x720 x264 AAC\)$", "", stem)
     if season == 1 and "henkeishoujo" in aliases and stem.startswith("Transforming Girls - [Henkei Shoujo]"):
         match = re.fullmatch(
             r"Transforming Girls - \[Henkei Shoujo\] \(2017\) - S01E0([1-5]) - 00\1 - [A-Za-z]+ "
@@ -386,6 +388,15 @@ def member_number(stem, season, aliases, ranges):
 
 
 def member_numbers(stem, season, aliases, ranges):
+    if season is None and ROLLING_SHORTS in aliases:
+        pair = re.fullmatch(
+            r"\[DeadFish\] Rolling☆Girls: Chibi☆Rolling☆Girls Korokoro Gekijou - "
+            r"(\d{2}) & (\d{2}) - Specials - Batch \[BD\]\[720p\]\[AAC\]", stem)
+        if pair:
+            first, last = map(int, pair.groups())
+            if first % 2 and last == first + 1:
+                return first, last
+        return (None,)
     # ADN packages two consecutive shorts together, with or without the second E.
     if season == 1 and "yuusanchifromyuuhachi" in aliases:
         pair = re.fullmatch(r"(?i)Yuusanchi\.from\.Yuuhachi\.S01E(\d{2})-E?(\d{2})"
@@ -1010,7 +1021,9 @@ SEASON_TOTALS = {
 
 
 # Exact installment names, not season numbers inferred from trailing digits.
+ROLLING_SHORTS = norm("Rolling☆Girls: Chibi☆Rolling☆Girls Korokoro Gekijou")
 NAMED_TOTALS = {
+    ROLLING_SHORTS: 12,  # https://anilist.co/anime/102077
     # The 2020 series was retitled Gou, not a reissue of the 2006 series.
     # https://en.wikipedia.org/wiki/Higurashi_When_They_Cry
     **dict.fromkeys(HIGURASHI_GOU, 24),

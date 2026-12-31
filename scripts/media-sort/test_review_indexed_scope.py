@@ -733,6 +733,25 @@ class FollowUpTest(unittest.TestCase):
         self.assertIsNone(review.member_number(stem.replace("002", "003"), 1, aliases, []))
         self.assertIsNone(review.member_number(stem, 2, aliases, []))
 
+    def test_gakkatsu_broadcast_revisions(self):
+        for tag in ("01", "02v2", "03v3", "25"):
+            stem = f"[Silent-Raws] Gakkatsu! 2nd Season - {tag} (NHK-E 1280x720 x264 AAC)"
+            self.assertEqual(review.member_number(stem, 2, {"gakkatsu"}, []), int(tag[:2]))
+            self.assertIsNone(review.member_number(stem, 1, {"gakkatsu"}, []))
+            self.assertIsNone(review.member_number(stem, 2, {"other"}, []))
+
+    def test_rolling_specials_are_pairs_not_tv_episodes(self):
+        title = "Rolling☆Girls: Chibi☆Rolling☆Girls Korokoro Gekijou"
+        folder = title + " [10of12Ew0]"
+        def pair(first, last):
+            return Path(f"[DeadFish] {title} - {first:02} & {last:02} - Specials - Batch [BD][720p][AAC].mp4")
+
+        files = [pair(n, n + 1) for n in range(1, 10, 2)]
+        self.assertIn("Missing local episodes [11, 12]", review.episodes(folder, files)[1])
+        self.assertEqual(review.episodes(folder, files + [pair(11, 12)])[0], "completed")
+        self.assertIn("Ambiguous", review.episodes(folder, files + [pair(10, 12)])[1])
+        self.assertEqual(review.episodes("Rolling☆Girls S01 [10of12Ew0]", files)[0], "review")
+
     def test_ordinal_season_requires_matching_title_and_number(self):
         stem = "[DeadFish] Gakkatsu! 2nd Season - 01 [720p][AAC]"
         for season, aliases in ((1, {"gakkatsu"}), (2, {"another"})):
