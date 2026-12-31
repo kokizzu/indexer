@@ -256,6 +256,11 @@ def check_segment_order(title, season, files, totals):
 
 
 def member_number(stem, season, aliases, ranges):
+    if season == 1 and "henkeishoujo" in aliases and stem.startswith("Transforming Girls - [Henkei Shoujo]"):
+        match = re.fullmatch(
+            r"Transforming Girls - \[Henkei Shoujo\] \(2017\) - S01E0([1-5]) - 00\1 - [A-Za-z]+ "
+            r"\[WEBDL-1080p\]\[8bit\]\[x264\]\[AAC2\.0\]\[EN\+JA\]-S1PH3R", stem)
+        return int(match[1]) if match else None
     # JTBC broadcast date distinguishes this release from the competition series.
     # https://tv.jtbc.co.kr/trailer/pr10011969/pm10072397/vo10951014/view
     if season == 1 and "파이널테이블" in aliases and stem == "파이널 테이블.E03.261031.720p-NEXT":
@@ -341,8 +346,10 @@ def member_number(stem, season, aliases, ranges):
     if deadfish:
         stem = re.sub(r"(?<=\[720p\])\[AAC\]$", "", stem)
         # These web series label every regular episode as an ONA.
-        if season == 1 and aliases & {"doublecircle", "kaijuugirlsultrakaijuugijinkakeikaku"}:
+        if season == 1 and aliases & {"doublecircle", "kaijuugirlsultrakaijuugijinkakeikaku", "henkeishoujo"}:
             stem = re.sub(r" - ONA(?= \[720p\]$)", "", stem)
+        if season == 1 and "koitabitruetoursnanto" in aliases:
+            stem = re.sub(r" - Special(?= \[720p\]$)", "", stem)
     plain = re.fullmatch(
         r"(?i)(.+?)\s+[-–—]\s+(\d{1,4})(?:\s*v\d+)?"
         r"(?:\s*(?:\[(?:[a-f0-9]{8}|MultiSub|Multiple Subtitles?|\d{3,4}p[^]]*)\]|\(\d{3,4}p\)))*"
@@ -697,6 +704,12 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://www.justwatch.com/us/tv-show/henkei-shoujo/season-1
+    (1, 5, {"henkeishoujo", "transforminggirls"}),
+    # https://www.tvmaze.com/shows/21436/busou-chuugakusei-basket-army
+    (1, 5, {"busouchuugakusei", "basketarmy", "busouchuugakuseibasketarmy"}),
+    # https://aniphoria.com/anime/koitabi-true-tours-nanto/episodes
+    (1, 6, {"koitabitruetoursnanto", "lovejourneytruetoursnanto"}),
     # https://en.wikipedia.org/wiki/List_of_Teekyu_episodes
     *((n, 12, {"teekyuu", "teekyu", "てーきゅう"}) for n in range(1, 10)),
     *((season, 6, sorter.MAXTON_KEYS) for season in (2, 3)),

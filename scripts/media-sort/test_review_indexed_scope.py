@@ -726,6 +726,31 @@ class FollowUpTest(unittest.TestCase):
                          f"Teekyuu {season} - 13", "Takamiya Nasuno Desu!: Teekyuu Spin-off - 01"):
                 self.assertIsNone(review.member_number(stem, season, aliases, ranges), stem)
 
+    def test_transforming_girls_repeated_episode_must_agree(self):
+        stem = "Transforming Girls - [Henkei Shoujo] (2017) - S01E02 - 002 - Rin [WEBDL-1080p][8bit][x264][AAC2.0][EN+JA]-S1PH3R"
+        aliases = {"henkeishoujo"}
+        self.assertEqual(review.member_number(stem, 1, aliases, []), 2)
+        self.assertIsNone(review.member_number(stem.replace("002", "003"), 1, aliases, []))
+        self.assertIsNone(review.member_number(stem, 2, aliases, []))
+
+    def test_deadfish_short_series_gaps(self):
+        for folder, title, suffix, owned, gaps in (
+            ("Henkei Shoujo, Transforming Girls S01 2017 [1of5Ew0]",
+             "Henkei Shoujo", " - ONA", [1], {2, 3, 4, 5}),
+            ("Busou Chuugakusei, Basket Army S01 2011 [4-4of5Ew0]",
+             "Busou Chuugakusei: Basket Army", "", [4], {1, 2, 3, 5}),
+            ("Koitabi: True Tours Nanto, Love Journey: True Tours Nanto S01 2013 [2of6Ew0]",
+             "Koitabi: True Tours Nanto", " - Special", [1, 2], {3, 4, 5, 6}),
+        ):
+            with self.subTest(title=title):
+                files = [Path(f"[DeadFish] {title} - {n:02}{suffix} [720p][AAC].mp4") for n in owned]
+                offered = []
+                review.episodes(folder, files, lambda: [], on_gaps=lambda *args: offered.append(args[-1]))
+                self.assertEqual(offered, [gaps])
+                wrong = Path(f"[DeadFish] {title} - 03 - OVA [720p][AAC].mp4")
+                review.episodes(folder, files + [wrong], lambda: [],
+                                on_gaps=lambda *args: self.fail("ambiguous edition"))
+
     def test_short_season_recovery_uses_actual_ranges(self):
         for title, year, first, last, total in (
             ("Kowabon", 2015, 1, 3, 13),
