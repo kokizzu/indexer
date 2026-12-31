@@ -400,7 +400,7 @@ func directVideoPresent(rows []model.FileEntry, video model.FileEntry) (bool, er
 // a partial inventory, or import unreviewed siblings alongside the arrival.
 func firstStagingArrival(scope string, rows, scan []model.FileEntry, video model.FileEntry) bool {
 	root := filepath.Base(filepath.Dir(scope))
-	return (root == "_as-new" || root == "_ws2sort") && len(rows) == 0 &&
+	return (root == "_as-new" || root == "_ws2sort" || root == "_em") && len(rows) == 0 &&
 		len(scan) == 2 && scan[0].Path == scope && scan[0].IsDir == 1 &&
 		filepath.Dir(video.Path) == scope && scan[1].Path == video.Path &&
 		scan[1].IsDir == 0 && scan[1].Size == video.Size && scan[1].Fingerprint == video.Fingerprint

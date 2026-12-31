@@ -37,6 +37,20 @@ func TestDirectVideoFirstArrival(t *testing.T) {
 	}
 }
 
+func TestDirectVideoEasternMovieArrival(t *testing.T) {
+	scope := "/library/_em/The 8-Year Engagement (2017) [BluRay] [1080p] [YTS.AM]"
+	video := model.FileEntry{Path: scope + "/The.8-Year.Engagement.2017.1080p.BluRay.x264-[YTS.AM].mp4", Size: 2057448499, Fingerprint: "abc"}
+	scan := []model.FileEntry{{Path: scope, IsDir: 1}, video}
+	if !firstStagingArrival(scope, nil, scan, video) {
+		t.Fatal("single eastern movie arrival rejected")
+	}
+	if firstStagingArrival(scope, scan[1:], scan, video) ||
+		firstStagingArrival(scope, nil, append(scan, model.FileEntry{Path: scope + "/extra.mp4"}), video) ||
+		firstStagingArrival(scope, nil, append(scan, model.FileEntry{Path: scope + "/extras", IsDir: 1}), video) {
+		t.Fatal("partial index or unreviewed siblings accepted")
+	}
+}
+
 func TestDirectVideoWesternArrival(t *testing.T) {
 	for _, root := range []string{"_ws2sort", "_ws", "Downloads"} {
 		scope := "/library/" + root + "/Head Girl S01 [5-5of_w0]"
