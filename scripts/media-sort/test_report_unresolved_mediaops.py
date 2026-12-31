@@ -23,6 +23,49 @@ def digest(path: Path) -> str:
 
 
 class UnresolvedMediaOpsReportTests(unittest.TestCase):
+    def test_pending_move_candidates_match_only_direct_parent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "progress.sqlite"
+            self.make_database(path)
+            with sqlite3.connect(path) as db:
+                db.executescript("""
+                    UPDATE media_ops_runs SET queue_name='integrity-check' WHERE id='live-run';
+                    UPDATE media_ops_items SET source_path='/as/Series [46of_w0]/E32.mkv' WHERE run_id='live-run';
+                    INSERT INTO media_ops_runs VALUES
+                        ('external-path-1','external-path-change','index-sync','completed','1','2');
+                    CREATE TABLE media_ops_moves(run_id,item_id,source_path,destination_path,indexed,created_at);
+                    INSERT INTO media_ops_moves VALUES
+                        ('external-path-1','reconcile','/as/Series [46of_w0]','/as/Series [47of_w0]',1,'3');
+                """)
+            env = dict(os.environ, MEDIA_REVIEW_INTEGRITY_RUN="live-run", MEDIA_REVIEW_MOVES="1")
+
+            def read():
+                before = digest(path)
+                result = subprocess.run([sys.executable, str(SCRIPT), str(path)], env=env,
+                                        check=True, capture_output=True, text=True)
+                self.assertEqual(before, digest(path))
+                return json.loads(result.stdout)
+
+            result = read()
+            self.assertEqual(result["pending"], 1)
+            self.assertEqual(result["matches"][0]["item_ids"], ["pending-1"])
+            self.assertEqual(result["matches"][0]["run_id"], "external-path-1")
+            with sqlite3.connect(path) as db:
+                db.executescript("""
+                    INSERT INTO media_ops_runs VALUES
+                        ('external-path-2','external-path-change','index-sync','completed','4','5');
+                    INSERT INTO media_ops_moves VALUES
+                        ('external-path-2','reconcile','/as/Series [47of_w0]','/as/Series [48of_w0]',1,'5');
+                """)
+            self.assertEqual(read()["matches"][0]["successors"][0]["run_id"], "external-path-2")
+            with sqlite3.connect(path) as db:
+                db.execute("UPDATE media_ops_moves SET destination_path='/as/Series [46of_w0]' WHERE created_at='5'")
+            self.assertTrue(read()["matches"][0]["ambiguous"])
+            for change in ("indexed=0", "indexed=1,source_path='/as'"):
+                with sqlite3.connect(path) as db:
+                    db.execute("UPDATE media_ops_moves SET " + change)
+                self.assertEqual(read()["matches"], [])
+
     def test_scoped_arrival_failure_excludes_unrelated_jobs(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "progress.sqlite"

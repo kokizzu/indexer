@@ -178,6 +178,54 @@ def annotate_receipts(database: Path, items: list[dict], *, pending: bool, by_si
                         item["historical_decode"] = "size-only-needs-hash"
 
 
+def pending_move_candidates(database: Path, run: str) -> dict:
+    """Find possible stale parents, not proof of current file identity."""
+    with sqlite3.connect(database.resolve(strict=True).as_uri() + "?mode=ro", uri=True) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        if not db.execute("SELECT 1 FROM media_ops_runs WHERE id=? AND queue_name='integrity-check'",
+                          (run,)).fetchone():
+            raise ValueError("expected an existing integrity-check run")
+        moves = db.execute("""
+            SELECT m.run_id,m.source_path,m.destination_path,m.created_at
+            FROM media_ops_moves m JOIN media_ops_runs r ON r.id=m.run_id
+            WHERE m.indexed=1 AND m.item_id='reconcile' AND m.run_id GLOB 'external-path-*'
+              AND r.task='external-path-change' AND r.status='completed'
+            ORDER BY m.created_at,m.run_id
+        """).fetchall()
+        parents = {move["source_path"]: [] for move in moves}
+        pending = 0
+        for item, path in db.execute("SELECT item_id,source_path FROM media_ops_items WHERE run_id=? AND state='pending'",
+                                     (run,)):
+            pending += 1
+            ids = parents.get(path.rpartition("/")[0])
+            if ids is not None:
+                ids.append(item)
+    outgoing = {}
+    for move in moves:
+        outgoing.setdefault(move["source_path"], []).append(move)
+    matches = []
+    for move in moves:
+        source = move["source_path"]
+        if not parents[source]:
+            continue
+        current = move
+        seen = {source}
+        successors = []
+        ambiguous = len(outgoing[source]) != 1
+        while not ambiguous and current["destination_path"] in outgoing:
+            folder = current["destination_path"]
+            choices = outgoing[folder]
+            if folder in seen or len(choices) != 1 or choices[0]["created_at"] <= current["created_at"]:
+                ambiguous = True
+                break
+            seen.add(folder)
+            current = choices[0]
+            successors.append(dict(current))
+        matches.append(dict(move, item_ids=sorted(parents[source]), successors=successors, ambiguous=ambiguous))
+    return dict(pending=pending, matches=matches)
+
+
 def history(database_path: Path, filename: str) -> dict[str, object]:
     """Report recorded events, not inferred file disposition."""
     if not filename or filename in (".", "..") or Path(filename).name != filename:
@@ -212,6 +260,11 @@ def main(argv: list[str]) -> int:
         if filename is not None and (run or titles or state):
             raise ValueError("filename history cannot be combined with integrity filters")
         receipts = os.getenv("MEDIA_REVIEW_RECEIPTS")
+        if os.getenv("MEDIA_REVIEW_MOVES") == "1":
+            if filename is not None or titles or state or receipts is not None:
+                raise ValueError("move candidates require only the integrity run")
+            print(json.dumps(pending_move_candidates(Path(argv[0]), run), ensure_ascii=False))
+            return 0
         if receipts is not None and state != "failed" and not titles.strip():
             raise ValueError("receipt hints require MEDIA_REVIEW_STATE=failed or scoped titles")
         data = history(Path(argv[0]), filename) if filename is not None else report(Path(argv[0]), run, titles, state)

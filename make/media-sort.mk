@@ -592,6 +592,8 @@ media-western-transfer-plan media-western-transfer-copy media-western-transfer-r
 # Optional MEDIA_REVIEW_INTEGRITY_RUN and MEDIA_REVIEW_TITLES='Alias|Other title'
 # return all matching path states (including verified) for that integrity run only.
 # For one unresolved state instead of titles, use MEDIA_REVIEW_STATE=failed with the run ID.
+# MEDIA_REVIEW_MOVES=1 with only the run ID lists candidate external moves for pending files.
+# Preview each chain with media-ops-integrity-repair-plan before considering any updates.
 # Optional MEDIA_REVIEW_RECEIPTS=state/media-sort/full_decode/receipts.sqlite adds historical
 # full passes for failed or pending items and stage/exit hints for failures.
 # No media access: pass-needs-identity requires a pinned check; moved-pass-needs-hash
