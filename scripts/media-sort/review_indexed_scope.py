@@ -279,6 +279,12 @@ def member_number(stem, season, aliases, ranges):
             return int(episode[1][:2])
     deadfish = stem.startswith("[DeadFish] ")
     stem = re.sub(r"^\[[^]]+\]\s*", "", stem)
+    if season == 1 and "elswordellady" in aliases:
+        episode = re.fullmatch(
+            r"Elsword᎓? El Lady - (0[1-9]|1[0-2]) "
+            r"(?:ENG SUB \[HD\]\[720p\]\[AVC\]\[AAC\]|\[WEB 1080p(?:60)? VP9 OPUS\]\[[0-9A-F]{8}\])", stem)
+        if episode:
+            return int(episode[1])
     # A collision suffix identifies a copy, not an additional episode.
     stem = re.sub(r"(?i)(?<=\])\.dup-[0-9a-f]{12}$", "", stem)
     if season == 1 and aliases & LOCKDOWN_TITLES:
@@ -725,6 +731,8 @@ VERIFIED_FIRST_SEASONS = {
 
 COCOA_HAWAII = {"ameirococoainhawaii", "rainycocoainhawaii"}
 INSTALLMENT_ALIASES = (
+    # https://anilist.co/anime/99662
+    (1, 12, {"elswordellady", "elswordeluiyeoin"}),
     # https://anilist.co/anime/20530/
     (1, 26, {"mahoushoujotaisen", "magicawars", "magicalgirlwars", "mahoushojotaisen"}),
     # https://anilist.co/anime/99582

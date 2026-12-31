@@ -771,6 +771,8 @@ class FollowUpTest(unittest.TestCase):
 
     def test_short_series_verified_counts_offer_only_missing_episodes(self):
         cases = (
+            ("Elsword El-ui Yeoin S01 [1of12Ew1]",
+             "[Group] Elsword El Lady - 01 ENG SUB [HD][720p][AVC][AAC].mp4", 1, 12),
             ("Magica Wars S01 2014 [16-16of26Ew0]",
              "[DeadFish] Mahou Shoujo Taisen - 16v2 [720p][AAC].mp4", 16, 26),
             ("Guru Guru Puchi Anime Gekijou S01 2017 [1of24Ew0]",
@@ -788,6 +790,18 @@ class FollowUpTest(unittest.TestCase):
                 review.episodes(title, [Path(filename)], lambda: [], on_gaps=lambda *args: offered.append(args[-1]))
                 self.assertEqual(offered, [set(range(1, total + 1)) - {existing}])
         self.assertNotIn(13, review.season_identity("Glass no Kamen", 1)[2])
+
+    def test_elsword_web_pack_matches_only_main_episodes(self):
+        aliases, ranges, totals = review.season_identity("Elsword El-ui Yeoin", 1)
+        self.assertEqual(totals, {12})
+        stem = "[MemeRIP] Elsword᎓ El Lady - 12 [WEB 1080p60 VP9 OPUS][E770E070]"
+        self.assertEqual(review.member_number(stem, 1, aliases, ranges), 12)
+        self.assertEqual(review.member_number(stem.replace("12 ", "02 ").replace("p60", "p"),
+                                              1, aliases, ranges), 2)
+        for other in ("13", "NCOP"):
+            self.assertIsNone(review.member_number(stem.replace("12 ", other + " "), 1, aliases, ranges))
+        self.assertIsNone(review.member_number(stem, 2, aliases, ranges))
+        self.assertIsNone(review.member_number(stem, 1, {"other"}, ranges))
 
     def test_nasuno_short_release_name_does_not_match_teekyuu(self):
         aliases, ranges, totals = review.season_identity("Takamiya Nasuno Desu!: Teekyuu Spin-off", 1)
