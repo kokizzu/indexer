@@ -173,7 +173,36 @@ func growingCoverage(src, dst string) bool {
 	return true
 }
 
-// IndexedIntegrityMarker resolves only an indexed sibling count increase.
+// A recorded promotion may complete the marker and retire =check, but must
+// retain the series, season, edition, known total and every previous episode.
+func integrityPromotion(src, dst string) bool {
+	if !filepath.IsAbs(src) || !filepath.IsAbs(dst) || filepath.Clean(src) != src || filepath.Clean(dst) != dst {
+		return false
+	}
+	from, to := filepath.Dir(src), filepath.Dir(dst)
+	if filepath.Dir(from) != filepath.Dir(to) || filepath.Dir(from) == "/" {
+		return false
+	}
+	switch filepath.Base(from) + ":" + filepath.Base(to) {
+	case "_as-new:_as", "_ws2sort:_ws", "_es2sort:_es":
+	default:
+		return false
+	}
+	a := growingMarker.FindStringSubmatch(filepath.Base(src))
+	b := growingMarker.FindStringSubmatch(filepath.Base(dst))
+	if a == nil || b == nil || a[1] != b[1] || a[3] == "E" || b[3] != "E" ||
+		(a[5] != b[5] && !(a[5] == "=check" && b[5] == "")) {
+		return false
+	}
+	total, err := strconv.Atoi(b[2])
+	if err != nil || total < 1 || total > 99999 || strconv.Itoa(total) != b[2] ||
+		(a[4] != "" && a[4] != b[2]) {
+		return false
+	}
+	return len(markerEpisodes(a[2], total)) > 0
+}
+
+// IndexedIntegrityMarker resolves indexed count increases and season promotions.
 // The repair caller must still verify each pending file against the live index.
 func (s *Store) IndexedIntegrityMarker(run, src string) (string, time.Time, error) {
 	var dst, recorded string
@@ -190,8 +219,8 @@ func (s *Store) IndexedIntegrityMarker(run, src string) (string, time.Time, erro
 	if (scope != dst && scope != filepath.Dir(dst)) || indexed != 1 || task != "external-path-change" || status != "completed" {
 		return "", time.Time{}, fmt.Errorf("unexpected receipt: scope=%q indexed=%d task=%q status=%q", scope, indexed, task, status)
 	}
-	if !IntegrityFolderChange(src, dst) || !growingCoverage(src, dst) {
-		return "", time.Time{}, fmt.Errorf("not a growing sibling marker rename")
+	if !(IntegrityFolderChange(src, dst) && growingCoverage(src, dst)) && !integrityPromotion(src, dst) {
+		return "", time.Time{}, fmt.Errorf("not a growing sibling marker rename or season promotion")
 	}
 	when, err := time.Parse(time.RFC3339Nano, recorded)
 	return dst, when, err
@@ -221,10 +250,11 @@ func (s *Store) followIntegrityRenames(requiredRun string, changes []IntegrityRe
 	defer tx.Rollback()
 	for _, change := range changes {
 		old, next := change.Before, change.After
+		src, dst := filepath.Dir(old.SourcePath), filepath.Dir(next.SourcePath)
 		if old.ID == "" || next.ID == "" || old.SizeBytes <= 0 || old.FileModifiedAt <= 0 ||
 			old.SizeBytes != next.SizeBytes || old.FileModifiedAt != next.FileModifiedAt ||
 			filepath.Base(old.SourcePath) != filepath.Base(next.SourcePath) ||
-			!IntegrityFolderChange(filepath.Dir(old.SourcePath), filepath.Dir(next.SourcePath)) {
+			!(IntegrityFolderChange(src, dst) || (requiredRun != "" && integrityPromotion(src, dst))) {
 			return fmt.Errorf("invalid integrity rename")
 		}
 		var run, id string

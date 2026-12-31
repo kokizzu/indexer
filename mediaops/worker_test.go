@@ -84,6 +84,71 @@ func TestIndexedIntegrityMarker(t *testing.T) {
 	}
 }
 
+func TestIndexedSeasonPromotion(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const id = "external-path-promotion"
+	const src = "/library/_as-new/Ao no Hako, Blue Box S02 2026 [11of12Ew0]"
+	const dst = "/library/_as/Ao no Hako, Blue Box S02 2026 [12Ew0]"
+	run := Run{ID: id, Task: "external-path-change", QueueName: "index-sync", Status: "completed"}
+	if err := s.UpsertPlan(run, []PlanItem{{ID: "reconcile", State: "pending", SourcePath: src, DestinationPath: dst}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordMoveScoped(id, "reconcile", src, dst, dst); err != nil {
+		t.Fatal(err)
+	}
+	moves, err := s.PendingMoves(2)
+	if err != nil || len(moves) != 1 {
+		t.Fatal(moves, err)
+	}
+	if err := s.MarkMovesIndexed(moves); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		from, to string
+		ok       bool
+	}{
+		{src, dst, true},
+		{"/library/_ws2sort/Blue Lights S02 [1-1,3-6of_w0]", "/library/_ws/Blue Lights S02 [6Ew0]", true},
+		{"/library/_as-new/Show [12of_w0]=check", "/library/_as/Show [12Ew0]", true},
+		{src, "/library/_as/Ao no Hako, Blue Box S02 2026 [13Ew0]", false},
+		{src, "/library/_as/Ao no Hako, Blue Box S01 2026 [12Ew0]", false},
+		{src, dst + "=raw", false},
+		{src, dst + "=unc", false},
+		{"/library/_as-new/Show [13-13of_w0]", "/library/_as/Show [12Ew0]", false},
+		{"/library/_as-new/Show [12of_w0]", "/library/_ws/Show [12Ew0]", false},
+		{"/library/_as-new/Show [12of_w0]", "/other/_as/Show [12Ew0]", false},
+		{"/library/_as-new/Show [12of_w0]", "/library/_as/Show [1-12Ew0]", false},
+	} {
+		if _, err := s.db.Exec("UPDATE media_ops_moves SET source_path=?,destination_path=?,destination_scope=?", tc.from, tc.to, tc.to); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.IndexedIntegrityMarker(id, tc.from); (err == nil) != tc.ok {
+			t.Errorf("%s -> %s: expected %v, error %v", tc.from, tc.to, tc.ok, err)
+		}
+	}
+	scan := Run{ID: "scan", Task: "full-video-decode", QueueName: "integrity-check"}
+	old := PlanItem{ID: "before", SourcePath: src + "/E01.mkv", State: "pending", SizeBytes: 123, FileModifiedAt: 456}
+	if _, _, err := s.EnqueueRunWithItemsUnique(scan, []PlanItem{old}); err != nil {
+		t.Fatal(err)
+	}
+	next := old
+	next.ID, next.SourcePath = "after", dst+"/E01.mkv"
+	changes := []IntegrityRename{{Before: old, After: next}}
+	if err := s.FollowIntegrityRenames(changes); err == nil {
+		t.Fatal("ordinary rename accepted an unreviewed promotion")
+	}
+	if err := s.RepairIntegrityRenames(scan.ID, changes); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ClaimIntegrityItem(scan.ID, old); err != nil || got.ID != old.ID || got.SourcePath != next.SourcePath {
+		t.Fatalf("claim after repair: %+v %v", got, err)
+	}
+}
+
 func TestArrivalResumeUnclaimed(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "state.sqlite"))
 	if err != nil {
