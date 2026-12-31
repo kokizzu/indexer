@@ -743,6 +743,14 @@ class FollowUpTest(unittest.TestCase):
             self.assertIsNone(review.member_number(other + " - 03", 3, {"rainycocoainhawaii"}, []))
         self.assertIsNone(review.member_number(files[0].stem, 1, {"ameirococoainhawaii"}, []))
 
+    def test_cocoa_cr_release_tag_does_not_change_episode_identity(self):
+        stem = "[Fumei] Ame-iro Cocoa in Hawaii - 04 (CR 1080p) [5621D909]"
+        aliases = {"ameirococoainhawaii"}
+        self.assertEqual(review.member_number(stem, 3, aliases, []), 4)
+        self.assertIsNone(review.member_number(stem, 1, aliases, []))
+        for invalid in ("04-05", "13"):
+            self.assertIsNone(review.member_number(stem.replace("04 ", invalid + " "), 3, aliases, []))
+
     def test_gakkatsu_broadcast_revisions(self):
         for tag in ("01", "02v2", "03v3", "25"):
             stem = f"[Silent-Raws] Gakkatsu! 2nd Season - {tag} (NHK-E 1280x720 x264 AAC)"

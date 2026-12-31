@@ -354,7 +354,7 @@ def member_number(stem, season, aliases, ranges):
             stem = re.sub(r" - Special(?= \[720p\]$)", "", stem)
     plain = re.fullmatch(
         r"(?i)(.+?)\s+[-–—]\s+(\d{1,4})(?:\s*v\d+)?"
-        r"(?:\s*(?:\[(?:[a-f0-9]{8}|MultiSub|Multiple Subtitles?|\d{3,4}p[^]]*)\]|\(\d{3,4}p\)))*"
+        r"(?:\s*(?:\[(?:[a-f0-9]{8}|MultiSub|Multiple Subtitles?|\d{3,4}p[^]]*)\]|\((?:CR )?\d{3,4}p\)))*"
         r"(?: \[JPN\])?", stem)
     if not plain:
         return None
