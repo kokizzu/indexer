@@ -6526,6 +6526,14 @@ def build_merge_plan(
             _, losers = choose_existing_episode_keeper(members)
             duplicate_losers.update(losers)
 
+    # A previous merge may have flattened the episode but left its tagged
+    # subtitle wrapper in a sibling. Never infer a pairing from a number alone.
+    retained_stems = {
+        members[0].stem.casefold() for members in episode_members.values()
+        if len(members) == 1 and members[0].parent == primary_dir
+        and any(len(norm(alias)) >= 5 and norm(alias) in norm(members[0].stem)
+                for alias in rule.aliases)
+    }
     for source_dir in merge_sources:
         source_files = iter_library_files(source_dir)
         matching_videos = [
@@ -6548,6 +6556,16 @@ def build_merge_plan(
                     and (stem == video_stem or stem.startswith(video_stem + ".") or stem.startswith(video_stem + " "))
                     for parent, video_stem in matching_video_stems
                 )
+                if not paired and source_file.parent.parent == source_dir:
+                    base, dot, tag = stem.rpartition(".")
+                    paired = (
+                        bool(dot) and base in retained_stems
+                        and re.fullmatch(r"\[[\w-]+\]", tag) is not None
+                        and source_file.parent.name.casefold() == base + tag
+                        and release_edition_status(source_dir.name) == release_edition_status(primary_dir.name)
+                        and not any(p.parent == source_file.parent for p in source_files
+                                    if p.suffix.lower() in VIDEO_EXTENSIONS)
+                    )
                 if not paired:
                     continue
             destination = target / source_file.name

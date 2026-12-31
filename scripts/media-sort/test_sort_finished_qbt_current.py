@@ -51,6 +51,27 @@ def test_review_hold_survives_isolated_plans_and_stale_apply() -> None:
             assert MODULE.apply_rows(object(), [stale])[0]["result"] == "error"
 
 
+def test_nested_subtitle_after_partial_merge() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        primary = root / "Francesca S01 2014 [-4,6of12Ew0]=raw"
+        sibling = root / "Francesca S01 2014 [-2,6of12Ew0]=raw"
+        target = root / "Francesca S01 2014 [6of12Ew0]=raw"
+        primary.mkdir()
+        video = primary / "Francesca - 06 [720p].mp4"
+        video.touch()
+        wrapper = sibling / (video.stem + "[ARR]")
+        wrapper.mkdir(parents=True)
+        subtitle = wrapper / (video.stem + ".[ARR].ass")
+        subtitle.write_bytes(b"sub")
+        (wrapper / "Francesca - 07 [720p].[ARR].ass").touch()
+        rule = MODULE.Rule("francesca", "anime_episode", root, "Francesca", ("Francesca",), 1, 12)
+        items, conflicts, _, _, _ = MODULE.build_merge_plan([sibling], target, [], rule, primary)
+        assert not conflicts and items == [f"move=>{subtitle}=>{target / subtitle.name}"]
+        video.with_suffix(".mkv").touch()
+        assert not MODULE.build_merge_plan([sibling], target, [], rule, primary)[0]
+
+
 def test_mixed_editions_are_not_merge_losers() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -3152,6 +3173,7 @@ def main() -> None:
     test_partial_move_samples_exclude_renames_and_preallocation()
     test_previous_as_batch_results_through_full_planner()
     test_review_hold_survives_isolated_plans_and_stale_apply()
+    test_nested_subtitle_after_partial_merge()
     test_mixed_editions_are_not_merge_losers()
     test_qbt_write_requires_pinned_destination()
     test_selection_refreshes_metadata_and_priorities()
