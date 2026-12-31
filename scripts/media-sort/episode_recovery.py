@@ -271,6 +271,7 @@ def batch_preview(client, row, season, aliases, ranges, targets, resume=""):
     group = "[SubsPlease] "
     group_hint = row["fileName"].startswith(group)
     labelled = group_hint or search.ENGLISH_MARKERS.search(row["fileName"])
+    raw_fallback = not labelled and os.getenv("MEDIA_RAW_BATCH_HASH") == digest
     if (search.plugin_error(row["fileName"]) or len(digest) != 40
             or len(parse_qs(urlparse(url).query).get("xt", [])) != 1
             or int(row["nbSeeders"]) < 1 or (not labelled and UNSAFE.search(row["fileName"]))
@@ -281,7 +282,7 @@ def batch_preview(client, row, season, aliases, ranges, targets, resume=""):
             raise ValueError("Batch release group differs from member names")
         priorities = batch_priorities(files, season, aliases, ranges, targets)
         # An unlabelled pack needs explicit language evidence on every wanted file.
-        if not labelled:
+        if not labelled and not raw_fallback:
             for member, wanted in zip(files, priorities, strict=True):
                 if wanted and not re.search(r"(?i)\beng(?:lish)?(?:[ ._-]?subs?)?\b", Path(member["path"]).stem):
                     raise ValueError("Selected batch member lacks an explicit English marker")
@@ -290,12 +291,16 @@ def batch_preview(client, row, season, aliases, ranges, targets, resume=""):
     if resume:
         files = [dict(path=f["name"], length=f["size"]) for f in client.files(digest)]
         priorities = checked_priorities(files)
-        return dict(hash=digest, files=files, priorities=priorities, resume=True)
-    files = fetch_members(client, url, digest)
-    priorities = checked_priorities(files)
-    if any(len(Path(f["path"]).parts) != 2 for f in files):
-        raise ValueError("Only flat season batches are supported")
-    return dict(hash=digest, files=files, priorities=priorities)
+        batch = dict(hash=digest, files=files, priorities=priorities, resume=True)
+    else:
+        files = fetch_members(client, url, digest)
+        priorities = checked_priorities(files)
+        if any(len(Path(f["path"]).parts) != 2 for f in files):
+            raise ValueError("Only flat season batches are supported")
+        batch = dict(hash=digest, files=files, priorities=priorities)
+    if raw_fallback:
+        batch["english_unverified"] = True
+    return batch
 
 
 def fetch_members(client, url, digest):

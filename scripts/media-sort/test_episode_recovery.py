@@ -501,6 +501,27 @@ class RecoveryTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 recovery.batch_priorities(rows, 1, recovery.batch_aliases(other, 1, aliases), [], {6})
 
+    def test_raw_fallback_is_bound_to_reviewed_hash_and_missing_episodes(self):
+        from unittest.mock import Mock
+        client = Mock()
+        client.info.return_value = []
+        row = release("[Ohys-Raws] Ozmafia!! (MX 1280x720 x264 AAC)")
+        files = [dict(path=f"Season/[Ohys-Raws] Ozmafia!! - {ep} (MX 1280x720 x264 AAC).mp4",
+                      length=800) for ep in ("08", "03", "12 END")]
+        def preview():
+            client.request.return_value = json.dumps({"infohash_v1": "a"*40, "info": {"files": files}})
+            return recovery.batch_preview(client, row, 1, {"ozmafia"}, [], {8, 12})
+        with patch.dict("os.environ", MEDIA_RAW_BATCH_HASH="b"*40):
+            with self.assertRaisesRegex(ValueError, "English"):
+                preview()
+        with patch.dict("os.environ", MEDIA_RAW_BATCH_HASH="a"*40):
+            plan = preview()
+            self.assertEqual(plan["priorities"], [1, 0, 1])
+            self.assertTrue(plan["english_unverified"])
+            files[0]["path"] = files[0]["path"].replace("08", "08 END")
+            with self.assertRaisesRegex(ValueError, "Ambiguous"):
+                preview()
+
     def test_unlabelled_pack_requires_english_on_each_selected_episode(self):
         from unittest.mock import Mock
         client = Mock()

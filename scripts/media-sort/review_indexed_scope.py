@@ -264,6 +264,11 @@ def member_number(stem, season, aliases, ranges):
     if season == 1 and "welshshedar" in aliases:
         if stem in sorter.WELSH_SHEDAR_PAYLOADS:
             return sorter.WELSH_SHEDAR_PAYLOADS[stem]
+    if season == 1 and "ozmafia" in aliases:
+        episode = re.fullmatch(
+            r"\[Ohys-Raws\] Ozmafia!! - (0[1-9]|1[01]|12 END) \(MX 1280x720 x264 AAC\)", stem)
+        if episode:
+            return int(episode[1][:2])
     deadfish = stem.startswith("[DeadFish] ")
     stem = re.sub(r"^\[[^]]+\]\s*", "", stem)
     # A collision suffix identifies a copy, not an additional episode.
