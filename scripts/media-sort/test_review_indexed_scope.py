@@ -791,6 +791,16 @@ class FollowUpTest(unittest.TestCase):
                 self.assertEqual(offered, [set(range(1, total + 1)) - {existing}])
         self.assertNotIn(13, review.season_identity("Glass no Kamen", 1)[2])
 
+    def test_coppelion_legacy_folder_offers_only_missing_tv_episodes(self):
+        scope = Path("Coppelion [1of_w0]")
+        self.assertEqual(review.split_title(scope), ("Coppelion", 1))
+        self.assertIsNone(review.split_title(Path("Coppelion Special [1of_w0]"))[1])
+        self.assertNotIn(13, review.season_identity("Coppelion", 2)[2])
+        offered = []
+        review.episodes(scope.name, [Path("[DeadFish] Coppelion - 01 [720p][AAC].mp4")],
+                        lambda: [], on_gaps=lambda *args: offered.append(args[-1]))
+        self.assertEqual(offered, [set(range(2, 14))])
+
     def test_elsword_web_pack_matches_only_main_episodes(self):
         aliases, ranges, totals = review.season_identity("Elsword El-ui Yeoin", 1)
         self.assertEqual(totals, {12})

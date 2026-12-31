@@ -711,6 +711,7 @@ def indexed_folders(keys):
 
 
 VERIFIED_FIRST_SEASONS = {
+    "coppelion",
     "magiarecordpuellamagimadokamagicamagiarecordmahoushoujomadokamagicagaiden",
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=24809
     "tanteiwamoushindeiruthedetectiveisalreadydead",
@@ -953,6 +954,7 @@ INSTALLMENT_ALIASES = (
 
 
 SEASON_TOTALS = {
+    ("coppelion", 1): 13,  # https://anilist.co/anime/9479
     **sorter.EXACT_WESTERN_TOTALS,
     (SAVANACLAW_TITLE, 2): len(SAVANACLAW_DATES),
     ("the1percentclub", 4): 15,  # https://www.tvmaze.com/seasons/180438/the-1-club-season-4/episodeguide
