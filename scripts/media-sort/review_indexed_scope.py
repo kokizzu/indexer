@@ -721,6 +721,8 @@ VERIFIED_FIRST_SEASONS = {
 
 COCOA_HAWAII = {"ameirococoainhawaii", "rainycocoainhawaii"}
 INSTALLMENT_ALIASES = (
+    # https://anilist.co/anime/21079
+    (1, 12, {"takamiyanasunodesu", "takamiyanasunodesuteekyuuspinoff"}),
     (3, 12, COCOA_HAWAII),  # https://anilist.co/anime/21797
     # https://www.justwatch.com/us/tv-show/henkei-shoujo/season-1
     (1, 5, {"henkeishoujo", "transforminggirls"}),

@@ -743,6 +743,15 @@ class FollowUpTest(unittest.TestCase):
             self.assertIsNone(review.member_number(other + " - 03", 3, {"rainycocoainhawaii"}, []))
         self.assertIsNone(review.member_number(files[0].stem, 1, {"ameirococoainhawaii"}, []))
 
+    def test_nasuno_short_release_name_does_not_match_teekyuu(self):
+        aliases, ranges, totals = review.season_identity("Takamiya Nasuno Desu!: Teekyuu Spin-off", 1)
+        stem = "[Commie] Takamiya Nasuno Desu! - 01 [A24A2396]"
+        self.assertEqual(review.member_number(stem, 1, aliases, ranges), 1)
+        self.assertEqual(totals, {12})
+        self.assertIsNone(review.member_number("Teekyuu - 01", 1, aliases, ranges))
+        self.assertIsNone(review.member_number(stem, 2, aliases, ranges))
+        self.assertIsNone(review.member_number("Takamiya Nasuno Desu! Special - 01", 1, aliases, ranges))
+
     def test_cocoa_cr_release_tag_does_not_change_episode_identity(self):
         stem = "[Fumei] Ame-iro Cocoa in Hawaii - 04 (CR 1080p) [5621D909]"
         aliases = {"ameirococoainhawaii"}
