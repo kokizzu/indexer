@@ -28,6 +28,7 @@ def title_keys(title):
     # Keep punctuation inside known titles, including bilingual folder names.
     joined = title
     if "," in title:
+        joined = re.sub(r"(?i)\bWake Up,\s*(?=Girls?\b)", "Wake Up ", joined)
         joined = re.sub(r"(?i)\bTantei wa Mou,\s*(?=Shindeiru\b)", "Tantei wa Mou ", joined)
         joined = re.sub(r"(?i)\bI,\s*(?=Jack Wright\b)", "I ", joined)
         joined = re.sub(r"(?i)\b(It['’]?s Florida),\s*(?=Man\b)", r"\1 ", joined)
@@ -348,6 +349,8 @@ def member_number(stem, season, aliases, ranges):
     if deadfish:
         stem = re.sub(r"(?<=\[720p\])\[AAC\]$", "", stem)
         # These web series label every regular episode as an ONA.
+        if season == 1 and "wakeupgirlzoo" in aliases:
+            stem = re.sub(r" - ONA \[480p\]\[AAC\]$", " [480p]", stem)
         if season == 1 and aliases & {"doublecircle", "kaijuugirlsultrakaijuugijinkakeikaku", "henkeishoujo"}:
             stem = re.sub(r" - ONA(?= \[720p\]$)", "", stem)
         if season == 1 and "koitabitruetoursnanto" in aliases:
@@ -721,6 +724,10 @@ VERIFIED_FIRST_SEASONS = {
 
 COCOA_HAWAII = {"ameirococoainhawaii", "rainycocoainhawaii"}
 INSTALLMENT_ALIASES = (
+    # https://anilist.co/anime/20816
+    (1, 10, {"wakeupgirlzoo"}),
+    # https://anilist.co/anime/20688
+    (1, 13, {"kantokufuyukitodoki", "insufficientdirection"}),
     # https://anilist.co/anime/98045
     (1, 13, {"choushounentanteidanneo", "superboydetectiveneo"}),
     # https://anilist.co/anime/97589

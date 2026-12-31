@@ -743,8 +743,22 @@ class FollowUpTest(unittest.TestCase):
             self.assertIsNone(review.member_number(other + " - 03", 3, {"rainycocoainhawaii"}, []))
         self.assertIsNone(review.member_number(files[0].stem, 1, {"ameirococoainhawaii"}, []))
 
+    def test_girl_zoo_excludes_new_chapter_but_keeps_real_overlap(self):
+        scope = Path("Wake Up, Girl Zoo! S01 2014 [1of10Ew0]")
+        peer = Path("Wake Up, Girls! New Chapter [13-13of_w0]")
+        video = Path("[DeadFish] Wake Up, Girl Zoo! - 01v2 - ONA [480p][AAC].mp4")
+        offered = []
+        review.episodes(scope.name, [video], lambda: [], scope, lambda _: [scope, peer],
+                        on_gaps=lambda *args: offered.append(args[-1]))
+        self.assertEqual(offered, [set(range(2, 11))])
+        same = Path("Wake Up Girl Zoo S01 [2-2of_w0]")
+        aliases = review.title_keys("Wake Up, Girl Zoo!")
+        self.assertEqual(review.season_overlaps(scope, 1, aliases, [scope, peer, same]), {str(same)})
+
     def test_short_series_verified_counts_offer_only_missing_episodes(self):
         cases = (
+            ("Kantoku Fuyuki Todoki, Insufficient Direction S01 2014 [10-10of13Ew0]",
+             "[DeadFish] Kantoku Fuyuki Todoki - 10v2 [720p][AAC].mp4", 10),
             ("Chou Shounen Tanteidan NEO, Super Boy Detective NEO S01 2017 [2-2of13Ew0]",
              "[DeadFish] Chou Shounen Tanteidan Neo - 02 [720p][AAC].mp4", 2),
             ("3-Nen D-Gumi Glass no Kamen, The Glass Mask Year 3 Class D S01 2016 [13-13of13Ew0]",
