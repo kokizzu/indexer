@@ -733,6 +733,16 @@ class FollowUpTest(unittest.TestCase):
         self.assertIsNone(review.member_number(stem.replace("002", "003"), 1, aliases, []))
         self.assertIsNone(review.member_number(stem, 2, aliases, []))
 
+    def test_rainy_cocoa_hawaii_uses_third_season_local_numbers(self):
+        title = "Ame-iro Cocoa in Hawaii, Rainy Cocoa in Hawaii S03 2016 [2of12Ew0]"
+        files = [Path(f"[DeadFish] Ame-iro Cocoa in Hawaii - {n:02} [720p][AAC].mp4") for n in (1, 2)]
+        offered = []
+        review.episodes(title, files, lambda: [], on_gaps=lambda *args: offered.append(args[-1]))
+        self.assertEqual(offered, [set(range(3, 13))])
+        for other in ("Rainy Cocoa", "Ame-iro Cocoa, Side G"):
+            self.assertIsNone(review.member_number(other + " - 03", 3, {"rainycocoainhawaii"}, []))
+        self.assertIsNone(review.member_number(files[0].stem, 1, {"ameirococoainhawaii"}, []))
+
     def test_gakkatsu_broadcast_revisions(self):
         for tag in ("01", "02v2", "03v3", "25"):
             stem = f"[Silent-Raws] Gakkatsu! 2nd Season - {tag} (NHK-E 1280x720 x264 AAC)"

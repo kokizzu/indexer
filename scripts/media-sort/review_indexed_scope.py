@@ -376,6 +376,8 @@ def member_number(stem, season, aliases, ranges):
         return ep if int(ordinal[2][0]) == season and norm(ordinal[1]) in aliases else None
     if norm(plain[1]) not in aliases:
         return None
+    if norm(plain[1]) in COCOA_HAWAII:
+        return ep if season == 3 and 1 <= ep <= 12 else None
     if season == 2 and norm(plain[1]) == "idolish7secondbeat":
         return ep
     if ranges:
@@ -717,7 +719,9 @@ VERIFIED_FIRST_SEASONS = {
 }
 
 
+COCOA_HAWAII = {"ameirococoainhawaii", "rainycocoainhawaii"}
 INSTALLMENT_ALIASES = (
+    (3, 12, COCOA_HAWAII),  # https://anilist.co/anime/21797
     # https://www.justwatch.com/us/tv-show/henkei-shoujo/season-1
     (1, 5, {"henkeishoujo", "transforminggirls"}),
     # https://www.tvmaze.com/shows/21436/busou-chuugakusei-basket-army
