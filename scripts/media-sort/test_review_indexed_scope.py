@@ -677,6 +677,19 @@ class FollowUpTest(unittest.TestCase):
         self.assertEqual(check(range(1, 14)), [])
         self.assertEqual(check([*range(1, 13), 15]), [])
 
+    def test_head_start_at_birth_missing_tail_and_alias_owner(self):
+        title = "Head Start at Birth, 0-saiji Start Dash Monogatari S01 2024 [2of12Ew0]"
+        files = [Path(f"Head.Start.at.Birth.S01E{n:02}.1080p.OV.WEB-DL.JPN.mkv") for n in (1, 2)]
+        queue = [{"name": "[ToonsHub] 0-saiji Start Dash Monogatari S01E03 1080p ABEMA"},
+                 {"name": "Head Start at Birth S02E04 1080p"}]
+        offered = []
+        review.episodes(title, files, lambda: queue, on_gaps=lambda *args: offered.append(args[-1]))
+        self.assertEqual(offered, [set(range(4, 13))])
+        aliases, _, totals = review.season_identity("0歳児スタートダッシュ物語", 1)
+        self.assertIn("headstartatbirth", aliases)
+        self.assertEqual(totals, {12})
+        self.assertNotIn(12, review.season_identity("Head Start at Birth Special", 1)[2])
+
     def test_high_korea_native_owner(self):
         aliases, ranges, totals = review.season_identity("High Korea Under the Influence", 1)
         native = "High.Korea.약한.사람들.S01E02.1080p.mkv"

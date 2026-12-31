@@ -773,6 +773,8 @@ INSTALLMENT_ALIASES = (
     (1, 12, {"boushokunoberserk", "berserkofgluttony"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=10737 groups TV 01-13 in three videos.
     (1, 13, {"mangirl", "まんがーる"}),
+    # https://anilist.co/anime/177879/ (season one only)
+    (1, 12, {"headstartatbirth", "0saijistartdashmonogatari", "0歳児スタートダッシュ物語"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27182 (01-13)
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27231 (14-26)
     (2, 26, {"kaminotou", "towerofgod", "kaminotoutowerofgod"}),
