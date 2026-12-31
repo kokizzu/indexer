@@ -771,18 +771,22 @@ class FollowUpTest(unittest.TestCase):
 
     def test_short_series_verified_counts_offer_only_missing_episodes(self):
         cases = (
+            ("Magica Wars S01 2014 [16-16of26Ew0]",
+             "[DeadFish] Mahou Shoujo Taisen - 16v2 [720p][AAC].mp4", 16, 26),
+            ("Guru Guru Puchi Anime Gekijou S01 2017 [1of24Ew0]",
+             "[DeadFish] Guruguru Petit Anime Gekijou - 01 [720p][AAC].mp4", 1, 24),
             ("Kantoku Fuyuki Todoki, Insufficient Direction S01 2014 [10-10of13Ew0]",
-             "[DeadFish] Kantoku Fuyuki Todoki - 10v2 [720p][AAC].mp4", 10),
+             "[DeadFish] Kantoku Fuyuki Todoki - 10v2 [720p][AAC].mp4", 10, 13),
             ("Chou Shounen Tanteidan NEO, Super Boy Detective NEO S01 2017 [2-2of13Ew0]",
-             "[DeadFish] Chou Shounen Tanteidan Neo - 02 [720p][AAC].mp4", 2),
+             "[DeadFish] Chou Shounen Tanteidan Neo - 02 [720p][AAC].mp4", 2, 13),
             ("3-Nen D-Gumi Glass no Kamen, The Glass Mask Year 3 Class D S01 2016 [13-13of13Ew0]",
-             "[HorribleSubs] 3-Nen D-Gumi Glass no Kamen - 13 [480p].mkv", 13),
+             "[HorribleSubs] 3-Nen D-Gumi Glass no Kamen - 13 [480p].mkv", 13, 13),
         )
-        for title, filename, existing in cases:
+        for title, filename, existing, total in cases:
             with self.subTest(title=title):
                 offered = []
                 review.episodes(title, [Path(filename)], lambda: [], on_gaps=lambda *args: offered.append(args[-1]))
-                self.assertEqual(offered, [set(range(1, 14)) - {existing}])
+                self.assertEqual(offered, [set(range(1, total + 1)) - {existing}])
         self.assertNotIn(13, review.season_identity("Glass no Kamen", 1)[2])
 
     def test_nasuno_short_release_name_does_not_match_teekyuu(self):

@@ -725,6 +725,10 @@ VERIFIED_FIRST_SEASONS = {
 
 COCOA_HAWAII = {"ameirococoainhawaii", "rainycocoainhawaii"}
 INSTALLMENT_ALIASES = (
+    # https://anilist.co/anime/20530/
+    (1, 26, {"mahoushoujotaisen", "magicawars", "magicalgirlwars", "mahoushojotaisen"}),
+    # https://anilist.co/anime/99582
+    (1, 24, {"gurugurupetitanimegekijou", "gurugurupuchianimegekijou"}),
     # https://anilist.co/anime/20775/Akame-ga-Kill-Gekijou
     (1, 24, {"akamegakilltheater", "akamegakillgekijou", "akakilltheater"}),
     # https://anilist.co/anime/20816
