@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -107,7 +108,63 @@ func IntegrityFolderChange(src, dst string) bool {
 		filepath.Dir(from) == filepath.Dir(to) && filepath.Dir(from) != "/")
 }
 
-var growingMarker = regexp.MustCompile("^(.+) \\[([1-9][0-9]{0,4})of_w0\\](=check)?$")
+var growingMarker = regexp.MustCompile("^(.+) \\[([0-9,-]+)(of_|of([1-9][0-9]{0,4})E|E)w0\\]((?:=check)?(?:=raw)?)$")
+var episodeSpan = regexp.MustCompile("^([1-9][0-9]{0,4})?(-?)([1-9][0-9]{0,4})?$")
+
+// A lone count starts at one. In a list, "-7,13" and "7-7,13" differ.
+func markerEpisodes(raw string, limit int) map[int]bool {
+	parts := strings.Split(raw, ",")
+	episodes := make(map[int]bool)
+	last := 0
+	for i, part := range parts {
+		span := episodeSpan.FindStringSubmatch(part)
+		if span == nil {
+			return nil
+		}
+		start, _ := strconv.Atoi(span[1])
+		end, _ := strconv.Atoi(span[3])
+		if span[2] == "" {
+			if end != 0 || (i == 0 && len(parts) > 1 && start != 1) {
+				return nil
+			}
+			end = start
+			if i == 0 {
+				start = 1
+			}
+		} else if start == 0 && i == 0 {
+			start = 1
+		}
+		if start <= last || end < start || (limit > 0 && end > limit) {
+			return nil
+		}
+		for n := start; n <= end; n++ {
+			episodes[n] = true
+		}
+		last = end
+	}
+	return episodes
+}
+
+func growingCoverage(src, dst string) bool {
+	a, b := growingMarker.FindStringSubmatch(src), growingMarker.FindStringSubmatch(dst)
+	if a == nil || b == nil || a[1] != b[1] || a[5] != b[5] {
+		return false
+	}
+	if a[3] != b[3] && !(a[3] == "of_" && b[4] != "") {
+		return false
+	}
+	limit, _ := strconv.Atoi(b[4])
+	before, after := markerEpisodes(a[2], limit), markerEpisodes(b[2], limit)
+	if len(before) == 0 || len(after) <= len(before) {
+		return false
+	}
+	for n := range before {
+		if !after[n] {
+			return false
+		}
+	}
+	return true
+}
 
 // IndexedIntegrityMarker resolves only an indexed sibling count increase.
 // The repair caller must still verify each pending file against the live index.
@@ -126,14 +183,8 @@ func (s *Store) IndexedIntegrityMarker(run, src string) (string, time.Time, erro
 	if (scope != dst && scope != filepath.Dir(dst)) || indexed != 1 || task != "external-path-change" || status != "completed" {
 		return "", time.Time{}, fmt.Errorf("unexpected receipt: scope=%q indexed=%d task=%q status=%q", scope, indexed, task, status)
 	}
-	a, b := growingMarker.FindStringSubmatch(src), growingMarker.FindStringSubmatch(dst)
-	if !IntegrityFolderChange(src, dst) || a == nil || b == nil || a[1] != b[1] || a[3] != b[3] {
-		return "", time.Time{}, fmt.Errorf("not a sibling marker rename")
-	}
-	before, _ := strconv.Atoi(a[2])
-	after, _ := strconv.Atoi(b[2])
-	if after <= before {
-		return "", time.Time{}, fmt.Errorf("non-increasing marker")
+	if !IntegrityFolderChange(src, dst) || !growingCoverage(src, dst) {
+		return "", time.Time{}, fmt.Errorf("not a growing sibling marker rename")
 	}
 	when, err := time.Parse(time.RFC3339Nano, recorded)
 	return dst, when, err

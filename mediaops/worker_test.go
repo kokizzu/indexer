@@ -6,6 +6,34 @@ import (
 	"testing"
 )
 
+func TestGrowingIntegrityCoverage(t *testing.T) {
+	for _, tc := range []struct {
+		from, to string
+		ok       bool
+	}{
+		{"1060-1061,1067,1158-1224of_", "1060-1061,1067,1158-1225of_", true},
+		{"1060-1061,1067,1158-1224of_", "1060-1061,1158-1228of_", false},
+		{"-48,50of_", "-48,50,54of_", true},
+		{"2-2,4-8of_", "8of_", true},
+		{"2-2of_", "3of_", true},
+		{"5of10E", "6of10E", true},
+		{"5of10E", "6of11E", false},
+		{"5of10E", "11of10E", false},
+		{"3of_", "4of6E", true},
+		{"12E", "13E", true},
+		{"7-7,13of_", "-7,13of_", true},
+		{"7,13of_", "-7,13of_", false},
+		{"3of_", "1-3,3-4of_", false},
+		{"3of_", "4-1of_", false},
+		{"3of_", "-3,of_", false},
+		{"3of_", "1-3of_", false},
+	} {
+		if growingCoverage("/a/Show ["+tc.from+"w0]", "/a/Show ["+tc.to+"w0]") != tc.ok {
+			t.Errorf("%s -> %s: expected %v", tc.from, tc.to, tc.ok)
+		}
+	}
+}
+
 func TestIndexedIntegrityMarker(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "state.sqlite"))
 	if err != nil {

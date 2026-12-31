@@ -48,10 +48,20 @@ func TestIntegrityPendingFolderHistory(t *testing.T) {
 	file := "/Show S01E01.mkv"
 	path := chain[0] + file
 	item := mediaops.PlanItem{ID: mediaIntegrityItemID(path, 7, 123), SourcePath: path, SizeBytes: 7, FileModifiedAt: 123, State: "pending"}
-	if _, ok, err := s.EnqueueRunWithItemsUnique(run, []mediaops.PlanItem{item}); err != nil || !ok {
+	other := item
+	other.SourcePath = chain[0] + "/Show S01E02.mkv"
+	other.ID = mediaIntegrityItemID(other.SourcePath, 7, 123)
+	if _, ok, err := s.EnqueueRunWithItemsUnique(run, []mediaops.PlanItem{item, other}); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
+	err = repairIntegrityPaths(s, run.ID, []string{item.ID, other.ID}, chain, nil, false)
+	if err == nil || !strings.Contains(err.Error(), item.ID) || !strings.Contains(err.Error(), other.ID) {
+		t.Fatal("expected every mismatched ID in preview", err)
+	}
 	row := model.FileEntry{Path: chain[2] + file, Size: 7, ModifiedAt: time.UnixMilli(123)}
+	if err := repairIntegrityPaths(s, run.ID, []string{item.ID, other.ID}, chain, []model.FileEntry{row}, true); err == nil {
+		t.Fatal("partially applied mismatched selection")
+	}
 	repair := func(apply bool) error {
 		return repairIntegrityPaths(s, run.ID, []string{item.ID}, chain, []model.FileEntry{row}, apply)
 	}

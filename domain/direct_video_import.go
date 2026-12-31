@@ -241,6 +241,7 @@ func repairIntegrityPaths(store *mediaops.Store, run string, ids, chain []string
 		byPath[row.Path] = row
 	}
 	var changes []mediaops.IntegrityRename
+	var unmatched []string
 	for _, item := range items {
 		base := filepath.Base(item.SourcePath)
 		final := filepath.Join(chain[len(chain)-1], base)
@@ -248,7 +249,8 @@ func repairIntegrityPaths(store *mediaops.Store, run string, ids, chain []string
 		if !ok || row.IsDir != 0 || filepath.Dir(item.SourcePath) != chain[0] ||
 			item.SizeBytes != row.Size || item.FileModifiedAt != row.ModifiedAt.UnixMilli() ||
 			item.ID != mediaIntegrityItemID(item.SourcePath, item.SizeBytes, item.FileModifiedAt) {
-			return fmt.Errorf("unmatched original integrity identity: %s", item.ID)
+			unmatched = append(unmatched, item.ID)
+			continue
 		}
 		for _, dir := range chain[1:] {
 			next := item
@@ -260,6 +262,9 @@ func repairIntegrityPaths(store *mediaops.Store, run string, ids, chain []string
 			changes = append(changes, mediaops.IntegrityRename{Before: item, After: next})
 			item = next
 		}
+	}
+	if len(unmatched) != 0 {
+		return fmt.Errorf("unmatched original integrity identity: %s", strings.Join(unmatched, ","))
 	}
 	if apply {
 		return store.RepairIntegrityRenames(run, changes)
