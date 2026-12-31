@@ -248,6 +248,11 @@ func (s *Store) followIntegrityRenames(requiredRun string, changes []IntegrityRe
 		return err
 	}
 	defer tx.Rollback()
+	if requiredRun != "" {
+		if _, err := tx.Exec(integrityAliasSchema); err != nil {
+			return fmt.Errorf("initialize integrity aliases: %w", err)
+		}
+	}
 	for _, change := range changes {
 		old, next := change.Before, change.After
 		src, dst := filepath.Dir(old.SourcePath), filepath.Dir(next.SourcePath)

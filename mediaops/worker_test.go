@@ -141,6 +141,9 @@ func TestIndexedSeasonPromotion(t *testing.T) {
 	if err := s.FollowIntegrityRenames(changes); err == nil {
 		t.Fatal("ordinary rename accepted an unreviewed promotion")
 	}
+	if _, err := s.db.Exec("DROP TABLE media_ops_integrity_alias"); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.RepairIntegrityRenames(scan.ID, changes); err != nil {
 		t.Fatal(err)
 	}

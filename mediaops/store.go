@@ -25,6 +25,9 @@ var schema string
 //go:embed integrity_priority.sql
 var integrityPrioritySchema string
 
+//go:embed integrity_alias.sql
+var integrityAliasSchema string
+
 const timeLayout = time.RFC3339Nano
 const runSelectColumns = "id, task, queue_name, priority, status, phase, current_item, activity, last_error, started_at, claimed_at, finished_at, updated_at, replan_requested"
 
@@ -180,7 +183,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("open media ops database: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	for _, statement := range []string{"PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000", "PRAGMA foreign_keys=ON", schema, integrityPrioritySchema} {
+	for _, statement := range []string{"PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000", "PRAGMA foreign_keys=ON", schema, integrityPrioritySchema, integrityAliasSchema} {
 		if _, err := db.Exec(statement); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("initialize media ops database: %w", err)
