@@ -853,6 +853,28 @@ class FollowUpTest(unittest.TestCase):
             video.write_bytes(b"short")
             self.assertEqual(review.episodes(title + "=dup0.06GB", [video])[0], "review")
 
+    def test_cognitive_computing_requires_one_complete_edition(self):
+        title = ("Steins;Gate Soumei Eichi no Cognitive Computing, "
+                 "The Sagacious Wisdom of Cognitive Computing 2014 [4Ew0]=dup0.12GB")
+        with tempfile.TemporaryDirectory() as tmp:
+            files = []
+            for ep, (crc, size) in enumerate(zip(
+                    ("1632B3E1", "63D868B5", "D9371AF9", "FBDAF734"),
+                    (26072210, 38134588, 29058861, 29427807)), 1):
+                path = Path(tmp) / f"[Trix] Steins;Gate - Soumei Eichi no Cognitive Computing - {ep:02} [{crc}].mkv"
+                with path.open("wb") as handle:
+                    handle.truncate(size)
+                files.append(path)
+            self.assertEqual(review.episodes(title, files, self.fail), ("completed", review.NUMBERED_SPECIAL_COVERAGE))
+            self.assertEqual(review.episodes(title.replace("4Ew", "3Ew"), files, self.fail)[0], "review")
+            self.assertEqual(review.episodes(title, files[:-1], self.fail)[0], "review")
+            alternate = Path(tmp) / "[DeadFish] Steins;Gate: Soumei Eichi no Cognitive Computing - 04 - ONA [720p][AAC].mp4"
+            with alternate.open("wb") as handle:
+                handle.truncate(36714325)
+            self.assertEqual(review.episodes(title, files[:-1] + [alternate], self.fail)[0], "review")
+            files[0].write_bytes(b"short")
+            self.assertEqual(review.episodes(title, files, self.fail)[0], "review")
+
     def test_season_zero_specials_stay_separate_from_tv(self):
         title = "Ladies versus Butlers! Specials [6Ew0]=unc"
         files = [Path(f"[DiabloTripleA] Ladies versus Butlers! - S00SP{ep:02}.mkv")

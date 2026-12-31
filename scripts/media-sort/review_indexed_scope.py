@@ -1006,6 +1006,25 @@ NUMBERED_SPECIALS = {
 }
 NUMBERED_SPECIAL_COVERAGE = "Reviewed specials complete; separate from TV episodes"
 
+# One complete manifest per edition, never a union of the two releases.
+# https://anilist.co/anime/20907/SteinsGate-Soumei-Eichi-no-Cognitive-Computing
+COGNITIVE_COMPUTING = ("Steins;Gate Soumei Eichi no Cognitive Computing, "
+                       "The Sagacious Wisdom of Cognitive Computing 2014 [4Ew0]")
+STANDALONE_SETS = {
+    COGNITIVE_COMPUTING + "=dup0.12GB": {
+        "[Trix] Steins;Gate - Soumei Eichi no Cognitive Computing - 01 [1632B3E1].mkv": 26072210,
+        "[Trix] Steins;Gate - Soumei Eichi no Cognitive Computing - 02 [63D868B5].mkv": 38134588,
+        "[Trix] Steins;Gate - Soumei Eichi no Cognitive Computing - 03 [D9371AF9].mkv": 29058861,
+        "[Trix] Steins;Gate - Soumei Eichi no Cognitive Computing - 04 [FBDAF734].mkv": 29427807,
+    },
+    COGNITIVE_COMPUTING + "=dup0.13GB": {
+        "[DeadFish] Steins;Gate: Soumei Eichi no Cognitive Computing - 01v2 - ONA [720p][AAC].mp4": 30508247,
+        "[DeadFish] Steins;Gate: Soumei Eichi no Cognitive Computing - 02 - ONA [720p][AAC].mp4": 32607600,
+        "[DeadFish] Steins;Gate: Soumei Eichi no Cognitive Computing - 03 - ONA [720p][AAC].mp4": 34601780,
+        "[DeadFish] Steins;Gate: Soumei Eichi no Cognitive Computing - 04 - ONA [720p][AAC].mp4": 36714325,
+    },
+}
+
 
 REVIEWED_BATCHES = {
     # The EMBER release omits the series title. Never infer membership from
@@ -1051,6 +1070,10 @@ def episodes(title, files, queue_reader=None, scope=None, folder_reader=indexed_
     named = NAMED_TOTALS.get(norm(prefix)) if not season else None
     inferred = not season and norm(prefix) in VERIFIED_FIRST_SEASONS
     if len(season) != 1 and not named and not inferred:
+        standalone = STANDALONE_SETS.get(title)
+        if (standalone and not duplicate_peer and len(files) == len(standalone)
+                and {f.name: f.stat().st_size for f in files} == standalone):
+            return "completed", NUMBERED_SPECIAL_COVERAGE
         if (title == sorter.LADIES_SPECIALS and not duplicate_peer
                 and len(files) == len(sorter.LADIES_SPECIAL_FILES)
                 and {f.name for f in files} == sorter.LADIES_SPECIAL_FILES):
