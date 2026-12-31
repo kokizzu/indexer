@@ -743,6 +743,20 @@ class FollowUpTest(unittest.TestCase):
             self.assertIsNone(review.member_number(other + " - 03", 3, {"rainycocoainhawaii"}, []))
         self.assertIsNone(review.member_number(files[0].stem, 1, {"ameirococoainhawaii"}, []))
 
+    def test_akakill_theater_has_separate_coverage_from_tv(self):
+        scope = Path("Akame ga Kill! Theater, Akame ga Kill! Gekijou, AkaKill! Theater S01 2014 [2-2,4-8of24Ew0]")
+        tv = Path("Akame ga Kill! 2014 [24EwE]")
+        files = [Path(f"[DeadFish] Akame ga Kill! Theater - {ep:02} - ONA [{720 if ep == 8 else 480}p][AAC].mp4")
+                 for ep in (2, 4, 5, 6, 7, 8)]
+        offered = []
+        review.episodes(scope.name, files, lambda: [], scope, lambda _: [scope, tv],
+                        on_gaps=lambda *args: offered.append(args[-1]))
+        self.assertEqual(offered, [{1, 3, *range(9, 25)}])
+        aliases, ranges, totals = review.season_identity("AkaKill! Theater", 1)
+        self.assertEqual(totals, {24})
+        self.assertIsNone(review.member_number("Akame ga Kill! - 01", 1, aliases, ranges))
+        self.assertEqual(review.member_number("Akame ga Kill! Gekijou - 01", 1, aliases, ranges), 1)
+
     def test_girl_zoo_excludes_new_chapter_but_keeps_real_overlap(self):
         scope = Path("Wake Up, Girl Zoo! S01 2014 [1of10Ew0]")
         peer = Path("Wake Up, Girls! New Chapter [13-13of_w0]")

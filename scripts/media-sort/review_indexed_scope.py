@@ -349,9 +349,10 @@ def member_number(stem, season, aliases, ranges):
     if deadfish:
         stem = re.sub(r"(?<=\[720p\])\[AAC\]$", "", stem)
         # These web series label every regular episode as an ONA.
-        if season == 1 and "wakeupgirlzoo" in aliases:
+        if season == 1 and aliases & {"wakeupgirlzoo", "akamegakilltheater"}:
             stem = re.sub(r" - ONA \[480p\]\[AAC\]$", " [480p]", stem)
-        if season == 1 and aliases & {"doublecircle", "kaijuugirlsultrakaijuugijinkakeikaku", "henkeishoujo"}:
+        if season == 1 and aliases & {"doublecircle", "kaijuugirlsultrakaijuugijinkakeikaku",
+                                      "henkeishoujo", "akamegakilltheater"}:
             stem = re.sub(r" - ONA(?= \[720p\]$)", "", stem)
         if season == 1 and "koitabitruetoursnanto" in aliases:
             stem = re.sub(r" - Special(?= \[720p\]$)", "", stem)
@@ -724,6 +725,8 @@ VERIFIED_FIRST_SEASONS = {
 
 COCOA_HAWAII = {"ameirococoainhawaii", "rainycocoainhawaii"}
 INSTALLMENT_ALIASES = (
+    # https://anilist.co/anime/20775/Akame-ga-Kill-Gekijou
+    (1, 24, {"akamegakilltheater", "akamegakillgekijou", "akakilltheater"}),
     # https://anilist.co/anime/20816
     (1, 10, {"wakeupgirlzoo"}),
     # https://anilist.co/anime/20688
