@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"time"
 )
 
@@ -103,6 +105,38 @@ func IntegrityFolderChange(src, dst string) bool {
 	from, to := filepath.Dir(src), filepath.Dir(dst)
 	return from == to || (filepath.Base(src) == filepath.Base(dst) &&
 		filepath.Dir(from) == filepath.Dir(to) && filepath.Dir(from) != "/")
+}
+
+var growingMarker = regexp.MustCompile("^(.+) \\[([1-9][0-9]{0,4})of_w0\\](=check)?$")
+
+// IndexedIntegrityMarker resolves only an indexed sibling count increase.
+// The repair caller must still verify each pending file against the live index.
+func (s *Store) IndexedIntegrityMarker(run, src string) (string, time.Time, error) {
+	var dst, recorded string
+	var scope, task, status string
+	var indexed int
+	err := s.db.QueryRow("SELECT m.destination_path,m.created_at,m.destination_scope,m.indexed,r.task,r.status FROM media_ops_moves m "+
+		"JOIN media_ops_runs r ON r.id=m.run_id WHERE m.run_id=? AND m.item_id='reconcile' "+
+		"AND m.source_path=? AND r.id LIKE 'external-path-%'",
+		run, src).Scan(&dst, &recorded, &scope, &indexed, &task, &status)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	// Earlier sibling renames refreshed the shared parent instead of the title.
+	if (scope != dst && scope != filepath.Dir(dst)) || indexed != 1 || task != "external-path-change" || status != "completed" {
+		return "", time.Time{}, fmt.Errorf("unexpected receipt: scope=%q indexed=%d task=%q status=%q", scope, indexed, task, status)
+	}
+	a, b := growingMarker.FindStringSubmatch(src), growingMarker.FindStringSubmatch(dst)
+	if !IntegrityFolderChange(src, dst) || a == nil || b == nil || a[1] != b[1] || a[3] != b[3] {
+		return "", time.Time{}, fmt.Errorf("not a sibling marker rename")
+	}
+	before, _ := strconv.Atoi(a[2])
+	after, _ := strconv.Atoi(b[2])
+	if after <= before {
+		return "", time.Time{}, fmt.Errorf("non-increasing marker")
+	}
+	when, err := time.Parse(time.RFC3339Nano, recorded)
+	return dst, when, err
 }
 
 func (s *Store) FollowIntegrityRenames(changes []IntegrityRename) error {

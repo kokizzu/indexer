@@ -76,6 +76,23 @@ func reconcileMovedReviews(cfg conf.Config, src, dst, history string, apply bool
 		ids = ids[1:]
 	}
 	for _, id := range ids {
+		if repair != nil && strings.HasPrefix(id, "external-path-") {
+			store, err := mediaops.AttachWorker(cfg.MediaOpsDB)
+			if err != nil {
+				return err
+			}
+			next, when, err := store.IndexedIntegrityMarker(id, current)
+			store.Close()
+			if err != nil {
+				return fmt.Errorf("indexed marker %s: %w", id, err)
+			}
+			if !when.After(finished) {
+				return errors.New("unordered external marker receipt")
+			}
+			current, finished = next, when
+			chain = append(chain, next)
+			continue
+		}
 		step, err := d.Store.GetManageHistory(id)
 		if err != nil {
 			return err

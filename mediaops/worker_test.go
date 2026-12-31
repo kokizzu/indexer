@@ -6,6 +6,56 @@ import (
 	"testing"
 )
 
+func TestIndexedIntegrityMarker(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const id = "external-path-1234"
+	const src = "/library/Series S01 [26of_w0]=check"
+	const dst = "/library/Series S01 [27of_w0]=check"
+	run := Run{ID: id, Task: "external-path-change", QueueName: "index-sync", Status: "completed"}
+	if err := s.UpsertPlan(run, []PlanItem{{ID: "reconcile", State: "pending", SourcePath: src, DestinationPath: dst}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordMoveScoped(id, "reconcile", src, dst, dst); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.IndexedIntegrityMarker(id, src); err == nil {
+		t.Fatal("unindexed move accepted")
+	}
+	moves, err := s.PendingMoves(2)
+	if err != nil || len(moves) != 1 {
+		t.Fatal(moves, err)
+	}
+	if err := s.MarkMovesIndexed(moves); err != nil {
+		t.Fatal(err)
+	}
+	if got, when, err := s.IndexedIntegrityMarker(id, src); err != nil || got != dst || when.IsZero() {
+		t.Fatal(got, when, err)
+	}
+	for _, scope := range []string{"/other", "/library"} {
+		if _, err := s.db.Exec("UPDATE media_ops_moves SET destination_scope=?", scope); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.IndexedIntegrityMarker(id, src); (err == nil) != (scope == "/library") {
+			t.Fatal(scope, err)
+		}
+	}
+	if _, _, err := s.IndexedIntegrityMarker(id, dst); err == nil {
+		t.Fatal("wrong source accepted")
+	}
+	for _, bad := range []string{"/library/Other S01 [27of_w0]=check", "/library/Series S01 [25of_w0]=check", dst + "=unc"} {
+		if _, err := s.db.Exec("UPDATE media_ops_moves SET destination_path=?,destination_scope=?", bad, bad); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.IndexedIntegrityMarker(id, src); err == nil {
+			t.Fatal("unsafe marker change", bad)
+		}
+	}
+}
+
 func TestArrivalResumeUnclaimed(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "state.sqlite"))
 	if err != nil {

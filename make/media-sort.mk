@@ -751,6 +751,7 @@ media-ops-folder-index-test:
 # Repeat the selected flag with MEDIA_REVIEW_TOKEN to supersede only that source reminder.
 # Integrity repair uses the same history and exact source/destination, plus
 # MEDIA_ARRIVAL_RUN and JSON MEDIA_INTEGRITY_IDS. Apply only with updated workers.
+# MEDIA_MANAGE_IDS may include indexed external-path-* receipts for sibling count increases.
 .PHONY: media-ops-review-plan media-ops-review-apply media-ops-integrity-repair-plan media-ops-integrity-repair-apply
 media-ops-review-plan media-ops-review-apply media-ops-integrity-repair-plan media-ops-integrity-repair-apply:
 	go run ./cmd/direct-video-import $(@:media-ops-%=%)
