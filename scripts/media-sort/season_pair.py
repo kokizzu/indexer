@@ -47,13 +47,15 @@ def digest(plan):
     return hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
 
 
-def consumers(roots):
+def consumers(roots, *, exclude_hash=None):
     reasons = []
     def overlaps(path):
         return any(path.is_relative_to(root) or root.is_relative_to(path) for root in roots)
 
     client = QbtClient()
     for item in client.info():
+        if exclude_hash and item["hash"] == exclude_hash:
+            continue
         save = Path(item["save_path"])
         content = Path(item.get("content_path") or save)
         if overlaps(content) or any(save.is_relative_to(root) for root in roots):

@@ -343,6 +343,14 @@ media-sort-qbt-set-category-path:
 	@test -n "$(QBT_CATEGORY_DESTINATION)" || { printf '%s\n' 'Set QBT_CATEGORY_DESTINATION to a verified mounted path'; exit 2; }
 	python3 -u scripts/media-sort/qbt_search_queue.py set-category-path "$(QBT_CATEGORY_NAME)" "$(QBT_CATEGORY_EXPECTED_SAVE_PATH)" "$(QBT_CATEGORY_DESTINATION)"
 
+# Reviewed movie folder duplicates in Western staging.
+.PHONY: media-sort-movie-folder-plan media-sort-movie-folder-test
+media-sort-movie-folder-plan:
+	MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -B scripts/media-sort/duplicate_movie_folder.py
+
+media-sort-movie-folder-test:
+	python3 -B scripts/media-sort/test_duplicate_movie_folder.py
+
 QBT_DETACH_HASH ?=
 QBT_DETACH_PATH ?=
 QBT_DETACH_SIZE ?=
