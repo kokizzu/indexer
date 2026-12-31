@@ -733,8 +733,16 @@ class FollowUpTest(unittest.TestCase):
         self.assertIsNone(review.member_number(stem.replace("002", "003"), 1, aliases, []))
         self.assertIsNone(review.member_number(stem, 2, aliases, []))
 
+    def test_ordinal_season_requires_matching_title_and_number(self):
+        stem = "[DeadFish] Gakkatsu! 2nd Season - 01 [720p][AAC]"
+        for season, aliases in ((1, {"gakkatsu"}), (2, {"another"})):
+            self.assertIsNone(review.member_number(stem, season, aliases, []))
+        self.assertIsNone(review.member_number(stem.replace("2nd", "2th"), 2, {"gakkatsu"}, []))
+
     def test_deadfish_short_series_gaps(self):
         for folder, title, suffix, owned, gaps in (
+            ("Gakkatsu! S02 2013 [2of25Ew0]",
+             "Gakkatsu! 2nd Season", "", [1, 2], set(range(3, 26))),
             ("Henkei Shoujo, Transforming Girls S01 2017 [1of5Ew0]",
              "Henkei Shoujo", " - ONA", [1], {2, 3, 4, 5}),
             ("Busou Chuugakusei, Basket Army S01 2011 [4-4of5Ew0]",

@@ -369,6 +369,9 @@ def member_number(stem, season, aliases, ranges):
     tagged = re.fullmatch(r"(?i)(.+?)\s+S(?:eason\s+)?(\d{1,3})", plain[1])
     if tagged:
         return ep if int(tagged[2]) == season and norm(tagged[1]) in aliases else None
+    ordinal = re.fullmatch(r"(?i)(.+?)\s+(1st|2nd|3rd|[4-9]th)\s+Season", plain[1])
+    if ordinal:
+        return ep if int(ordinal[2][0]) == season and norm(ordinal[1]) in aliases else None
     if norm(plain[1]) not in aliases:
         return None
     if season == 2 and norm(plain[1]) == "idolish7secondbeat":
@@ -710,6 +713,8 @@ INSTALLMENT_ALIASES = (
     (1, 5, {"busouchuugakusei", "basketarmy", "busouchuugakuseibasketarmy"}),
     # https://aniphoria.com/anime/koitabi-true-tours-nanto/episodes
     (1, 6, {"koitabitruetoursnanto", "lovejourneytruetoursnanto"}),
+    # https://anilist.co/anime/17147
+    (2, 25, {"gakkatsu"}),
     # https://en.wikipedia.org/wiki/List_of_Teekyu_episodes
     *((n, 12, {"teekyuu", "teekyu", "てーきゅう"}) for n in range(1, 10)),
     *((season, 6, sorter.MAXTON_KEYS) for season in (2, 3)),
