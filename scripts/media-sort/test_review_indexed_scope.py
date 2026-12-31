@@ -697,6 +697,20 @@ class FollowUpTest(unittest.TestCase):
                 for tag in ("OVA", "Special"):
                     self.assertIsNone(review.member_number(files[0].stem.replace("ONA", tag), 1, aliases, ranges))
 
+    def test_short_season_recovery_uses_actual_ranges(self):
+        for title, year, first, last, total in (
+            ("Kowabon", 2015, 1, 3, 13),
+            ("Vampire Holmes", 2015, 1, 2, 12),
+            ("Hagane Orchestra", 2016, 8, 12, 12),
+        ):
+            owned = range(first, last + 1)
+            marker = str(last) if first == 1 else f"{first}-{last}"
+            files = [Path(f"[DeadFish] {title} - {n:02} [720p][AAC].mp4") for n in owned]
+            offered = []
+            review.episodes(f"{title} S01 {year} [{marker}of{total}Ew0]", files, lambda: [],
+                            on_gaps=lambda *args: offered.append(args[-1]))
+            self.assertEqual(offered, [set(range(1, total + 1)).difference(owned)], title)
+
     def test_head_start_at_birth_missing_tail_and_alias_owner(self):
         title = "Head Start at Birth, 0-saiji Start Dash Monogatari S01 2024 [2of12Ew0]"
         files = [Path(f"Head.Start.at.Birth.S01E{n:02}.1080p.OV.WEB-DL.JPN.mkv") for n in (1, 2)]

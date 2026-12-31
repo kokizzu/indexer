@@ -783,6 +783,12 @@ INSTALLMENT_ALIASES = (
     (1, 13, {"mangirl", "まんがーる"}),
     # https://en.wikipedia.org/wiki/Double_Circle_(web_series)
     (1, 6, {"doublecircle", "ダブルサークル"}),
+    # https://www.anica.jp/anime/1140/kowabon
+    (1, 13, {"kowabon", "こわぼん"}),
+    # https://www.anica.jp/anime/1365/hagane-orchestra
+    (1, 12, {"haganeorchestra", "はがねオーケストラ"}),
+    # https://en.wikipedia.org/wiki/Vampire_Holmes
+    (1, 12, {"vampireholmes", "ヴァンパイアホームズ"}),
     # https://www.anica.jp/anime/1298/ozmafia
     (1, 12, {"ozmafia", "オズマフィア"}),
     # https://en.wikipedia.org/wiki/Kaiju_Girls (first web season only)
