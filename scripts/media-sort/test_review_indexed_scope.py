@@ -697,6 +697,18 @@ class FollowUpTest(unittest.TestCase):
                 for tag in ("OVA", "Special"):
                     self.assertIsNone(review.member_number(files[0].stem.replace("ONA", tag), 1, aliases, ranges))
 
+    def test_teekyuu_absolute_members_and_other_pack_owners(self):
+        for season, start in ((5, 49), (7, 73), (9, 97)):
+            aliases, ranges, _ = review.season_identity("Teekyuu", season)
+            for n in range(start - 1, start + 13):
+                stem = f"[Erai-raws] Teekyuu {season} - {n} [720p]"
+                expected = n - start + 1 if start <= n < start + 12 else None
+                self.assertEqual(review.member_number(stem, season, aliases, ranges), expected)
+            for other in (5, 7, 9):
+                pack = f"[Erai-raws] Teekyuu {other} - 01 ~ 12 [720p][Multiple Subtitle]"
+                result = review.queue_coverage([{"name": pack}], season, aliases, ranges, {2}, 0)
+                self.assertEqual(result["state"], "queue-review" if other == season else "checked")
+
     def test_teekyuu_numbered_seasons_use_local_episode_numbers(self):
         for season, year, owned, marker in (
             (5, 2015, {1}, "1"),

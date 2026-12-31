@@ -350,10 +350,13 @@ def member_number(stem, season, aliases, ranges):
     if not plain:
         return None
     ep = int(plain[2])
-    # DeadFish uses a bare season suffix with local episode numbers.
+    # DeadFish uses local numbers, Erai-raws uses absolute numbers even
+    # though the enclosing torrent advertises episodes 01 through 12.
     if "teekyuu" in aliases and season in range(2, 10):
         numbered = re.fullmatch(r"(?i)Teekyuu? ([2-9])", plain[1])
         if numbered:
+            if ep > 12:
+                ep -= 12 * (season - 1)
             return ep if int(numbered[1]) == season and 1 <= ep <= 12 else None
     # Fansubs with an explicit season use local numbers, not the series offset.
     tagged = re.fullmatch(r"(?i)(.+?)\s+S(?:eason\s+)?(\d{1,3})", plain[1])
@@ -429,6 +432,11 @@ def queue_coverage(queue, season, aliases, ranges, gaps, now):
         stem = Path(name).stem if Path(name).suffix.lower() in sorter.VIDEO_EXTENSIONS else name
         numbers = member_numbers(stem, season, aliases, ranges)
         if None in numbers:
+            if "teekyuu" in aliases and season in range(1, 10):
+                pack = re.fullmatch(
+                    r"\[Erai-raws\] Teekyuu ([2-9]) - 01 ~ 12 \[720p\]\[Multiple Subtitle\]", name)
+                if pack and int(pack[1]) != season:
+                    continue
             # A numbered spin-off is not an owner of an original-series gap.
             # Keep packs and combined titles subject to the usual review.
             if aliases == {"the1percentclub"} and re.fullmatch(
