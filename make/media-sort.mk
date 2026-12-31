@@ -556,6 +556,13 @@ media-ops-sort-start:
 media-ops-hnime-sort-start:
 	curl --fail --silent --show-error --request POST "$(MEDIA_OPS_URL)/api/media-ops/hnime/start"
 
+.PHONY: media-ops-worker-version media-ops-worker-version-test
+media-ops-worker-version:
+	python3 -B scripts/media-sort/worker_version.py
+
+media-ops-worker-version-test:
+	python3 -B scripts/media-sort/test_worker_version.py
+
 media-ops-sort-status:
 	curl --fail --silent --show-error "$(MEDIA_OPS_URL)/api/media-ops/progress$(if $(strip $(MEDIA_OPS_RUN_ID)),?runId=$(MEDIA_OPS_RUN_ID))"
 
