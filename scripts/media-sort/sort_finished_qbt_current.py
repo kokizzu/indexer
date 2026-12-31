@@ -99,6 +99,18 @@ KNOWN_COMPLETED_FILM_ROUTES = (
         ("Spider-Man Brand New Day", "Spider-Man 2026 Brand New Day"),
     ),
     (
+        "the8yearengagement", 2017, "eastern", "The 8-Year Engagement, 8 Nen Goshi no Hanayome",
+        ("The 8-Year Engagement", "The 8-Year-Old Bride", "8 Nen Goshi no Hanayome"),
+    ),
+    (
+        "the8yearoldbride", 2017, "eastern", "The 8-Year Engagement, 8 Nen Goshi no Hanayome",
+        ("The 8-Year Engagement", "The 8-Year-Old Bride", "8 Nen Goshi no Hanayome"),
+    ),
+    (
+        "8nengoshinohanayome", 2017, "eastern", "The 8-Year Engagement, 8 Nen Goshi no Hanayome",
+        ("The 8-Year Engagement", "The 8-Year-Old Bride", "8 Nen Goshi no Hanayome"),
+    ),
+    (
         "thefurthermisadventuresofcliffbooth", 2026, "western_sequels",
         "The Further Mis-Adventures of Cliff Booth",
         ("The Further Mis-Adventures of Cliff Booth", "Untitled Cliff Booth Movie"),
@@ -1887,6 +1899,16 @@ def known_completed_film_rule(name: str, source: Path) -> Rule | None:
                 "anime_movie",
                 ANIME_FINAL,
                 f"{display} {year}",
+                aliases,
+                year=year,
+            )
+
+        if category == "eastern":
+            return Rule(
+                "the_8_year_engagement_2017",
+                "eastern_movie",
+                EASTERN_MOVIE_ROOT,
+                display,
                 aliases,
                 year=year,
             )
@@ -4540,6 +4562,30 @@ def destination_for(
         target = rule.root / f"{rule.display} {suffix}"
         return target, target, old if old and old != target else None, set(), []
 
+    if rule.kind == "eastern_movie":
+        if rule.year is None:
+            raise ValueError("eastern movie route is missing its release year")
+        matches = known_movie_dirs(rule.root, rule.aliases, rule.year)
+        if len(matches) > 1:
+            canonical = norm(f"{rule.display} {rule.year}")
+            canonical_matches = [
+                folder for folder in matches
+                if norm(folder_base(folder.name)) == canonical
+            ]
+            if len(canonical_matches) != 1:
+                raise ValueError(
+                    f"multiple existing folders for {rule.display} {rule.year}: "
+                    f"{', '.join(str(path) for path in matches)}"
+                )
+            raise ValueError(
+                f"canonical eastern movie folder and alternate folder both exist for "
+                f"{rule.display} {rule.year}: {', '.join(str(path) for path in matches)}"
+            )
+        old = matches[0] if matches else None
+        suffix = "[w0]=raw" if rule.key == "the_8_year_engagement_2017" else "[w0]"
+        target = rule.root / f"{rule.display} {rule.year} {suffix}"
+        return target, target, old if old and old != target else None, set(), []
+
     if rule.key == "robot_girls_z_s01_grouped_batch":
         if source is None:
             raise ValueError("Robot Girls Z grouped batch source is unresolved")
@@ -5916,6 +5962,7 @@ def build_plan(
                     row["reason"] = "qB batch move, detach and flatten the reviewed release folder"
             if rule.kind in {
                 "anime_movie_existing", "western_movie_existing", "eastern_movie_existing",
+                "eastern_movie",
             }:
                 row["cleanup_extras"] = cleanup_snapshot(qbt_auxiliary_cleanup(info, client))
             elif (

@@ -7666,8 +7666,10 @@ def main() -> None:
         base = Path(temp)
         old_anime_final = MODULE.ANIME_FINAL
         old_western_movie_root = MODULE.WESTERN_MOVIE_ROOT
+        old_eastern_movie_root = MODULE.EASTERN_MOVIE_ROOT
         MODULE.ANIME_FINAL = base / "anime"
         MODULE.WESTERN_MOVIE_ROOT = base / "western"
+        MODULE.EASTERN_MOVIE_ROOT = base / "eastern"
         sequel_folder = MODULE.WESTERN_MOVIE_ROOT / "_wSequels" / "Spider-Man 2026 Brand New Day [w0]"
         sequel_folder.mkdir(parents=True)
         MODULE.reset_library_index()
@@ -7693,16 +7695,32 @@ def main() -> None:
             ("Superman 2025", "western", "Superman 2025"),
             ("The Naked Gun 2025", "western", "The Naked Gun 2025"),
             ("The.Secret.of.NIMH.1982", "anime", "The Secret of NIMH 1982"),
+            (
+                "The 8-Year Engagement (2017)",
+                "eastern",
+                "The 8-Year Engagement, 8 Nen Goshi no Hanayome",
+            ),
         )
         try:
             for title, category, display in routes:
                 source = base / "downloads" / f"{title}.mkv"
                 rule = MODULE.rule_for(None, {"name": title}, source)
                 assert rule is not None, title
-                assert rule.kind == ("anime_movie" if category == "anime" else "western_movie_existing"), rule
+                expected_kind = {
+                    "anime": "anime_movie",
+                    "eastern": "eastern_movie",
+                }.get(category, "western_movie_existing")
+                assert rule.kind == expected_kind, rule
                 assert rule.display == display, rule
                 if category == "anime":
                     assert rule.root == MODULE.ANIME_FINAL, rule
+                elif category == "eastern":
+                    assert rule.root == MODULE.EASTERN_MOVIE_ROOT, rule
+                    destination, _, rename_from, _, _ = MODULE.destination_for(rule, source)
+                    assert destination == MODULE.EASTERN_MOVIE_ROOT / (
+                        "The 8-Year Engagement, 8 Nen Goshi no Hanayome 2017 [w0]=raw"
+                    ), destination
+                    assert rename_from is None, rename_from
                 elif category == "western_sequels":
                     expected_root = sequel_folder if display.startswith("Spider-Man") else (
                         MODULE.WESTERN_MOVIE_ROOT / "_wSequels" / f"{display} [w0]"
@@ -7710,6 +7728,39 @@ def main() -> None:
                     assert rule.root == expected_root, rule
                 else:
                     assert rule.root == MODULE.WESTERN_MOVIE_ROOT / f"_w{rule.year}" / f"{display} [w0]", rule
+
+            for alias_title in (
+                "The 8-Year Engagement (2017)",
+                "The 8-Year-Old Bride (2017)",
+                "8 Nen Goshi no Hanayome (2017)",
+            ):
+                alias_rule = MODULE.rule_for(
+                    None,
+                    {"name": alias_title},
+                    base / "downloads" / f"{alias_title}.mkv",
+                )
+                assert alias_rule is not None and alias_rule.kind == "eastern_movie", alias_rule
+                assert alias_rule.display == "The 8-Year Engagement, 8 Nen Goshi no Hanayome", alias_rule
+
+            eastern_release = MODULE.EASTERN_MOVIE_ROOT / (
+                "The 8-Year Engagement (2017) [BluRay] [1080p] [YTS.AM]"
+            )
+            eastern_release.mkdir(parents=True)
+            eastern_source = eastern_release / (
+                "The.8-Year.Engagement.2017.1080p.BluRay.x264-[YTS.AM].mp4"
+            )
+            eastern_source.write_bytes(b"verified eastern film")
+            eastern_rule = MODULE.rule_for(
+                None,
+                {"name": "The 8-Year Engagement (2017)"},
+                eastern_source,
+            )
+            assert eastern_rule is not None and eastern_rule.kind == "eastern_movie", eastern_rule
+            destination, _, rename_from, _, _ = MODULE.destination_for(eastern_rule, eastern_source)
+            assert destination == MODULE.EASTERN_MOVIE_ROOT / (
+                "The 8-Year Engagement, 8 Nen Goshi no Hanayome 2017 [w0]=raw"
+            ), destination
+            assert rename_from == eastern_release, rename_from
 
             year_root = MODULE.WESTERN_MOVIE_ROOT / "_w2025"
             source = base / "downloads" / "Ballerina From the World of John Wick 2025.mkv"
@@ -7769,6 +7820,7 @@ def main() -> None:
         finally:
             MODULE.ANIME_FINAL = old_anime_final
             MODULE.WESTERN_MOVIE_ROOT = old_western_movie_root
+            MODULE.EASTERN_MOVIE_ROOT = old_eastern_movie_root
             MODULE.reset_library_index()
 
     print("PASS Kusuriya alias/numbering, title routing, coverage markers, qB hash selection and completed film routes")
