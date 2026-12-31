@@ -203,6 +203,56 @@ func TestRecoverArrivalClaim(t *testing.T) {
 	}
 }
 
+func TestPriorityOnPreUpgradeStore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ops.sqlite")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	run := Run{ID: "scan", QueueName: "integrity-check", Task: "full-video-decode"}
+	items := []PlanItem{{ID: "busy", State: "pending"}, {ID: "next", State: "pending"}}
+	if _, _, err := s.EnqueueRunWithItemsUnique(run, items); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.ClaimNextRun(run.QueueName); err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	if err := s.UpdateItem(run.ID, "busy", "running", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("DROP TABLE media_ops_integrity_priority"); err != nil {
+		t.Fatal(err)
+	}
+	w, err := AttachWorker(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	ids := []string{"next"}
+	if _, err := w.PrioritizeIntegrity(run.ID, ids, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.PrioritizeIntegrity(run.ID, []string{"next", "busy"}, true); err == nil {
+		t.Fatal("accepted active claim")
+	}
+	var tables int
+	if err := s.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='media_ops_integrity_priority'").Scan(&tables); err != nil || tables != 0 {
+		t.Fatalf("preview or rejected batch changed schema: %d %v", tables, err)
+	}
+	for range 2 {
+		if _, err := w.PrioritizeIntegrity(run.ID, ids, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := s.IntegrityPriorities(run.ID); err != nil || len(got) != 1 || got[0] != "next" {
+		t.Fatalf("saved priorities %v: %v", got, err)
+	}
+	if snap, err := s.SnapshotForRun(run.ID); err != nil || snap.Run.Running != 1 || snap.Run.Pending != 1 {
+		t.Fatalf("scan disturbed: %+v %v", snap.Run, err)
+	}
+}
+
 func TestAttachWorkerLeavesScanRunning(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "live #1.sqlite")
 	if w, err := AttachWorker(path); err == nil {

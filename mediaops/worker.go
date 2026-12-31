@@ -43,6 +43,13 @@ func (s *Store) PrioritizeIntegrity(run string, ids []string, apply bool) ([]Pla
 		return nil, err
 	}
 	defer tx.Rollback()
+	// An attached worker may be newer than the service. Bootstrap only this
+	// queue in the same transaction as the selection, never run startup recovery.
+	if apply {
+		if _, err := tx.Exec(integrityPrioritySchema); err != nil {
+			return nil, fmt.Errorf("initialize integrity priorities: %w", err)
+		}
+	}
 	items := make([]PlanItem, 0, len(ids))
 	seen := map[string]bool{}
 	for _, id := range ids {
