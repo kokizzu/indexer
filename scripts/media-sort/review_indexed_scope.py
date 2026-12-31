@@ -350,6 +350,11 @@ def member_number(stem, season, aliases, ranges):
     if not plain:
         return None
     ep = int(plain[2])
+    # DeadFish uses a bare season suffix with local episode numbers.
+    if "teekyuu" in aliases and season in range(2, 10):
+        numbered = re.fullmatch(r"(?i)Teekyuu? ([2-9])", plain[1])
+        if numbered:
+            return ep if int(numbered[1]) == season and 1 <= ep <= 12 else None
     # Fansubs with an explicit season use local numbers, not the series offset.
     tagged = re.fullmatch(r"(?i)(.+?)\s+S(?:eason\s+)?(\d{1,3})", plain[1])
     if tagged:
@@ -684,6 +689,8 @@ VERIFIED_FIRST_SEASONS = {
 
 
 INSTALLMENT_ALIASES = (
+    # https://en.wikipedia.org/wiki/List_of_Teekyu_episodes
+    *((n, 12, {"teekyuu", "teekyu", "てーきゅう"}) for n in range(1, 10)),
     *((season, 6, sorter.MAXTON_KEYS) for season in (2, 3)),
     (1, 6, sorter.BEYOND_BARS_KEYS),
     # https://www.netflix.com/title/82082996

@@ -697,6 +697,23 @@ class FollowUpTest(unittest.TestCase):
                 for tag in ("OVA", "Special"):
                     self.assertIsNone(review.member_number(files[0].stem.replace("ONA", tag), 1, aliases, ranges))
 
+    def test_teekyuu_numbered_seasons_use_local_episode_numbers(self):
+        for season, year, owned, marker in (
+            (5, 2015, {1}, "1"),
+            (7, 2016, {1}, "1"),
+            (9, 2017, {1, 2, 5, 7}, "-2,5,7"),
+        ):
+            title = f"Teekyuu S{season:02} {year} [{marker}of12Ew0]"
+            files = [Path(f"[DeadFish] Teekyuu {season} - {n:02} [720p][AAC].mp4") for n in owned]
+            offered = []
+            review.episodes(title, files, lambda: [],
+                            on_gaps=lambda *args: offered.append(args[-1]))
+            self.assertEqual(offered, [set(range(1, 13)) - owned])
+            aliases, ranges, _ = review.season_identity("Teekyuu", season)
+            for stem in ("Teekyuu 3 - 01", "Teekyuu - 01", f"Teekyuu {season} - 01 - Special",
+                         f"Teekyuu {season} - 13", "Takamiya Nasuno Desu!: Teekyuu Spin-off - 01"):
+                self.assertIsNone(review.member_number(stem, season, aliases, ranges), stem)
+
     def test_short_season_recovery_uses_actual_ranges(self):
         for title, year, first, last, total in (
             ("Kowabon", 2015, 1, 3, 13),
