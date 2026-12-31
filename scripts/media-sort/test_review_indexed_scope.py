@@ -743,6 +743,20 @@ class FollowUpTest(unittest.TestCase):
             self.assertIsNone(review.member_number(other + " - 03", 3, {"rainycocoainhawaii"}, []))
         self.assertIsNone(review.member_number(files[0].stem, 1, {"ameirococoainhawaii"}, []))
 
+    def test_short_series_verified_counts_offer_only_missing_episodes(self):
+        cases = (
+            ("Chou Shounen Tanteidan NEO, Super Boy Detective NEO S01 2017 [2-2of13Ew0]",
+             "[DeadFish] Chou Shounen Tanteidan Neo - 02 [720p][AAC].mp4", 2),
+            ("3-Nen D-Gumi Glass no Kamen, The Glass Mask Year 3 Class D S01 2016 [13-13of13Ew0]",
+             "[HorribleSubs] 3-Nen D-Gumi Glass no Kamen - 13 [480p].mkv", 13),
+        )
+        for title, filename, existing in cases:
+            with self.subTest(title=title):
+                offered = []
+                review.episodes(title, [Path(filename)], lambda: [], on_gaps=lambda *args: offered.append(args[-1]))
+                self.assertEqual(offered, [set(range(1, 14)) - {existing}])
+        self.assertNotIn(13, review.season_identity("Glass no Kamen", 1)[2])
+
     def test_nasuno_short_release_name_does_not_match_teekyuu(self):
         aliases, ranges, totals = review.season_identity("Takamiya Nasuno Desu!: Teekyuu Spin-off", 1)
         stem = "[Commie] Takamiya Nasuno Desu! - 01 [A24A2396]"
