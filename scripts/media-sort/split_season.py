@@ -10,7 +10,19 @@ from sort_finished_qbt_current import ANIME_FINAL, ANIME_STAGING, norm, prefligh
 def coverage(names, title, season, total):
     keys = {norm(part) for part in title.split(", ") if norm(part)}
     numbers = []
+    specials = title.partition(", ")[0].endswith(" Special")
     for name in names:
+        if season == 1 and specials:
+            match = re.fullmatch(r"\[DeadFish\] (.+?) - (\d{2}) - Special \[BD\]\[720p\]\[AAC\]\.mp4", name)
+            if not match or norm(match[1] + " Special") not in keys:
+                raise ValueError(f"unexpected special: {name}")
+            numbers.append(int(match[2]))
+            continue
+        if season == 1:
+            release = re.fullmatch(r"\[SubsPlease\] (.+?) - (\d{2}) \(480p\) \[[0-9A-F]{8}\]\.mkv", name)
+            if release and norm(release[1]) in keys:
+                numbers.append(int(release[2]))
+                continue
         match = re.fullmatch(r"(.+?)\.S(\d+)E(\d+)(?:\.\d{3,4}p\..+)?\.mkv", name, re.I)
         if not match or norm(match[1]) not in keys or int(match[2]) != season:
             raise ValueError(f"unexpected season member: {name}")
