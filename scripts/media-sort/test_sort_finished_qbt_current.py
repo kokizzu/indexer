@@ -1018,6 +1018,7 @@ def test_qbt_move_detaches_before_cleanup_sidecars() -> None:
         }
         original_integrity = MODULE.verify_media_integrity
         original_sleep = MODULE.time.sleep
+
         MODULE.verify_media_integrity = MODULE.sha256_file
         MODULE.time.sleep = lambda _seconds: None
         try:
@@ -1186,7 +1187,12 @@ def test_qbt_duplicate_delete_waits_for_async_removal() -> None:
         }
         original_integrity = MODULE.verify_media_integrity
         original_sleep = MODULE.time.sleep
-        MODULE.verify_media_integrity = MODULE.sha256_file
+
+        def missing_cached_receipt(path: Path, *, cache_only: bool = False) -> None:
+            assert cache_only, "duplicate keeper verification must not start a full decode"
+            raise ValueError(f"No matching full-decode receipt: {path}")
+
+        MODULE.verify_media_integrity = missing_cached_receipt
         MODULE.time.sleep = lambda _seconds: None
         try:
             qbt = DelayedDeleteQbt()
@@ -3154,6 +3160,10 @@ def main() -> None:
         test_traffic_cops_does_not_alias_cops()
         print("PASS All New Traffic Cops does not match the unrelated Cops series")
         return
+    if focused_case == "duplicate-cache-only":
+        test_qbt_duplicate_delete_waits_for_async_removal()
+        print("PASS duplicate deletion uses cached-only keeper verification")
+        return
     if focused_case:
         raise SystemExit(f"unknown MEDIA_SORT_TEST_CASE: {focused_case}")
     test_preferred_episode_in_stale_marker_folder()
@@ -4982,7 +4992,7 @@ def main() -> None:
                 ({"hash": "qbt-symlink", "name": qbt_alias.name}, qbt_alias),
                 ({"hash": "library-keeper", "name": physical_keeper.name}, physical_keeper),
             ]
-            MODULE.verify_media_integrity = lambda _path: "playable"
+            MODULE.verify_media_integrity = lambda _path, **_kwargs: "playable"
             MODULE.planner_keeper_pass = lambda _path: True
             same_file_rule_for = MODULE.rule_for
             try:
@@ -6679,7 +6689,7 @@ def main() -> None:
             "destination": str(moved_keeper_path),
         }
         old_verify = MODULE.verify_media_integrity
-        MODULE.verify_media_integrity = lambda path: "playable" if Path(path).is_file() else None
+        MODULE.verify_media_integrity = lambda path, **_kwargs: "playable" if Path(path).is_file() else None
         try:
             assert MODULE.verify_rows(AbsentQbt(), [delete_row], [keeper_result]) == 0, {
                 "source_exists": removed_source.exists(),
@@ -6734,7 +6744,7 @@ def main() -> None:
             {"hash": "judas-doumo-hash", "result": "deleted_qbt_duplicate_and_merged"},
         ]
         old_verify = MODULE.verify_media_integrity
-        MODULE.verify_media_integrity = lambda path: "playable" if Path(path).is_file() else None
+        MODULE.verify_media_integrity = lambda path, **_kwargs: "playable" if Path(path).is_file() else None
         try:
             failures = MODULE.verify_rows(AbsentQbt(), rows, results)
             assert failures == 0, {
@@ -6798,7 +6808,7 @@ def main() -> None:
             ("Black Clover",), 2, 12, year=2026, total=13,
         )
         MODULE.rule_for = lambda _client, _info, _source: clover_rule
-        MODULE.verify_media_integrity = MODULE.sha256_file
+        MODULE.verify_media_integrity = lambda path, **_kwargs: MODULE.sha256_file(path)
         MODULE.time.sleep = lambda _seconds: None
         try:
             client = BlackCloverDuplicateQbt()

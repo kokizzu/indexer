@@ -7842,6 +7842,16 @@ def check_season_rename_members(folder: Path, row: dict[str, str]) -> None:
                     raise ValueError(f"unplanned file in season rename: {path}")
 
 
+def verify_duplicate_keeper_cached(path: Path) -> None:
+    """Reject known bad keepers without starting a decode during duplicate cleanup."""
+    try:
+        verify_media_integrity(path, cache_only=True)
+    except ValueError as exc:
+        if str(exc).startswith("No matching full-decode receipt:"):
+            return
+        raise
+
+
 def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                pins: PinnedPaths | None = None) -> list[dict[str, str]]:
     results: list[dict[str, str]] = []
@@ -8020,7 +8030,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                     results.append(result)
                     continue
                 try:
-                    verify_media_integrity(keeper)
+                    verify_duplicate_keeper_cached(keeper)
                     verify_cleanup_entries(row.get("cleanup_extras", "[]"), current_qbt_paths(client))
                 except Exception as exc:
                     result["detail"] = f"keeper playability check failed; duplicate retained: {exc}"
@@ -8654,7 +8664,9 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
                         keeper = Path(destination_text)
                         break
             try:
-                keeper_ok = keeper.is_file() and verify_media_integrity(keeper) is not None
+                keeper_ok = keeper.is_file()
+                if keeper_ok:
+                    verify_duplicate_keeper_cached(keeper)
             except Exception:
                 keeper_ok = False
             retained_same_file = bool(
