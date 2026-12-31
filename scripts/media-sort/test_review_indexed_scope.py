@@ -677,6 +677,26 @@ class FollowUpTest(unittest.TestCase):
         self.assertEqual(check(range(1, 14)), [])
         self.assertEqual(check([*range(1, 13), 15]), [])
 
+    def test_short_series_gaps_exclude_owned_versions_and_specials(self):
+        for title, release, count, total in (
+            ("Kaijuu Girls, Ultra Kaijuu Gijinka Keikaku, Kaiju Girls",
+             "Kaijuu Girls: Ultra Kaijuu Gijinka Keikaku", 5, 12),
+            ("Double Circle", "Double Circle", 3, 6),
+            ("Ozmafia!!", "Ozmafia!!", 3, 12),
+        ):
+            suffix = "" if title == "Ozmafia!!" else " - ONA"
+            files = [Path(f"[DeadFish] {release} - {n:02}{'v3' if n == 1 else ''}{suffix} [720p][AAC].mp4")
+                     for n in range(1, count + 1)]
+            offered = []
+            review.episodes(f"{title} S01 2016 [{count}of{total}Ew0]", files, lambda: [],
+                            on_gaps=lambda *args: offered.append(args[-1]))
+            self.assertEqual(offered, [set(range(count + 1, total + 1))], title)
+            aliases, ranges, _ = review.season_identity(title, 1)
+            self.assertIsNone(review.member_number(files[0].stem, 2, aliases, ranges))
+            if suffix:
+                for tag in ("OVA", "Special"):
+                    self.assertIsNone(review.member_number(files[0].stem.replace("ONA", tag), 1, aliases, ranges))
+
     def test_head_start_at_birth_missing_tail_and_alias_owner(self):
         title = "Head Start at Birth, 0-saiji Start Dash Monogatari S01 2024 [2of12Ew0]"
         files = [Path(f"Head.Start.at.Birth.S01E{n:02}.1080p.OV.WEB-DL.JPN.mkv") for n in (1, 2)]

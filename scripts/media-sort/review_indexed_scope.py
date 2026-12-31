@@ -335,6 +335,9 @@ def member_number(stem, season, aliases, ranges):
     # Preserve exact release tags for season-specific matchers above (e.g. 12-sai).
     if deadfish:
         stem = re.sub(r"(?<=\[720p\])\[AAC\]$", "", stem)
+        # These web series label every regular episode as an ONA.
+        if season == 1 and aliases & {"doublecircle", "kaijuugirlsultrakaijuugijinkakeikaku"}:
+            stem = re.sub(r" - ONA(?= \[720p\]$)", "", stem)
     plain = re.fullmatch(
         r"(?i)(.+?)\s+[-–—]\s+(\d{1,4})(?:\s*v\d+)?"
         r"(?:\s*(?:\[(?:[a-f0-9]{8}|MultiSub|Multiple Subtitles?|\d{3,4}p[^]]*)\]|\(\d{3,4}p\)))*"
@@ -773,6 +776,12 @@ INSTALLMENT_ALIASES = (
     (1, 12, {"boushokunoberserk", "berserkofgluttony"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=10737 groups TV 01-13 in three videos.
     (1, 13, {"mangirl", "まんがーる"}),
+    # https://en.wikipedia.org/wiki/Double_Circle_(web_series)
+    (1, 6, {"doublecircle", "ダブルサークル"}),
+    # https://www.anica.jp/anime/1298/ozmafia
+    (1, 12, {"ozmafia", "オズマフィア"}),
+    # https://en.wikipedia.org/wiki/Kaiju_Girls (first web season only)
+    (1, 12, {"kaijuugirls", "kaijugirls", "kaijuugirlsultrakaijuugijinkakeikaku"}),
     # https://anilist.co/anime/177879/ (season one only)
     (1, 12, {"headstartatbirth", "0saijistartdashmonogatari", "0歳児スタートダッシュ物語"}),
     # https://animestore.docomo.ne.jp/animestore/ci_pc?workId=27182 (01-13)
