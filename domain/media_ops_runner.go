@@ -1233,7 +1233,7 @@ func guardPlanItems(items []mediaops.PlanItem) {
 }
 
 func conflictingCleanupEpisodeIdentity(item mediaops.PlanItem) string {
-	if item.MergeCount > 0 {
+	if item.MergeCount > 0 || item.Action == "merge_qbt_batch" {
 		return ""
 	}
 	sourceIDs := episodeIDSet(filepath.Base(item.SourcePath))

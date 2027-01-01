@@ -462,6 +462,7 @@ func planItemsFromRows(rows []map[string]string) ([]PlanItem, error) {
 			ID: id, Title: firstNonEmpty(row["qbt_name"], id), State: state,
 			SourcePath: strings.TrimSpace(row["source"]), DestinationPath: destination, DestinationScope: destinationScope,
 			Category: categoryFrom(destination), SizeBytes: size, Reason: reason, MergeCount: mergeCount,
+			Action: strings.TrimSpace(row["action"]),
 		}
 		if strings.TrimSpace(row["merge_plan"]) != "" || strings.TrimSpace(row["merge_sources"]) != "" {
 			changes, changeErr := readPlanPathChanges(row["merge_plan"], row["merge_sources"], destinationScope)

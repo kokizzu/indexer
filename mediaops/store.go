@@ -73,6 +73,7 @@ type PlanItem struct {
 	FileModifiedAt   int64        `json:"fileModifiedAt"`
 	Reason           string       `json:"reason"`
 	Error            string       `json:"error,omitempty"`
+	Action           string       `json:"-"`
 	CleanupPaths     []string     `json:"-"`
 	PathChanges      []PathChange `json:"-"`
 	Payload          []byte       `json:"-"`

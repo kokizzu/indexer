@@ -603,6 +603,32 @@ func TestNextMediaOpsBatchAppliesOneItemThenReplans(t *testing.T) {
 	}
 }
 
+func TestGuardPlanItemsKeepsBatchMergeCleanupOutOfSingleEpisodeGuard(t *testing.T) {
+	items := []mediaops.PlanItem{
+		{
+			ID: "batch", State: "pending",
+			Action:       "merge_qbt_batch",
+			SourcePath:   "/library/_as-new/Atashinchi NEXT S01E01.mkv",
+			CleanupPaths: []string{"/library/_as/Atashinchi NEXT S01E02.mkv", "/library/_as/Atashinchi NEXT S01E04.mkv"},
+			Reason:       "merge complete season batch",
+		},
+		{
+			ID: "single", State: "pending",
+			SourcePath:   "/library/_as-new/Example S01E01.mkv",
+			CleanupPaths: []string{"/library/_as/Example S01E02.mkv"},
+			Reason:       "move: single-file cleanup",
+		},
+	}
+
+	guardPlanItems(items)
+	if items[0].State != "pending" || strings.Contains(items[0].Reason, "safety hold") {
+		t.Fatalf("multi-episode batch was incorrectly held: %+v", items[0])
+	}
+	if items[1].State != "held" || !strings.Contains(items[1].Reason, "cleanup candidate episode identity") {
+		t.Fatalf("single-file conflict lost its safety hold: %+v", items[1])
+	}
+}
+
 func TestMediaOpsRetainedFileDetach(t *testing.T) {
 	for _, verify := range []string{"verify PASS Example", "verify FAIL Example", "verify PASS Other", "nothing selected"} {
 		t.Run(verify, func(t *testing.T) {

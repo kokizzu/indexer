@@ -133,6 +133,22 @@ func TestReadPlanPreservesOnlyApplyRowsAsPending(t *testing.T) {
 	}
 }
 
+func TestReadPlanPreservesActionForRunnerGuards(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plan.tsv")
+	data := "action\tstatus\thash\tqbt_name\tsource\tdestination_dir\tdestination\treason\n" +
+		"merge_qbt_batch\tapply\thash-1\tExample S01\t/incoming/Example S01E01.mkv\t/library/Example S01\t/library/Example S01\tvalidated batch\n"
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	items, err := ReadPlan(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Action != "merge_qbt_batch" {
+		t.Fatalf("plan action not preserved for runner guard: %+v", items)
+	}
+}
+
 func TestReadPlanCapturesSuccessfulSeasonMergeIndexChanges(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "plan.tsv")
 	data := "action\tstatus\thash\tqbt_name\tsource\tdestination_dir\tdestination\tmerge_plan\tmerge_sources\treason\n" +
