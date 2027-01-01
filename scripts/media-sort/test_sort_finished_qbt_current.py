@@ -3600,6 +3600,10 @@ def test_odebu_aliases_merge_english_and_japanese_season_folders() -> None:
         display, aliases = MODULE.known_anime_aliases(query)
         assert display == canonical, (query, display)
         assert english in aliases and japanese in aliases, (query, aliases)
+    short_release = "[Judas] Odebu - S01E01.mkv"
+    short_display, short_aliases = MODULE.known_anime_aliases(MODULE.display_title(short_release))
+    assert short_display == canonical, (short_release, short_display)
+    assert english in short_aliases and japanese in short_aliases, (short_release, short_aliases)
 
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -3629,6 +3633,18 @@ def test_odebu_aliases_merge_english_and_japanese_season_folders() -> None:
             assert target == staging / f"{canonical} S01 [2of_w0]", target
             assert rename_from in {english_dir, japanese_dir}, rename_from
             assert merge_sources == [japanese_dir if rename_from == english_dir else english_dir], merge_sources
+
+            short_source = staging / short_release
+            short_rule = MODULE.rule_for(None, {"name": short_release}, short_source)
+            assert short_rule is not None and short_rule.display == canonical, short_rule
+            short_target, _, short_rename_from, _, short_merge_sources = MODULE.destination_for(
+                short_rule, short_source,
+            )
+            assert short_target == staging / f"{canonical} S01 [1of_w0]", short_target
+            assert short_rename_from in {english_dir, japanese_dir}, short_rename_from
+            assert short_merge_sources == [
+                japanese_dir if short_rename_from == english_dir else english_dir
+            ], short_merge_sources
         finally:
             MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
             MODULE.existing_season_folders.cache_clear()

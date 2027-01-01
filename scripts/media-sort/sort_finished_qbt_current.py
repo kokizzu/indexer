@@ -1125,7 +1125,8 @@ def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
         aliases = ("Gakkatsu!", "Gakkatsu! 2nd Season")
         return aliases[0], aliases
     if (
-        "odebuakujoni" in normalized
+        normalized == "odebu"
+        or "odebuakujoni" in normalized
         or "thefinalbossprinceissomehowobsessedwiththechubbyvillainessreincarnatedme" in normalized
     ):
         aliases = (
