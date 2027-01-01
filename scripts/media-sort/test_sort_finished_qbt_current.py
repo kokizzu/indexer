@@ -51,6 +51,36 @@ def test_review_hold_survives_isolated_plans_and_stale_apply() -> None:
             assert MODULE.apply_rows(object(), [stale])[0]["result"] == "error"
 
 
+def test_pinned_file_check_accepts_resolved_mount_alias() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        keeper = root / "keeper.mkv"
+        alias = root / "mount-alias" / "keeper.mkv"
+        alias.parent.mkdir()
+        keeper.write_bytes(b"verified keeper")
+        alias.symlink_to(keeper)
+
+        class Pins:
+            @staticmethod
+            def resolve(path):
+                return Path(path).resolve(strict=True)
+
+        MODULE.verify_pinned_file(Pins(), alias, len(b"verified keeper"))
+        impostor = root / "impostor.mkv"
+        impostor.write_bytes(b"verified keeper")
+        class WrongPins:
+            @staticmethod
+            def resolve(_path):
+                return impostor
+
+        try:
+            MODULE.verify_pinned_file(WrongPins(), alias, len(b"verified keeper"))
+        except ValueError as exc:
+            assert "does not resolve to the pinned file" in str(exc)
+        else:
+            raise AssertionError("same-size but different file passed pinned identity verification")
+
+
 def test_nested_subtitle_after_partial_merge() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -3261,6 +3291,10 @@ def main() -> None:
     test_selected_plan_skips_only_unrelated_incomplete_temp_manifests()
     test_suspicious_zip_requires_rss_provenance()
     focused_case = os.environ.get("MEDIA_SORT_TEST_CASE", "").strip()
+    if focused_case == "pinned-file-identity":
+        test_pinned_file_check_accepts_resolved_mount_alias()
+        print("PASS pinned-file identity accepts resolved aliases and rejects other files")
+        return
     if focused_case == "kanata":
         test_kanata_batch_stays_in_existing_incomplete_season()
         print("PASS Kanata batch remains in the existing 24-episode incomplete season")
@@ -7843,6 +7877,8 @@ def main() -> None:
         MODULE.EASTERN_MOVIE_ROOT = base / "eastern"
         sequel_folder = MODULE.WESTERN_MOVIE_ROOT / "_wSequels" / "Spider-Man 2026 Brand New Day [w0]"
         sequel_folder.mkdir(parents=True)
+        jackass_folder = MODULE.WESTERN_MOVIE_ROOT / "_w2007" / "jackass 2 5 2007 [w0]"
+        jackass_folder.mkdir(parents=True)
         MODULE.reset_library_index()
         routes = (
             ("Ad.Astra.2019.HDRip", "western", "Ad Astra 2019"),
@@ -7852,6 +7888,7 @@ def main() -> None:
             ("Borat.2.Subsequent.Moviefilm.2020", "western", "Borat Subsequent Moviefilm 2020"),
             ("Indiana Jones And The Dial Of Destiny (2023)", "western", "Indiana Jones and the Dial of Destiny 2023"),
             ("Jackass.The.Movie.2002", "western", "Jackass The Movie 2002"),
+            ("Jackass.2.5.2007.iNTERNAL.WEB.h264-ELEVATE", "western", "Jackass 2.5 2007"),
             ("The Kissing Booth 2018 720p WEB-HD 750 MB - iExTV", "western_sequels", "The Kissing Booth 2018"),
             ("Jurassic World Rebirth 2025", "western", "Jurassic World Rebirth 2025"),
             ("La.Haine.1995", "western", "La Haine 1995"),
@@ -7871,6 +7908,11 @@ def main() -> None:
                 "eastern",
                 "The 8-Year Engagement, 8 Nen Goshi no Hanayome",
             ),
+            (
+                "The Raid (2026) HQ HDRip 1080p x264 Tam Tel Hin Man ESub",
+                "eastern",
+                "The Raid",
+            ),
         )
         try:
             for title, category, display in routes:
@@ -7888,9 +7930,14 @@ def main() -> None:
                 elif category == "eastern":
                     assert rule.root == MODULE.EASTERN_MOVIE_ROOT, rule
                     destination, _, rename_from, _, _ = MODULE.destination_for(rule, source)
-                    assert destination == MODULE.EASTERN_MOVIE_ROOT / (
-                        "The 8-Year Engagement, 8 Nen Goshi no Hanayome 2017 [w0]=raw"
-                    ), destination
+                    expected_destination = (
+                        MODULE.EASTERN_MOVIE_ROOT / "The Raid 2026 [w0]"
+                        if display == "The Raid"
+                        else MODULE.EASTERN_MOVIE_ROOT / (
+                            "The 8-Year Engagement, 8 Nen Goshi no Hanayome 2017 [w0]=raw"
+                        )
+                    )
+                    assert destination == expected_destination, destination
                     assert rename_from is None, rename_from
                 elif category == "western_sequels":
                     expected_root = sequel_folder if display.startswith("Spider-Man") else (
@@ -7898,7 +7945,10 @@ def main() -> None:
                     )
                     assert rule.root == expected_root, rule
                 else:
-                    assert rule.root == MODULE.WESTERN_MOVIE_ROOT / f"_w{rule.year}" / f"{display} [w0]", rule
+                    expected_root = jackass_folder if display == "Jackass 2.5 2007" else (
+                        MODULE.WESTERN_MOVIE_ROOT / f"_w{rule.year}" / f"{display} [w0]"
+                    )
+                    assert rule.root == expected_root, rule
 
             for alias_title in (
                 "The 8-Year Engagement (2017)",

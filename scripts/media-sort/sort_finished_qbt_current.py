@@ -84,6 +84,7 @@ KNOWN_COMPLETED_FILM_ROUTES = (
         ("Indiana Jones and the Dial of Destiny",),
     ),
     ("jackassthemovie", 2002, "western", "Jackass The Movie", ("Jackass The Movie",)),
+    ("jackass25", 2007, "western", "Jackass 2.5", ("Jackass 2.5",)),
     (
         "jurassicworldrebirth", 2025, "western", "Jurassic World Rebirth",
         ("Jurassic World Rebirth",),
@@ -102,6 +103,7 @@ KNOWN_COMPLETED_FILM_ROUTES = (
         "the8yearengagement", 2017, "eastern", "The 8-Year Engagement, 8 Nen Goshi no Hanayome",
         ("The 8-Year Engagement", "The 8-Year-Old Bride", "8 Nen Goshi no Hanayome"),
     ),
+    ("theraid", 2026, "eastern", "The Raid", ("The Raid",)),
     (
         "the8yearoldbride", 2017, "eastern", "The 8-Year Engagement, 8 Nen Goshi no Hanayome",
         ("The 8-Year Engagement", "The 8-Year-Old Bride", "8 Nen Goshi no Hanayome"),
@@ -1940,7 +1942,7 @@ def known_completed_film_rule(name: str, source: Path) -> Rule | None:
 
         if category == "eastern":
             return Rule(
-                "the_8_year_engagement_2017",
+                f"known_eastern_film_{needle}",
                 "eastern_movie",
                 EASTERN_MOVIE_ROOT,
                 display,
@@ -4630,7 +4632,7 @@ def destination_for(
                 f"{rule.display} {rule.year}: {', '.join(str(path) for path in matches)}"
             )
         old = matches[0] if matches else None
-        suffix = "[w0]=raw" if rule.key == "the_8_year_engagement_2017" else "[w0]"
+        suffix = "[w0]=raw" if rule.key == "known_eastern_film_the8yearengagement" else "[w0]"
         target = rule.root / f"{rule.display} {rule.year} {suffix}"
         return target, target, old if old and old != target else None, set(), []
 
@@ -7969,6 +7971,20 @@ def verify_duplicate_keeper_cached(path: Path) -> None:
         raise
 
 
+def verify_pinned_file(pins: PinnedPaths, path: Path, expected_size: int) -> None:
+    """Verify the pinned descriptor and caller path still name the same file."""
+    pinned = pins.resolve(path)
+    try:
+        same_file = os.path.samefile(pinned, path)
+        actual_size = pinned.stat().st_size
+    except OSError as exc:
+        raise ValueError(f"pinned file is unavailable: {path}") from exc
+    if not same_file:
+        raise ValueError(f"path does not resolve to the pinned file: {path}")
+    if actual_size != expected_size:
+        raise ValueError(f"pinned file size changed: {path}")
+
+
 def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                pins: PinnedPaths | None = None) -> list[dict[str, str]]:
     results: list[dict[str, str]] = []
@@ -8202,9 +8218,7 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                 if pins is not None:
                     pins.recheck()
                     for path, field in ((current_source, "source_size"), (keeper, "cleanup_size")):
-                        pinned = pins.resolve(path)
-                        if pinned.resolve(strict=True) != path or pinned.stat().st_size != int(row[field]):
-                            raise ValueError("duplicate or keeper changed before qB removal")
+                        verify_pinned_file(pins, path, int(row[field]))
                     pins.recheck()
                 client.delete(torrent_hash, True)
                 removed = False
