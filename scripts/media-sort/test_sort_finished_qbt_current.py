@@ -1106,17 +1106,18 @@ def test_western_download_alias_duplicate() -> None:
                     source.rename(stage / "original")
                     source.write_bytes(b"change")
 
+        def missing_cached_receipt(path: Path, *, cache_only: bool = False) -> None:
+            assert cache_only, "Western duplicate keeper verification must not start a full decode"
+            raise ValueError(f"No matching full-decode receipt: {path}")
+
         with patch.object(MODULE, "WESTERN_FINAL", root / "_ws"), \
                 patch.object(MODULE, "WESTERN_DOWNLOAD_ALIAS", alias), \
                 patch.object(MODULE, "english_subtitle_status", return_value=None) as english, \
-                patch.object(MODULE, "verify_media_integrity", MODULE.sha256_file), \
+                patch.object(MODULE, "verify_media_integrity", missing_cached_receipt), \
                 patch.object(MODULE, "PinnedPaths") as guard:
             pins = guard.return_value
             pins.resolve.side_effect = lambda path: path.resolve(strict=True)
             client = Client()
-            assert MODULE.apply_rows(client, [row], pins=pins)[0]["result"] == "error"
-            assert not client.detached and source.exists()
-            english.return_value = True
             client.shared = True
             assert MODULE.apply_rows(client, [row], pins=pins)[0]["result"] == "error"
             assert not client.detached and source.exists()
@@ -1133,6 +1134,7 @@ def test_western_download_alias_duplicate() -> None:
             result = MODULE.apply_rows(client, [row], pins=pins)[0]
             assert result["result"] == "deleted_qbt_and_file", result
             assert client.detached and not source.exists() and keeper.read_bytes() == b"keep"
+            english.assert_not_called()
 
             source = alias / "Miraculous.Tales.Of.Ladybug.and.Cat.Noir.S06E23.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv"
             source.write_bytes(b"larger")

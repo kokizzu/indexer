@@ -7833,8 +7833,7 @@ def remove_western_alias_duplicate(client, pins, row, info, source: Path, keeper
                 raise ValueError("another qB record owns the Western staging file")
 
     before = snapshot()
-    if not verify_media_integrity(keeper) or english_subtitle_status(keeper, check_untagged=True) is not True:
-        raise ValueError("Western staging keeper lacks playback or English subtitle evidence")
+    verify_duplicate_keeper_cached(keeper)
     check_owners()
     if snapshot() != before:
         raise ValueError("Western staging files changed before detach")
