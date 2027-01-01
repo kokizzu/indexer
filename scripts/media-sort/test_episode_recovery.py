@@ -455,15 +455,53 @@ class RecoveryTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     recovery.detach_batch(client, scope, digest, pins, plan["selection"])
                 rows[1]["priority"] = 1
-                read.side_effect = ValueError("no receipt")
-                with self.assertRaises(ValueError):
-                    recovery.detach_batch(client, scope, digest, pins, plan["selection"])
                 client.delete.assert_not_called()
-                read.side_effect = None
+                read.side_effect = AssertionError("decode receipt must not be read")
                 result = recovery.detach_batch(client, scope, digest, pins, plan["selection"])
                 client.delete.assert_called_once_with(digest, False)
                 self.assertTrue(result["detached"])
+                read.assert_not_called()
                 self.assertEqual(len(list(scope.iterdir())), 2)
+
+    def test_disjoint_partial_batch_detach_does_not_require_decode_receipt(self):
+        from unittest.mock import Mock
+        digest = "c" * 40
+        with tempfile.TemporaryDirectory() as root:
+            scope = Path(root) / "Kowabon S01 2015 [3of13Ew0]"
+            scope.mkdir()
+            for n in range(1, 4):
+                (scope / f"Kowabon - {n:02} (720p).mkv").write_bytes(b"old")
+            rows = []
+            for n in range(1, 14):
+                name = f"Kowabon.S01E{n:02}.mkv"
+                selected = n > 3
+                rows.append(dict(name=name, size=6, priority=int(selected),
+                                 progress=int(selected)))
+                if selected:
+                    (scope / name).write_bytes(b"new123")
+            info = dict(hash=digest, save_path=str(scope), content_path=str(scope), progress=1,
+                        amount_left=0, state="queuedUP")
+            client = Mock()
+            client.info.return_value = [info]
+            client.files.return_value = rows
+            client.delete.side_effect = lambda *args: setattr(client.info, "return_value", [])
+            pins = Mock()
+            pins.resolve.side_effect = lambda p: p
+            duplicate = scope / "Kowabon - 04 (720p).mkv"
+            duplicate.write_bytes(b"old")
+            with patch.object(recovery.review.gate, "inspect_cached_receipt",
+                              side_effect=AssertionError("decode receipt must not be read")) as read:
+                with self.assertRaisesRegex(ValueError, "already exists"):
+                    recovery.detach_batch(client, scope, digest, pins)
+                duplicate.unlink()
+                plan = recovery.detach_batch(client, scope, digest, pins)
+                self.assertEqual({record["episode"] for record in plan["files"]}, set(range(4, 14)))
+                self.assertEqual({record["verification"] for record in plan["files"]},
+                                 {"qbt-complete-size-match"})
+                result = recovery.detach_batch(client, scope, digest, pins, plan["selection"])
+                self.assertTrue(result["detached"])
+                read.assert_not_called()
+            self.assertEqual(len(list(scope.iterdir())), 13)
 
     def test_isami_singles_match_only_the_first_season(self):
         aliases = {"soarhighisami", "tobeisami"}

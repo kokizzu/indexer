@@ -721,26 +721,48 @@ def detach_batch(client, scope, digest, pins, approved=None):
         manifest = [(row["name"], row["size"], row["priority"]) for row in rows]
         numbers = set()
         files = []
+        selected_names = set()
+        total = next(iter(totals))
         for row in rows:
             if row["priority"] == 0:
                 continue
             name = row["name"]
             ep = episode(name, season, aliases, ranges)
             if (Path(name).name != name or Path(name).suffix.lower() not in sorter.VIDEO_EXTENSIONS
-                    or not ep or ep > next(iter(totals)) or ep in numbers or row["progress"] != 1):
+                    or not ep or ep > total or ep in numbers or row["progress"] != 1):
                 raise ValueError("Unexpected selected member")
             numbers.add(ep)
+            selected_names.add(name)
             path = scope / name
             pinned = pins.resolve(scope) / name
-            if pinned.is_symlink() or not pinned.is_file() or pinned.stat().st_size != row["size"]:
+            if pinned.is_symlink() or not pinned.is_file():
                 raise ValueError("Selected file missing or changed")
-            receipt = review.gate.inspect_cached_receipt(path)
-            if receipt["full_decode"] != "pass" or receipt["size"] != row["size"]:
-                raise ValueError("Missing playback verification")
-            files.append(dict(path=str(path), episode=ep, size=row["size"], sha256=receipt["sha256"],
-                              english=receipt["english_subtitle_streams"]))
+            stat = pinned.stat()
+            if stat.st_size != row["size"]:
+                raise ValueError("Selected file missing or changed")
+            files.append(dict(path=str(path), episode=ep, size=stat.st_size, device=stat.st_dev,
+                              inode=stat.st_ino, mtime_ns=stat.st_mtime_ns,
+                              verification="qbt-complete-size-match", playback="not-checked",
+                              english_subtitles="not-checked"))
         if not files or len(rows) <= len(files):
             raise ValueError("Expected a selective recovery batch")
+        pinned_scope = pins.resolve(scope)
+        for existing in pinned_scope.iterdir():
+            if existing.name in selected_names:
+                continue
+            if existing.is_symlink():
+                if existing.suffix.lower() in sorter.VIDEO_EXTENSIONS:
+                    raise ValueError("Unverified local video member")
+                continue
+            if existing.is_dir():
+                raise ValueError("Nested content in flat recovery folder")
+            if not existing.is_file() or existing.suffix.lower() not in sorter.VIDEO_EXTENSIONS:
+                continue
+            existing_ep = episode(existing.name, season, aliases, ranges)
+            if not existing_ep or existing_ep > total:
+                raise ValueError("Unresolved local video episode")
+            if existing_ep in numbers:
+                raise ValueError("Selected episode already exists in local folder")
         pins.recheck()
         return dict(hash=digest, files=files, disabled=len(rows)-len(files),
                     manifest_sha256=hashlib.sha256(json.dumps(manifest).encode()).hexdigest())
@@ -759,8 +781,12 @@ def detach_batch(client, scope, digest, pins, approved=None):
         time.sleep(0.25)
     pins.recheck()
     for item in result["files"]:
-        receipt = review.gate.inspect_cached_receipt(Path(item["path"]))
-        if receipt["sha256"] != item["sha256"] or receipt["size"] != item["size"]:
+        path = Path(item["path"])
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError("Detached but retained file changed")
+        stat = path.stat()
+        if (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns) != (
+                item["device"], item["inode"], item["size"], item["mtime_ns"]):
             raise RuntimeError("Detached but retained file changed")
     pins.recheck()
     return dict(result, detached=True)

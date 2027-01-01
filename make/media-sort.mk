@@ -657,12 +657,13 @@ media-ops-followup-test:
 # Review the replacement edition/language before apply. This never removes the old file.
 # Inspect every priority in the metadata-only plan before applying its selection.
 # Only for an approved raw fallback, pass MEDIA_RAW_BATCH_HASH=<reviewed infohash>
-# to both plan and apply. English verification remains required before detach.
+# to both plan and apply. qB-complete files can detach without decode when episode IDs are disjoint;
+# playback and English-subtitle verification are separate follow-ups.
 # For approved mixed orders, pass MEDIA_STORY_ORDER as JSON with local filenames
 # mapped to [bytes, production number] and wanted pack numbers to [production number, title].
 # For an interrupted stopped batch, replan with MEDIA_BATCH_RESUME_HASH before starting.
 # Selective batch completion: MEDIA_REVIEW_SCOPE and QBT_DETACH_HASH; apply the reviewed
-# MEDIA_RECOVERY_SELECTION only after checking exact members and English coverage.
+# MEDIA_RECOVERY_SELECTION only after checking exact members and local episode disjointness.
 # manifest: QBT_SEARCH_ID and MEDIA_BATCH_INDEX only; inspect names without adding a torrent.
 # After alias and ownership review: specials-plan with MEDIA_SPECIAL_TITLE and
 # MEDIA_SPECIAL_COUNT selects only S00SP01..N. Review before specials-apply.
