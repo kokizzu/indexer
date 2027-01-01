@@ -1113,6 +1113,15 @@ NARUMI_KEYS = {norm(name) for name in (*NARUMI_SHORTS, NARUMI_LABEL)}
 def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     lower = title.casefold()
     normalized = norm(title)
+    if (
+        "odebuakujoni" in normalized
+        or "thefinalbossprinceissomehowobsessedwiththechubbyvillainessreincarnatedme" in normalized
+    ):
+        aliases = (
+            "The Final-Boss Prince Is Somehow Obsessed with the Chubby Villainess Reincarnated Me",
+            "Odebu Akujo ni Tensei Shitara",
+        )
+        return ", ".join(aliases), aliases
     if normalized in NARUMI_KEYS:
         return NARUMI_LABEL, NARUMI_SHORTS
     if normalized in TENSEI_ELF_KEYS:
@@ -4974,11 +4983,15 @@ def destination_for(
         season_matches = list(re.finditer(rf"\sS0*{rule.season}(?=\D|$)", old.name, re.IGNORECASE))
         if season_matches:
             season_match = season_matches[-1]
+            old_title = old.name[:season_match.start()].strip()
+            rule_alias_keys = {norm(alias) for alias in rule.aliases if norm(alias)}
             trailing_title = norm(old.name[season_match.end():])
-            if any(norm(alias) and norm(alias) in trailing_title for alias in rule.aliases):
+            if len(rule_alias_keys) > 1 and norm(old_title) in rule_alias_keys:
+                display = rule.display
+            elif any(norm(alias) and norm(alias) in trailing_title for alias in rule.aliases):
                 display = ", ".join(rule.aliases)
             else:
-                display = old.name[:season_match.start()].strip()
+                display = old_title
     if rule.key == "final_table_2026":
         display = ", ".join(rule.aliases)
     elif rule.key == "the_husband_2026":

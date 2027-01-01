@@ -3398,8 +3398,61 @@ def test_narumi_shorts_share_bilingual_season_not_main_series() -> None:
         assert MODULE.matching_dirs(root, aliases, 1) == [season]
 
 
+def test_odebu_aliases_merge_english_and_japanese_season_folders() -> None:
+    english = "The Final-Boss Prince Is Somehow Obsessed with the Chubby Villainess Reincarnated Me"
+    japanese = "Odebu Akujo ni Tensei Shitara"
+    canonical = f"{english}, {japanese}"
+    for query in (
+        english,
+        english.replace(" ", ".") + " S01E01.1080p.WEB-DL",
+        japanese,
+        f"{japanese}, {english}",
+    ):
+        display, aliases = MODULE.known_anime_aliases(query)
+        assert display == canonical, (query, display)
+        assert english in aliases and japanese in aliases, (query, aliases)
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        staging = root / "_as-new"
+        final = root / "_as"
+        staging.mkdir()
+        final.mkdir()
+        english_dir = staging / f"{english} S01 [1of_w0]"
+        japanese_dir = staging / f"{japanese} S01 [1of_w0]"
+        english_dir.mkdir()
+        japanese_dir.mkdir()
+        (english_dir / "The.Final-Boss.Prince.S01E01.mkv").write_bytes(b"english alias")
+        (japanese_dir / "[SubsPlease] Odebu Akujo ni Tensei Shitara - 01.mkv").write_bytes(b"japanese alias")
+
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = final, staging
+        MODULE.existing_season_folders.cache_clear()
+        try:
+            matches = MODULE.matching_dirs(staging, aliases, 1)
+            assert set(matches) == {english_dir, japanese_dir}, matches
+            source = staging / (
+                f"[ASW] {english} S01E02.mkv"
+            )
+            rule = MODULE.rule_for(None, {"name": source.name}, source)
+            assert rule is not None and rule.display == canonical, rule
+            target, _, rename_from, _, merge_sources = MODULE.destination_for(rule, source)
+            assert target == staging / f"{canonical} S01 [2of_w0]", target
+            assert rename_from in {english_dir, japanese_dir}, rename_from
+            assert merge_sources == [japanese_dir if rename_from == english_dir else english_dir], merge_sources
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+            MODULE.existing_season_folders.cache_clear()
+
+
 def main() -> None:
+    focused_case = os.environ.get("MEDIA_SORT_TEST_CASE", "").strip()
+    if focused_case == "odebu-alias":
+        test_odebu_aliases_merge_english_and_japanese_season_folders()
+        print("PASS ODEBU English/Japanese aliases converge on one staging season")
+        return
     test_narumi_shorts_share_bilingual_season_not_main_series()
+    test_odebu_aliases_merge_english_and_japanese_season_folders()
     test_stale_index_filters_before_remote_metadata()
     test_ko_beast_exact_ova()
     test_batch_owner_paths_resolved_once_per_preview()
