@@ -173,6 +173,41 @@ _EPISODE_SET_CACHE: dict[tuple[str, int, tuple[str, ...]], frozenset[int]] = {}
 MEDIA_MOUNT_PREFLIGHT_ACTIVE = False
 GLOBAL_ANIME_EPISODE_NUMBERING = (
     (
+        # https://anilist.co/anime/199007/
+        "zombie sagashitemasu",
+        "Zombie Sagashitemasu, I'm Looking for a Zombie",
+        ((1, 12, 1, 0),),
+        12,
+    ),
+    (
+        # https://anilist.org/anime/tv/13777-paripi-koumei
+        "paripi koumei",
+        "Paripi Koumei, Ya Boy Kongming!",
+        ((1, 12, 1, 0),),
+        12,
+    ),
+    (
+        # https://animecorner.me/db/anime/the-legendary-hero-is-dead
+        "yuusha ga shinda",
+        "Yuusha ga Shinda!, The Legendary Hero Is Dead!",
+        ((1, 12, 1, 0),),
+        12,
+    ),
+    (
+        # https://my.worldacg.com/encyclopedia/anime.php?id=10356
+        "yoku wakaru gendai mahou",
+        "Yoku Wakaru Gendai Mahou, Modern Magic Made Simple",
+        ((1, 12, 1, 0),),
+        12,
+    ),
+    (
+        # https://www.hidive.com/series/1073
+        "kinsou no vermeil",
+        "Kinsou no Vermeil, Vermeil in Gold",
+        ((1, 12, 1, 0),),
+        12,
+    ),
+    (
         # https://www.lastboss-anime.com/story/24.html
         "yasei no last boss ga arawareta",
         "A Wild Last Boss Appeared!, Yasei no Last Boss ga Arawareta!",
@@ -2941,7 +2976,7 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
             return Rule(
                 "wataten_s01" if wataten else "generic_anime_batch",
                 "anime_batch",
-                ANIME_FINAL if total is None or complete_known_batch else ANIME_STAGING,
+                ANIME_FINAL if complete_known_batch else ANIME_STAGING,
                 title,
                 aliases,
                 season,
@@ -4649,10 +4684,20 @@ def destination_for(
         covered_episodes = set(rule.episodes) or set(range(1, (rule.episode or 0) + 1))
         if old:
             covered_episodes.update(episode_set(old, rule.season or 1, rule.aliases))
+        existing_final_marker = (
+            re.search(r"\[\d+Ew[A-Za-z0-9]+\]", old.name, re.IGNORECASE)
+            if old and old.parent == ANIME_FINAL else None
+        )
+        existing_final_coverage = (
+            existing_final_marker is not None
+            and covered_episodes == episode_set(old, rule.season or 1, rule.aliases)
+        )
         target_root = (
             ANIME_FINAL
-            if rule.total is not None
-            and covered_episodes == set(range(1, rule.total + 1))
+            if (
+                rule.total is not None
+                and covered_episodes == set(range(1, rule.total + 1))
+            ) or existing_final_coverage
             else rule.root
         )
         year_suffix = (
@@ -4671,14 +4716,18 @@ def destination_for(
             folder_marker_metadata(old.name)[2]
             if old and target_root == ANIME_STAGING else ""
         )
+        watch_state = folder_marker_metadata(old.name)[1] if old else "w0"
         if rule.key == "generic_anime_batch" and old:
             old_year = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", old.name)
             if old_year:
                 year_suffix = f" {old_year.group(0)}"
-        if rule.total is not None:
-            marker = format_episode_marker(covered_episodes, total=rule.total)
-        else:
-            marker = f"[{rule.episode or 0}Ew0]"
+        marker = (
+            existing_final_marker.group(0)
+            if existing_final_coverage and existing_final_marker
+            else format_episode_marker(
+                covered_episodes, watch_state=watch_state, total=rule.total,
+            )
+        )
         target = target_root / (
             f"{rule.display} S{rule.season or 1:02d}{year_suffix} {marker}{suffix}"
         )
@@ -6454,10 +6503,11 @@ def merge_member_matches_rule(path: Path, rule: Rule) -> bool:
         prefix_norm = norm(text[:marker.start()] if marker else "")
         if prefix_norm and prefix_norm not in {"episode", "episodes", "ep"}:
             numbered_stem = re.fullmatch(r"(?:episode|episodes|ep|e)?\d{1,3}(?:v\d+)?", prefix_norm)
+            exact_alias = prefix_norm in {norm(alias) for alias in rule.aliases}
             if not numbered_stem and not any(
                 alias in prefix_norm or (len(prefix_norm) >= 5 and prefix_norm in alias)
                 for alias in alias_norms
-            ):
+            ) and not exact_alias:
                 return False
 
         context_matches = False
@@ -7864,8 +7914,8 @@ def finish_qbt_merge(
     return deleted_extras
 
 
-def check_season_rename_members(folder: Path, row: dict[str, str]) -> None:
-    """A directory rename must not bypass the planner's file-level title filter."""
+def check_season_rename_members(folder: Path, row: dict[str, str], rule: Rule) -> None:
+    """Allow existing episodes of this exact season, but reject foreign files."""
     planned = set()
     for item in filter(None, row.get("merge_plan", "").split("|")):
         mode, source, destination = item.split("=>", 2)
@@ -7885,7 +7935,13 @@ def check_season_rename_members(folder: Path, row: dict[str, str]) -> None:
                 path = Path(entry.path)
                 if entry.is_dir(follow_symlinks=False):
                     pending.append(path)
-                elif not entry.is_file(follow_symlinks=False) or path not in planned:
+                elif not entry.is_file(follow_symlinks=False):
+                    raise ValueError(f"unplanned file in season rename: {path}")
+                elif path not in planned and not (
+                    path.suffix.lower() in VIDEO_EXTENSIONS
+                    and merge_member_matches_rule(path, rule)
+                    and episode_key_for_rule(path, rule) is not None
+                ):
                     raise ValueError(f"unplanned file in season rename: {path}")
 
 
@@ -8213,7 +8269,11 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                     results.append(result)
                     continue
                 if not qbt_source_in_primary:
-                    check_season_rename_members(rename_from, row)
+                    rename_rule = rule_for(client, info, current_source)
+                    if rename_rule is None:
+                        raise ValueError("season rename lost its title/season route at apply time")
+                    rename_rule = expand_manual_rule_aliases(rename_rule)
+                    check_season_rename_members(rename_from, row, rename_rule)
                     destination_dir.parent.mkdir(parents=True, exist_ok=True)
                     rename_from.rename(destination_dir)
             destination_dir.mkdir(parents=True, exist_ok=True)

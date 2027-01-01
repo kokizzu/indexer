@@ -1529,6 +1529,7 @@ def test_zombie_batch_alias_uses_existing_staging_season():
             rule = MODULE.Rule(
                 "generic_anime_batch", "anime_batch", anime_final,
                 display, aliases, 1, 12,
+                total=12,
             )
             destination, _, rename_from, _, merge_sources = MODULE.destination_for(
                 rule, anime_staging / "[Judas] Zombie - S01E01.mkv",
@@ -2383,6 +2384,128 @@ def test_qbt_merge_verifies_cross_volume_files_before_detaching():
             assert (final / first.name).is_file() and not mixed.exists()
 
 
+def test_season_rename_preserves_matching_existing_episodes_only() -> None:
+    for include_foreign in (False, True):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            old = root / "_as-new" / (
+                "Yi Zhan Cangqiong, GuAn, One Slash to the Heavens S01 "
+                "[14-23of26Ew0]=check"
+            )
+            old.mkdir(parents=True)
+            existing = old / "GuAn.S01E16.1080p.VIKI.WEB-DL.mkv"
+            existing.write_bytes(b"existing same-season episode")
+            if include_foreign:
+                foreign = old / "Lanterns.S01E04.1080p.WEB-DL.mkv"
+                foreign.write_bytes(b"unrelated series")
+
+            download = root / "downloads"
+            download.mkdir()
+            source = download / "GuAn.S01E24.1080p.VIKI.WEB-DL.mkv"
+            source.write_bytes(b"qB completed episode")
+            info = {
+                "hash": "guan-test", "name": source.name, "progress": 1,
+                "amount_left": 0, "content_path": str(source),
+                "save_path": str(download),
+            }
+
+            class GuAnQbt:
+                active = True
+                path = source
+                save_path = download
+
+                def info(self, torrent_hash=None):
+                    if not self.active or torrent_hash not in (None, "guan-test"):
+                        return []
+                    return [{**info, "content_path": str(self.path), "save_path": str(self.save_path)}]
+
+                def files(self, _torrent_hash):
+                    return [{"name": self.path.name, "size": self.path.stat().st_size, "priority": 1}]
+
+                def set_location(self, _torrent_hash, location):
+                    target = Path(location) / self.path.name
+                    self.path.rename(target)
+                    self.path = target
+                    self.save_path = Path(location)
+
+                def delete(self, _torrent_hash, delete_files):
+                    assert delete_files is False
+                    self.active = False
+
+            final = old.with_name(
+                "Yi Zhan Cangqiong, GuAn, One Slash to the Heavens S01 "
+                "[14-24of26Ew0]=check"
+            )
+            row = dict(
+                MODULE.row_base(info, source), status="apply", action="move_remove_qbt",
+                destination_dir=str(final), destination=str(final / source.name),
+                rename_from=str(old),
+            )
+            rule = MODULE.Rule(
+                "guan", "anime_episode", root, "Yi Zhan Cangqiong, GuAn, One Slash to the Heavens",
+                ("Yi Zhan Cangqiong", "GuAn", "One Slash to the Heavens"),
+                season=1, episode=24, year=2026, total=26,
+            )
+            assert MODULE.merge_member_matches_rule(existing, rule)
+            assert MODULE.episode_key_for_rule(existing, rule) == 16
+            qbt = GuAnQbt()
+            with patch.object(MODULE, "rule_for", return_value=rule), \
+                    patch.object(MODULE, "MEDIA_MOUNT_PREFLIGHT_ACTIVE", False), \
+                    patch.object(MODULE.time, "sleep", lambda _seconds: None):
+                result = MODULE.apply_rows(qbt, [row])[0]
+
+            if include_foreign:
+                assert result["result"] == "error" and "unplanned" in result["detail"], result
+                assert qbt.active and source.is_file() and old.is_dir() and not final.exists()
+                assert existing.is_file() and foreign.is_file()
+            else:
+                assert result["result"] == "moved_and_qbt_removed", result
+                assert not qbt.active and not source.exists() and not old.exists()
+                assert (final / existing.name).read_bytes() == b"existing same-season episode"
+                assert (final / source.name).read_bytes() == b"qB completed episode"
+
+
+def test_unknown_total_anime_batch_stays_staging() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        MODULE.ANIME_FINAL = root / "_as"
+        MODULE.ANIME_STAGING = root / "_as-new"
+        MODULE.ANIME_FINAL.mkdir()
+        MODULE.ANIME_STAGING.mkdir()
+        title = "Example Continuing Anime"
+        old = MODULE.ANIME_STAGING / f"{title} S06 2026 [12of_w9]"
+        old.mkdir()
+        for episode in range(1, 13):
+            (old / f"Example.Continuing.Anime.S06E{episode:02d}.mkv").write_bytes(b"existing")
+        entries = [
+            {"name": f"[Trix] {title} S06E{episode:02d}.mkv", "size": 100, "priority": 1}
+            for episode in range(1, 13)
+        ]
+
+        class ContinuingAnimeQbt:
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return entries
+
+        source = MODULE.ANIME_STAGING / "[Trix] Example Continuing Anime S06E01.mkv"
+        try:
+            rule = MODULE.rule_for(
+                ContinuingAnimeQbt(),
+                {"hash": "continuing-anime", "name": f"[Trix] {title} S06E01-12 [Batch]"},
+                source,
+            )
+            assert rule is not None and rule.kind == "anime_batch", rule
+            assert rule.total is None, rule
+            assert rule.root == MODULE.ANIME_STAGING, rule
+            target, _, rename_from, _episodes, merge_sources = MODULE.destination_for(rule, source)
+            assert target == old and target.parent == MODULE.ANIME_STAGING, target
+            assert rename_from is None and merge_sources == [], (rename_from, merge_sources)
+            assert "[12of_w9]" in target.name, target
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+
+
 def test_miraculous_megusta_is_animation_in_western_staging():
     title = "Miraculous Tales Of Ladybug and Cat Noir S06E21 1080p HEVC x265-MeGusta"
     source = Path("Downloads/_ws2sort") / (title.replace(" ", ".") + "[EZTVx.to].mkv")
@@ -3160,6 +3283,14 @@ def main() -> None:
         test_traffic_cops_does_not_alias_cops()
         print("PASS All New Traffic Cops does not match the unrelated Cops series")
         return
+    if focused_case == "season-rename":
+        test_season_rename_preserves_matching_existing_episodes_only()
+        print("PASS season rename preserves matching episodes and rejects foreign files")
+        return
+    if focused_case == "unknown-batch-staging":
+        test_unknown_total_anime_batch_stays_staging()
+        print("PASS unknown-total anime batch stays in staging")
+        return
     if focused_case == "duplicate-cache-only":
         test_qbt_duplicate_delete_waits_for_async_removal()
         print("PASS duplicate deletion uses cached-only keeper verification")
@@ -3172,6 +3303,8 @@ def main() -> None:
     test_husband_2026_reconciles_existing_western_staging_season()
     test_merge_item_resumes_verified_cross_volume_copy()
     test_qbt_merge_verifies_cross_volume_files_before_detaching()
+    test_season_rename_preserves_matching_existing_episodes_only()
+    test_unknown_total_anime_batch_stays_staging()
     test_miraculous_megusta_is_animation_in_western_staging()
     test_miraculous_s06_mixed_orders_keep_separate_stories()
     test_short_cartoon_title_finds_existing_western_staging()
@@ -3842,7 +3975,9 @@ def main() -> None:
                     ", ".join(aliases), aliases, 1, 12, total=12,
                 )
                 destination, _, rename_from, _, merge_sources = MODULE.destination_for(rule)
-                assert destination == anime_final / f"{', '.join(aliases)} S01 [12Ew0]"
+                watch_state = MODULE.folder_marker_metadata(old_name)[1]
+                expected = anime_final / f"{', '.join(aliases)} S01 [12E{watch_state}]"
+                assert destination == expected, (aliases, destination, expected)
                 assert rename_from == legacy and merge_sources == []
                 legacy.rmdir()
             title = "Please Excuse My Younger Brothers, Uchi no Otouto-domo ga Sumimasen"
