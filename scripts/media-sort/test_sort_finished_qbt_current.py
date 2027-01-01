@@ -4273,6 +4273,11 @@ def main() -> None:
             Path("/media/kyz/Sea8TBG/Downloads/_ws2sort/Sacred.Jewel.S01E06.mkv"),
             "live_action_episode", 1, 6, 14, "Sacred Jewel",
         ),
+        (
+            "It's.Okay.to.Not.Be.Okay.S01.2020.1080p.NF.WEBRip.DDP2.0.x265-RL [Korean Drama]",
+            Path("/media/kyz/sshglashtor/_es2sort/Its.Okay.to.Not.Be.Okay.S01.2020.1080p.NF.WEBRip.DDP2.0.x265-RL/Its.Okay.to.Not.Be.Okay.S01.E03.1080p.NF.WEBRip.DDP2.0.x265-RL.mkv"),
+            "live_action_episode", 1, 3, 16, "Saikojiman Gwaenchana",
+        ),
     )
     for name, source, kind, season, episode, total, title in route_cases:
         route = MODULE.rule_for(None, {"name": name}, source)
@@ -4281,6 +4286,37 @@ def main() -> None:
             kind, season, episode, total,
         ), (name, route)
         assert title in route.display, (name, route.display)
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        old_eastern_final, old_eastern_staging = MODULE.EASTERN_FINAL, MODULE.EASTERN_STAGING
+        MODULE.EASTERN_FINAL = root / "_es"
+        MODULE.EASTERN_STAGING = root / "_es2sort"
+        MODULE.EASTERN_FINAL.mkdir()
+        MODULE.EASTERN_STAGING.mkdir()
+        existing = MODULE.EASTERN_FINAL / "Its Okay to Not Be Okay S01 2020 KOREAN [16Ew0]"
+        existing.mkdir()
+        for episode in range(1, 17):
+            name = f"Its.Okay.to.Not.Be.Okay.S01.E{episode:02d}.1080p.NF.WEBRip.DDP2.0.x265-RL.mkv"
+            (existing / name).write_bytes(b"episode")
+        source = MODULE.EASTERN_STAGING / (
+            "Its.Okay.to.Not.Be.Okay.S01.E03.1080p.NF.WEBRip.DDP2.0.x265-RL.mkv"
+        )
+        try:
+            route = MODULE.rule_for(None, {
+                "name": "It's.Okay.to.Not.Be.Okay.S01.2020.1080p.NF.WEBRip.DDP2.0.x265-RL [Korean Drama]",
+            }, source)
+            assert route is not None and route.key == "its_okay_to_not_be_okay_2020", route
+            target, _, rename_from, episodes, merge_sources = MODULE.destination_for(route, source)
+            assert target == MODULE.EASTERN_FINAL / (
+                "It's Okay to Not Be Okay, Saikojiman Gwaenchana S01 2020 [16Ew0]"
+            ), target
+            assert rename_from == existing and episodes == set(range(1, 17)), (
+                rename_from, episodes,
+            )
+            assert merge_sources == [], merge_sources
+        finally:
+            MODULE.EASTERN_FINAL, MODULE.EASTERN_STAGING = old_eastern_final, old_eastern_staging
 
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)

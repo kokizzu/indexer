@@ -2470,6 +2470,19 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
             year=2026,
         )
 
+    if (
+        norm(display_title(name)) == norm("It's Okay to Not Be Okay")
+        and re.search(r"(?<!\d)2020(?!\d)", name)
+        and re.search(r"\bS0*1(?:[ ._-]|$)", name, re.IGNORECASE)
+    ):
+        source_episode = parse_episode(source.name, 1)
+        if source_episode is not None and 1 <= source_episode <= 16:
+            aliases = ("It's Okay to Not Be Okay", "Saikojiman Gwaenchana")
+            return Rule(
+                "its_okay_to_not_be_okay_2020", "live_action_episode", EASTERN_STAGING,
+                ", ".join(aliases), aliases, 1, source_episode, year=2020, total=16,
+            )
+
     if parsed and parsed[0] == 1 and (drama := KOREAN_DRAMA_BY_TITLE.get(norm(display_title(name)))):
         names, total = drama
         return Rule("korean_drama_2026", "live_action_episode", EASTERN_STAGING,
@@ -4868,6 +4881,7 @@ def destination_for(
     if old and rule.key not in {
         "final_table_2026",
         "the_husband_2026",
+        "its_okay_to_not_be_okay_2020",
         "vertex_force_s01",
         "superman_and_lois",
         "yowaki_max_s01",
