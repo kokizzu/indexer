@@ -2670,6 +2670,77 @@ def test_short_cartoon_title_finds_existing_western_staging():
                 raise AssertionError("split anime/Western staging folders must not be routed")
 
 
+def test_gakkatsu_ordinal_batch_joins_existing_season_two() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        anime_final = root / "_as"
+        anime_staging = root / "_as-new"
+        anime_final.mkdir()
+        anime_staging.mkdir()
+        old_roots = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        season_one = anime_staging / "Gakkatsu! S01 2012 [2of12Ew0]"
+        season_two = anime_staging / "Gakkatsu! S02 2013 [2of25Ew0]"
+        season_one.mkdir()
+        season_two.mkdir()
+        for season, folder in ((1, season_one), (2, season_two)):
+            for episode in (1, 2):
+                path = folder / f"Gakkatsu!.S{season:02d}E{episode:02d}.mkv"
+                path.write_bytes(f"s{season}e{episode}".encode())
+
+        entries = []
+        for episode in range(3, 26):
+            revision = "v3" if episode == 3 else ""
+            name = (
+                f"[Silent-Raws] Gakkatsu! 2nd Season - {episode:02d}{revision} "
+                "(NHK-E 1280x720 x264 AAC).mp4"
+            )
+            path = season_two / name
+            path.write_bytes(f"s02e{episode}".encode())
+            entries.append({"name": name, "size": path.stat().st_size, "priority": 1})
+
+        info = {
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "[Silent-Raws] Gakkatsu! 2nd Season (NHK-E 1280x720 x264 AAC)",
+            "progress": 1,
+            "amount_left": 0,
+            "save_path": str(season_two),
+            "content_path": str(season_two),
+            "size": sum(int(entry["size"]) for entry in entries),
+        }
+
+        class GakkatsuQbt:
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return entries
+
+        source = season_two / str(entries[0]["name"])
+        try:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = anime_final, anime_staging
+            rule = MODULE.rule_for(GakkatsuQbt(), info, source)
+            assert rule and (rule.season, rule.episode, rule.total) == (2, 3, 25), rule
+            with patch.object(MODULE, "manual_alias_rows", return_value=[]), \
+                    patch.object(MODULE, "verify_media_integrity", MODULE.sha256_file), \
+                    patch.object(MODULE, "english_subtitle_status", return_value=True):
+                rows = MODULE.build_plan(
+                    GakkatsuQbt(),
+                    infos_override=[info],
+                    managed_paths_by_hash_override={},
+                    source_by_hash_override={info["hash"]: source},
+                    library_index_ready=True,
+                )
+            assert len(rows) == 1, rows
+            row = rows[0]
+            target = Path(row["destination_dir"])
+            assert row["status"] == "apply", row
+            assert target == anime_final / "Gakkatsu! S02 2013 [25Ew0]", row
+            assert row["rename_from"] == str(season_two), row
+            members = json.loads(row["batch_members"])
+            assert len(members) == 23 and {member["episode"] for member in members} == set(range(3, 26)), members
+        finally:
+            MODULE.reset_library_index()
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_roots
+
+
 def test_kiff_stale_index_uses_existing_unindexed_season_directory():
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -3616,6 +3687,13 @@ def test_interrupted_merge_excludes_reviewed_cleanup_duplicate() -> None:
         assert MODULE.merge_plan_is_complete({"merge_plan": filtered})
 
 
+def test_single_episode_markers_use_explicit_range() -> None:
+    assert MODULE.format_episode_marker({1}) == "[1of_w0]"
+    assert MODULE.format_episode_marker({1}, total=12) == "[1of12Ew0]"
+    assert MODULE.format_episode_marker({12}, total=12) == "[12-12of12Ew0]"
+    assert MODULE.format_episode_marker({1}, total=1) == "[1Ew0]"
+
+
 def test_ozmafia_mixed_selected_batch_completes_existing_season() -> None:
     assert MODULE.display_title(
         "[Ohys-Raws] Ozmafia!! (MX 1280x720 x264 AAC)"
@@ -3783,6 +3861,16 @@ def main() -> None:
         test_ozmafia_mixed_selected_batch_completes_existing_season()
         print("PASS Ozmafia selected qB batch preserves existing episodes and routes complete season")
         return
+    if focused_case == "gakkatsu-ordinal":
+        test_gakkatsu_ordinal_batch_joins_existing_season_two()
+        print("PASS Gakkatsu! 2nd Season batch joins existing S02")
+        return
+    if focused_case == "episode-markers":
+        test_single_episode_markers_use_explicit_range()
+        print("PASS singleton and contiguous-prefix episode markers")
+        return
+    test_gakkatsu_ordinal_batch_joins_existing_season_two()
+    test_single_episode_markers_use_explicit_range()
     test_dual_audio_beats_jpn_only_duplicate()
     test_interrupted_merge_excludes_reviewed_cleanup_duplicate()
     test_ozmafia_mixed_selected_batch_completes_existing_season()

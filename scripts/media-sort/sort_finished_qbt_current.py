@@ -753,8 +753,11 @@ def format_episode_marker(
         return f"[{values[-1]}of{total}E{watch_state}]"
     if total is None and values == list(range(1, values[-1] + 1)):
         return f"[{values[-1]}of_{watch_state}]"
-    if total is None and len(values) == 1:
-        return f"[{values[0]}-{values[0]}of_{watch_state}]"
+    if len(values) == 1:
+        value = values[0]
+        if total is not None:
+            return f"[{value}-{value}of{total}E{watch_state}]"
+        return f"[{value}-{value}of_{watch_state}]"
     ranges: list[str] = []
     index = 0
     while index < len(values):
@@ -1118,6 +1121,9 @@ NARUMI_KEYS = {norm(name) for name in (*NARUMI_SHORTS, NARUMI_LABEL)}
 def known_anime_aliases(title: str) -> tuple[str, tuple[str, ...]]:
     lower = title.casefold()
     normalized = norm(title)
+    if normalized in {"gakkatsu", "gakkatsu2ndseason"}:
+        aliases = ("Gakkatsu!", "Gakkatsu! 2nd Season")
+        return aliases[0], aliases
     if (
         "odebuakujoni" in normalized
         or "thefinalbossprinceissomehowobsessedwiththechubbyvillainessreincarnatedme" in normalized
@@ -1882,20 +1888,27 @@ def existing_library_episode_rule(
         if not matched:
             return None
     else:
-        seasons = {record[2] for record in matched}
-        if len(seasons) != 1:
-            continuations = [
-                record for record in matched
-                if episode - 1 in parse_marker(Path(record[4]).name)
-            ]
-            continuation_seasons = {record[2] for record in continuations}
-            if len(continuation_seasons) != 1:
-                return None
-            season = next(iter(continuation_seasons))
-            matched = [record for record in continuations if record[2] == season]
-            used_episode_continuation = True
+        source_parent = source if source.is_dir() else source.parent
+        source_matches = [record for record in matched if Path(record[4]) == source_parent]
+        source_seasons = {record[2] for record in source_matches}
+        if len(source_seasons) == 1:
+            season = next(iter(source_seasons))
+            matched = [record for record in matched if record[2] == season]
         else:
-            season = next(iter(seasons))
+            seasons = {record[2] for record in matched}
+            if len(seasons) == 1:
+                season = next(iter(seasons))
+            else:
+                continuations = [
+                    record for record in matched
+                    if episode - 1 in parse_marker(Path(record[4]).name)
+                ]
+                continuation_seasons = {record[2] for record in continuations}
+                if len(continuation_seasons) != 1:
+                    return None
+                season = next(iter(continuation_seasons))
+                matched = [record for record in continuations if record[2] == season]
+                used_episode_continuation = True
 
     families = {record[0] for record in matched}
     if len(families) != 1:
