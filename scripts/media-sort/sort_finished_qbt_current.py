@@ -4386,6 +4386,20 @@ def rebase_cleanup_snapshot(raw: str, old_root: Path, new_root: Path, require_un
     return json.dumps(rebased, separators=(",", ":"))
 
 
+def rebase_merge_cleanup_snapshot(raw: str, old_roots: Iterable[Path], new_root: Path) -> str:
+    roots = tuple(dict.fromkeys(Path(root) for root in old_roots if Path(root).is_absolute()))
+    rebased: list[dict[str, Any]] = []
+    for original in cleanup_entries(raw):
+        entry = dict(original)
+        old_path = Path(str(entry["path"]))
+        old_root = next((root for root in roots if path_under(old_path, root)), None)
+        if old_root is not None:
+            frozen = json.dumps([entry], separators=(",", ":"))
+            entry = cleanup_entries(rebase_cleanup_snapshot(frozen, old_root, new_root))[0]
+        rebased.append(entry)
+    return json.dumps(rebased, separators=(",", ":"))
+
+
 def delete_cleanup_entries(raw: str, client: QbtClient, *,
                            receipts: list[dict[str, Any]] | None = None) -> list[Path]:
     if not cleanup_entries(raw):
@@ -7996,7 +8010,12 @@ def finish_qbt_merge(
     if any(path_under(path, root) for path in other_managed for root in merge_roots):
         raise ValueError("another qB item still owns the planned merge source")
     apply_merge_items(row.get("merge_plan", ""), row.get("merge_sources", ""), pins)
-    deleted_extras = delete_cleanup_entries(row.get("cleanup_extras", "[]"), client)
+    cleanup_roots = [Path(row["rename_from"])] if row.get("rename_from") else []
+    cleanup_roots.extend(merge_roots)
+    cleanup_extras = rebase_merge_cleanup_snapshot(
+        row.get("cleanup_extras", "[]"), cleanup_roots, destination.parent,
+    )
+    deleted_extras = delete_cleanup_entries(cleanup_extras, client)
     apply_merge_items("", row.get("merge_sources", ""), pins)
     cleanup = Path(row["cleanup_path"]) if row.get("cleanup_path") else None
     if cleanup and cleanup.exists():

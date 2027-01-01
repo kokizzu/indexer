@@ -2394,6 +2394,8 @@ def test_qbt_merge_verifies_cross_volume_files_before_detaching():
         mixed.mkdir()
         first = mixed / "The.Husband.S01E01.mkv"
         first.write_bytes(b"first")
+        duplicate = mixed / "The.Husband.S01E01.ToonHub.mkv"
+        duplicate.write_bytes(b"planned duplicate")
         foreign = mixed / "Lanterns.S01E04.mkv"
         foreign.write_bytes(b"unrelated")
         final = root / "The Husband S01 [2of_w0]"
@@ -2403,17 +2405,18 @@ def test_qbt_merge_verifies_cross_volume_files_before_detaching():
         external.save_path = root
         plan = dict(row, source=str(external.path), destination_dir=str(final),
                     destination=str(final / qbt_source.name), rename_from=str(mixed),
-                    merge_sources=str(mixed), merge_plan=f"move=>{first}=>{final / first.name}")
+                    merge_sources=str(mixed), merge_plan=f"move=>{first}=>{final / first.name}",
+                    cleanup_extras=MODULE.cleanup_snapshot([duplicate]))
         with patch.object(MODULE, "MEDIA_MOUNT_PREFLIGHT_ACTIVE", False), \
                 patch.object(MODULE.time, "sleep", lambda _seconds: None):
             malformed, blocked = MODULE.apply_rows(external, [dict(plan, merge_plan="broken"), plan])
             assert malformed["result"] == "error", malformed
-            assert foreign.is_file() and first.is_file() and not final.exists(), blocked
+            assert foreign.is_file() and first.is_file() and duplicate.is_file() and not final.exists(), blocked
             assert external.active and "unplanned" in blocked["detail"], blocked
             foreign.rename(root / foreign.name)
             resumed = MODULE.apply_rows(external, [plan])[0]
             assert resumed["result"] == "moved_and_qbt_removed", resumed
-            assert (final / first.name).is_file() and not mixed.exists()
+            assert (final / first.name).is_file() and not (final / duplicate.name).exists() and not mixed.exists()
 
 
 def test_season_rename_preserves_matching_existing_episodes_only() -> None:
