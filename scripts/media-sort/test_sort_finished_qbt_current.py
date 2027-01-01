@@ -51,6 +51,148 @@ def test_review_hold_survives_isolated_plans_and_stale_apply() -> None:
             assert MODULE.apply_rows(object(), [stale])[0]["result"] == "error"
 
 
+def test_sorter_index_receipt_queue_retries_idempotently() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        source = root / "staging" / "Example S01E01.mkv"
+        destination = root / "library" / "Example S01E01.mkv"
+        row = {
+            "hash": "a" * 40,
+            "action": "move_remove_qbt",
+            "source": str(source),
+            "destination": str(destination),
+            "batch_members": "[]",
+            "merge_plan": "",
+            "cleanup_extras": "[]",
+        }
+        success = dict(row, result="moved_and_qbt_removed", detail="verified")
+        operations = MODULE.index_receipt_operations(success)
+        assert operations == [{
+            "kind": "move",
+            "source": str(source),
+            "destination": str(destination),
+            "destination_scope": str(destination.parent),
+        }], operations
+        assert MODULE.index_receipt_operations(dict(row, result="error")) == []
+        deleted = MODULE.index_receipt_operations(dict(row, result="deleted_qbt_and_file"))
+        assert deleted == [{"kind": "delete", "source": str(source)}], deleted
+        extra = root / "staging" / "sample.nfo"
+        batch_source = root / "staging" / "Example S01E02.mkv"
+        batch_destination = root / "library" / "Example S01E02.mkv"
+        batch = dict(
+            row,
+            result="moved_and_qbt_removed",
+            batch_members=json.dumps([{"name": batch_source.name, "source": str(batch_source)}]),
+            member_receipts=json.dumps([{
+                "name": batch_source.name,
+                "source": str(batch_source),
+                "destination": str(batch_destination),
+            }]),
+            removed_extras=json.dumps([{"path": str(extra), "size": 10, "sha256": ""}]),
+        )
+        assert MODULE.index_receipt_operations(batch) == [
+            {
+                "kind": "move",
+                "source": str(batch_source),
+                "destination": str(batch_destination),
+                "destination_scope": str(batch_destination.parent),
+            },
+            {"kind": "delete", "source": str(extra)},
+        ]
+
+        mixed_source = root / "staging" / "Example S01E03.mkv"
+        loser_source = root / "staging" / "Example S01E04.mkv"
+        old_existing = root / "alias" / "Example S01E05.mkv"
+        final_existing = root / "library" / "Example S01E05.mkv"
+        mixed = dict(
+            row,
+            result="merged_qbt_batch_and_qbt_removed",
+            batch_members=json.dumps([
+                {"name": mixed_source.name, "source": str(mixed_source)},
+                {"name": loser_source.name, "source": str(loser_source)},
+            ]),
+            batch_keeper_plan=json.dumps([
+                {"name": mixed_source.name, "origin": "qbt"},
+                {"name": final_existing.name, "origin": "existing", "path": str(old_existing)},
+            ]),
+            member_receipts=json.dumps([
+                {"name": mixed_source.name, "origin": "qbt", "path": str(root / "library" / mixed_source.name)},
+                {"name": final_existing.name, "origin": "existing", "path": str(final_existing)},
+            ]),
+            removed_extras="[]",
+        )
+        assert MODULE.index_receipt_operations(mixed) == [
+            {
+                "kind": "move",
+                "source": str(mixed_source),
+                "destination": str(root / "library" / mixed_source.name),
+                "destination_scope": str(root / "library"),
+            },
+            {"kind": "delete", "source": str(loser_source)},
+            {
+                "kind": "move",
+                "source": str(old_existing),
+                "destination": str(final_existing),
+                "destination_scope": str(final_existing.parent),
+            },
+        ]
+
+        requests = []
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            @staticmethod
+            def read() -> bytes:
+                return b'{"accepted":true}'
+
+        def fake_urlopen(request, timeout):
+            requests.append((request, timeout))
+            if len(requests) == 1:
+                raise MODULE.URLError("temporary receipt service failure")
+            return Response()
+
+        original_urlopen = MODULE.urlopen
+        try:
+            MODULE.urlopen = fake_urlopen
+            with patch.object(MODULE, "STATE_DIR", root / "state"), \
+                    patch.dict(os.environ, MEDIA_OPS_URL="http://indexer.test"):
+                first = MODULE.sync_index_receipts([success])
+                ledger_path = MODULE.index_receipt_state_path()
+                ledger = MODULE.read_rows(ledger_path)
+                assert first["pending"] == 1 and first["accepted"] == 0, first
+                assert len(ledger) == 1 and ledger[0]["state"] == "pending", ledger
+                receipt_id = ledger[0]["id"]
+                request = requests[0][0]
+                assert request.full_url == "http://indexer.test/api/media-ops/record-external-move"
+                assert json.loads(request.data) == {
+                    "sourcePath": str(source),
+                    "destinationPath": str(destination),
+                    "destinationScope": str(destination.parent),
+                }
+
+                second = MODULE.sync_index_receipts([success])
+                assert second["pending"] == 0 and second["accepted"] == 1, second
+                ledger = MODULE.read_rows(ledger_path)
+                assert len(ledger) == 1 and ledger[0]["id"] == receipt_id
+                assert ledger[0]["state"] == "accepted" and ledger[0]["attempts"] == "2", ledger
+                third = MODULE.sync_index_receipts([success])
+                assert third["pending"] == 0 and third["accepted"] == 1, third
+                assert len(requests) == 2, len(requests)
+                with patch.object(MODULE, "RESULTS", root / "state" / "results.tsv"), \
+                        patch.object(
+                            MODULE, "QbtClient", side_effect=AssertionError("receipt retry must not contact qB"),
+                        ), redirect_stdout(io.StringIO()):
+                    MODULE.write_rows(MODULE.RESULTS, [success])
+                    assert MODULE.main([str(SCRIPT), "sync-index-receipts"]) == 0
+        finally:
+            MODULE.urlopen = original_urlopen
+
+
 def test_pinned_file_check_accepts_resolved_mount_alias() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -3860,6 +4002,10 @@ def test_ozmafia_mixed_selected_batch_completes_existing_season() -> None:
 
 def main() -> None:
     focused_case = os.environ.get("MEDIA_SORT_TEST_CASE", "").strip()
+    if focused_case == "index-receipt-retry":
+        test_sorter_index_receipt_queue_retries_idempotently()
+        print("PASS qB sorter index receipts persist, retry and deduplicate")
+        return
     if focused_case == "odebu-alias":
         test_odebu_aliases_merge_english_and_japanese_season_folders()
         print("PASS ODEBU English/Japanese aliases converge on one staging season")

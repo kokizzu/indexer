@@ -46,6 +46,7 @@ if not STATE_DIR.is_absolute():
 PLAN = STATE_DIR / "sort_finished_qbt_current_plan.tsv"
 RESULTS = STATE_DIR / "sort_finished_qbt_current_results.tsv"
 SELECTION = STATE_DIR / "sort_finished_qbt_current_selection.tsv"
+INDEX_RECEIPTS_NAME = "sort_finished_qbt_current_index_receipts.tsv"
 SORTER_STATE_DB = STATE_DIR / "sorter-state.sqlite"
 QBT_HOLDS = REPO / "state/media-sort/qbt-holds.json"
 _MANUAL_ALIAS_ROWS: list[dict[str, str]] | None = None
@@ -5502,7 +5503,7 @@ FIELDS = [
     "group",
     "reason",
 ]
-RESULT_FIELDS = FIELDS + ["result", "detail", "member_receipts"]
+RESULT_FIELDS = FIELDS + ["result", "detail", "member_receipts", "removed_extras", "index_operations"]
 
 
 def confirmed_rss_installer(client, info, path, size):
@@ -6557,6 +6558,216 @@ def read_rows(path: Path) -> list[dict[str, str]]:
     return rows
 
 
+def index_receipt_state_path() -> Path:
+    return STATE_DIR / INDEX_RECEIPTS_NAME
+
+
+def index_receipt_operations(result: dict[str, str]) -> list[dict[str, str]]:
+    """Build exact external path events only from verified successful apply results."""
+    outcome = result.get("result", "")
+    success = {
+        "moved_and_qbt_removed", "deleted_qbt_and_file", "deleted_qbt_duplicate_and_merged",
+        "deleted_qbt_batch_duplicate", "merged_qbt_collision", "merged_qbt_batch_and_qbt_removed",
+        "removed_qbt_record_retained_file",
+    }
+    if outcome not in success:
+        return []
+
+    operations: list[dict[str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    def add_move(source_text: object, destination_text: object) -> None:
+        source = os.path.normpath(str(source_text or ""))
+        destination = os.path.normpath(str(destination_text or ""))
+        if not source or not destination or source == destination:
+            return
+        if not Path(source).is_absolute() or not Path(destination).is_absolute():
+            raise ValueError("sorter index move receipt contains a non-absolute path")
+        scope = str(Path(destination).parent)
+        key = ("move", source, destination)
+        if key not in seen:
+            operations.append({
+                "kind": "move", "source": source,
+                "destination": destination, "destination_scope": scope,
+            })
+            seen.add(key)
+
+    def add_delete(source_text: object) -> None:
+        source = os.path.normpath(str(source_text or ""))
+        if not source:
+            return
+        if not Path(source).is_absolute():
+            raise ValueError("sorter index delete receipt contains a non-absolute path")
+        key = ("delete", source, "")
+        if key not in seen:
+            operations.append({"kind": "delete", "source": source})
+            seen.add(key)
+
+    def add_merge_plan() -> None:
+        for item in filter(None, result.get("merge_plan", "").split("|")):
+            mode, source, destination = item.split("=>", 2)
+            if mode == "move":
+                add_move(source, destination)
+            elif mode == "delete":
+                add_delete(source)
+            else:
+                raise ValueError(f"unknown sorter merge operation: {mode}")
+
+    if outcome == "merged_qbt_collision":
+        for operation in json.loads(result.get("index_operations") or "[]"):
+            if operation.get("kind") == "move":
+                add_move(operation.get("source"), operation.get("destination"))
+            elif operation.get("kind") == "delete":
+                add_delete(operation.get("source"))
+            else:
+                raise ValueError("collision result has an invalid index operation")
+    elif outcome == "merged_qbt_batch_and_qbt_removed":
+        planned = json.loads(result.get("batch_members") or "[]")
+        keepers = json.loads(result.get("batch_keeper_plan") or "[]")
+        receipts = json.loads(result.get("member_receipts") or "[]")
+        final_by_name = {str(item.get("name") or ""): item for item in receipts}
+        qbt_keeper_names = {
+            str(item.get("name") or "") for item in keepers if item.get("origin") == "qbt"
+        }
+        existing_keepers = {
+            str(item.get("name") or ""): item for item in keepers if item.get("origin") == "existing"
+        }
+        for member in planned:
+            name = str(member.get("name") or "")
+            source = member.get("source")
+            final = final_by_name.get(name)
+            if name in qbt_keeper_names or (final and final.get("origin") == "qbt_extra"):
+                if final is None:
+                    raise ValueError(f"mixed-batch index receipt is missing keeper {name}")
+                add_move(source, final.get("path"))
+            else:
+                add_delete(source)
+        for name, keeper in existing_keepers.items():
+            final = final_by_name.get(name)
+            if final is None:
+                raise ValueError(f"mixed-batch index receipt is missing existing keeper {name}")
+            add_move(keeper.get("path"), final.get("path"))
+    elif outcome == "deleted_qbt_batch_duplicate":
+        for member in json.loads(result.get("batch_members") or "[]"):
+            add_delete(member.get("source"))
+        rename_from = str(result.get("rename_from") or "")
+        destination_dir = str(result.get("destination_dir") or "")
+        if rename_from and destination_dir:
+            for keeper in json.loads(result.get("batch_keeper_plan") or "[]"):
+                source = Path(str(keeper.get("path") or ""))
+                old_root = Path(rename_from)
+                if path_under(source, old_root):
+                    add_move(source, Path(destination_dir) / source.relative_to(old_root))
+    elif outcome in {"moved_and_qbt_removed", "merged_qbt_collision"}:
+        members = json.loads(result.get("batch_members") or "[]")
+        receipts = json.loads(result.get("member_receipts") or "[]")
+        if members and receipts:
+            for receipt in receipts:
+                if receipt.get("source") and receipt.get("destination"):
+                    add_move(receipt["source"], receipt["destination"])
+        elif result.get("source") and result.get("destination"):
+            add_move(result.get("source"), result.get("destination"))
+        add_merge_plan()
+    elif outcome in {"deleted_qbt_and_file", "deleted_qbt_duplicate_and_merged"}:
+        if outcome == "deleted_qbt_and_file" and result.get("action") == "merge_qbt_batch":
+            raise ValueError("batch delete result used the single-file result code")
+        add_delete(result.get("source"))
+        add_merge_plan()
+
+    removed = result.get("removed_extras") or "[]"
+    if removed == "[]":
+        legacy = re.search(r"(?:^|; )removed_extras=(\[.*\])$", result.get("detail", ""))
+        if legacy:
+            removed = legacy.group(1)
+    try:
+        removed_items = json.loads(removed) if isinstance(removed, str) else removed
+    except json.JSONDecodeError as exc:
+        raise ValueError("sorter result has malformed removed-extras receipt") from exc
+    if not isinstance(removed_items, list):
+        raise ValueError("sorter removed-extras receipt is not a list")
+    for item in removed_items:
+        add_delete(item.get("path") if isinstance(item, dict) else item)
+    return operations
+
+
+def sync_index_receipts(results: list[dict[str, str]]) -> dict[str, int]:
+    """Persist exact qB apply path changes, then idempotently submit pending receipts."""
+    path = index_receipt_state_path()
+    try:
+        ledger = read_rows(path)
+    except FileNotFoundError:
+        ledger = []
+    by_id = {item.get("id", ""): item for item in ledger}
+    new_count = 0
+    for result in results:
+        for operation in index_receipt_operations(result):
+            kind = operation["kind"]
+            source = operation["source"]
+            if kind == "move":
+                destination = operation["destination"]
+                scope = operation["destination_scope"]
+                digest = hashlib.sha256(
+                    f"{source}\0{destination}\0{scope}".encode("utf-8")
+                ).hexdigest()[:32]
+                endpoint = "/api/media-ops/record-external-move"
+            else:
+                destination = scope = ""
+                digest = hashlib.sha256(f"{source}\0delete".encode("utf-8")).hexdigest()[:32]
+                endpoint = "/api/media-ops/record-external-delete"
+            receipt_id = f"{kind}-{digest}"
+            if receipt_id not in by_id:
+                receipt = {
+                    "id": receipt_id, "kind": kind, "source": source,
+                    "destination": destination, "destination_scope": scope,
+                    "endpoint": endpoint, "state": "pending", "attempts": "0",
+                    "last_error": "",
+                }
+                ledger.append(receipt)
+                by_id[receipt_id] = receipt
+                new_count += 1
+    write_rows(path, ledger)
+
+    api_url = os.environ.get("MEDIA_OPS_URL", "").strip().rstrip("/")
+    if api_url:
+        for receipt in ledger:
+            if receipt.get("state") == "accepted":
+                continue
+            receipt["attempts"] = str(int(receipt.get("attempts") or 0) + 1)
+            if receipt["kind"] == "move":
+                payload = {
+                    "sourcePath": receipt["source"],
+                    "destinationPath": receipt["destination"],
+                    "destinationScope": receipt["destination_scope"],
+                }
+            else:
+                payload = {"sourcePath": receipt["source"]}
+            request = Request(
+                api_url + receipt["endpoint"],
+                data=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
+                headers={"Content-Type": "application/json"}, method="POST",
+            )
+            try:
+                with urlopen(request, timeout=60) as response:
+                    status = getattr(response, "status", 202)
+                    response.read()
+                if not 200 <= int(status) < 300:
+                    raise ValueError(f"Indexer receipt returned HTTP {status}")
+            except (HTTPError, URLError, OSError, ValueError) as exc:
+                receipt["last_error"] = f"{type(exc).__name__}: {exc}"
+                continue
+            receipt["state"] = "accepted"
+            receipt["last_error"] = ""
+        # The pending ledger is durable before requests start. If interrupted,
+        # replay is safe because the Indexer endpoints derive stable receipt IDs.
+        write_rows(path, ledger)
+
+    return {
+        "queued": new_count,
+        "accepted": sum(item.get("state") == "accepted" for item in ledger),
+        "pending": sum(item.get("state") != "accepted" for item in ledger),
+    }
+
+
 PLAN_SUMMARY_FIELDS = (
     "hash",
     "qbt_name",
@@ -7251,12 +7462,16 @@ class MoveMeter:
             self.previous = None
 
 
-def apply_qbt_collision_merge(client: QbtClient, row: dict[str, str]) -> None:
+def apply_qbt_collision_merge(client: QbtClient, row: dict[str, str]) -> list[dict[str, str]]:
     torrent_hash = row["hash"]
     info = qbt_info_by_hash(client, torrent_hash)
     if info is None or not complete(info):
         raise QbtError("collision torrent is no longer present and complete")
     entries = client.files(torrent_hash)
+    original_members = torrent_member_paths(client, info, entries=entries)
+    original_by_name = {path.name: path for _, path in original_members}
+    if len(original_by_name) != len(original_members):
+        raise ValueError("qB collision members have duplicate basenames")
     destination_dir = Path(row["destination_dir"])
     stage = destination_dir.parent / f".qbt-collision-{torrent_hash[:12]}"
     if stage.exists():
@@ -7294,14 +7509,22 @@ def apply_qbt_collision_merge(client: QbtClient, row: dict[str, str]) -> None:
     if qbt_has_hash(client, torrent_hash):
         raise QbtError("qB collision record remained after deleteFiles=false")
 
+    index_operations: list[dict[str, str]] = []
     for entry in entries:
         member_name = Path(str(entry.get("name") or "")).name
         source = by_name[member_name]
+        original = original_by_name.get(member_name)
+        if original is None:
+            raise OSError(f"original qB collision member is not resolved: {member_name}")
         target = destination_dir / member_name
         if target.exists():
             source.unlink()
+            index_operations.append({"kind": "delete", "source": str(original)})
         else:
             source.rename(target)
+            index_operations.append({
+                "kind": "move", "source": str(original), "destination": str(target),
+            })
     for directory in sorted((path for path in stage.rglob("*") if path.is_dir()), key=lambda path: len(path.parts), reverse=True):
         try:
             directory.rmdir()
@@ -7313,6 +7536,7 @@ def apply_qbt_collision_merge(client: QbtClient, row: dict[str, str]) -> None:
         if not target.is_file() or target.stat().st_size != int(entry.get("size") or -1):
             raise OSError(f"collision merge verification failed: {target}")
     print(f"MERGED_QBT_COLLISION\t{torrent_hash}\t{destination_dir}")
+    return index_operations
 
 
 def remove_empty_qbt_source_dirs(info: dict[str, Any], client: QbtClient) -> None:
@@ -7706,7 +7930,8 @@ def rename_qbt_mixed_batch_collision_members(
 
 
 def apply_qbt_batch_mixed(
-    client: QbtClient, row: dict[str, str], info: dict[str, Any]
+    client: QbtClient, row: dict[str, str], info: dict[str, Any],
+    *, removed_extras: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Move a batch with qB, then consolidate its per-episode keeper selection."""
     planned = json.loads(row.get("batch_members") or "[]")
@@ -7894,7 +8119,9 @@ def apply_qbt_batch_mixed(
         if not path.is_file() or path.stat().st_size != int(receipt["size"]):
             raise OSError(f"qB losing episode changed after native move: {path}")
         qbt_loser_paths.append(path)
-    removed_qbt = delete_cleanup_entries(cleanup_snapshot(qbt_loser_paths), client)
+    removed_qbt = delete_cleanup_entries(
+        cleanup_snapshot(qbt_loser_paths), client, receipts=removed_extras,
+    )
 
     final_receipts: list[dict[str, Any]] = []
     for keeper in sorted(keepers, key=lambda item: int(item["episode"])):
@@ -7961,7 +8188,7 @@ def apply_qbt_batch_mixed(
     removed_partfile = remove_qbt_hash_partfile(
         client, row, json.dumps(partfile_items, separators=(",", ":")),
     )
-    removed_existing = delete_cleanup_entries(ordinary_cleanup, client)
+    removed_existing = delete_cleanup_entries(ordinary_cleanup, client, receipts=removed_extras)
     if row.get("merge_sources"):
         apply_merge_items("", row["merge_sources"])
     if rule.key == "robot_girls_z_s01_grouped_batch" and any(
@@ -7998,7 +8225,8 @@ def media_file_matches_identity(path: Path, identity: dict[str, Any]) -> bool:
 
 
 def apply_qbt_batch_duplicate(
-    client: QbtClient, row: dict[str, str], info: dict[str, Any], pins: PinnedPaths | None = None
+    client: QbtClient, row: dict[str, str], info: dict[str, Any], pins: PinnedPaths | None = None,
+    *, removed_extras: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     torrent_hash = row["hash"]
     destination_dir = Path(row["destination_dir"])
@@ -8106,7 +8334,7 @@ def apply_qbt_batch_duplicate(
         raise QbtError("qB batch duplicate deletion did not remove the exact torrent members")
 
     remove_empty_qbt_source_dirs(info, client)
-    delete_cleanup_entries(cleanup, client)
+    delete_cleanup_entries(cleanup, client, receipts=removed_extras)
     for directory_text in cleanup_dirs:
         directory = Path(directory_text)
         if directory.exists():
@@ -8240,6 +8468,7 @@ def merge_plan_is_complete(row: dict[str, str]) -> bool:
 
 def finish_qbt_merge(
     client: QbtClient, row: dict[str, str], pins: PinnedPaths | None,
+    *, removed_extras: list[dict[str, Any]] | None = None,
 ) -> list[Path]:
     torrent_hash = row["hash"]
     destination = Path(row["destination"])
@@ -8279,7 +8508,9 @@ def finish_qbt_merge(
             raise ValueError(f"reviewed cleanup target is not a regular file: {path}")
         if path.is_file():
             remaining_cleanup.append(entry)
-    delete_cleanup_entries(json.dumps(remaining_cleanup, separators=(",", ":")), client)
+    delete_cleanup_entries(
+        json.dumps(remaining_cleanup, separators=(",", ":")), client, receipts=removed_extras,
+    )
     if any(path.exists() or path.is_symlink() for path in cleanup_paths):
         raise OSError("reviewed cleanup target remains after merge")
     apply_merge_items("", row.get("merge_sources", ""), pins)
@@ -8290,6 +8521,8 @@ def finish_qbt_merge(
         if any(path_under(path, cleanup) for path in current_qbt_paths(client)):
             raise ValueError("preferred duplicate is qB-managed; left it in place")
         cleanup.unlink()
+        if removed_extras is not None:
+            removed_extras.append({"path": str(cleanup), "size": int(row.get("cleanup_size") or 0), "sha256": ""})
     if not merge_plan_is_complete(dict(row, merge_plan=merge_plan)):
         raise OSError("planned merge did not verify; qB record retained")
     if any(Path(path).exists() for path in merge_roots):
@@ -8464,7 +8697,9 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                         and current_source == destination and destination.is_file()
                         and destination.stat().st_size == int(row.get("source_size") or 0)):
                     try:
-                        resolved_extras = finish_qbt_merge(client, row, pins)
+                        resolved_extras = finish_qbt_merge(
+                            client, row, pins, removed_extras=removed_extras,
+                        )
                     except (OSError, QbtError, ValueError) as exc:
                         result["detail"] = f"resumed qB-owned merge; retained record: {exc}"
                     else:
@@ -8525,7 +8760,9 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                 row["action"] == "delete_qbt_duplicate"
                 and row.get("batch_keeper_plan") not in (None, "", "[]")
             ):
-                receipts = apply_qbt_batch_duplicate(client, row, info, pins)
+                receipts = apply_qbt_batch_duplicate(
+                    client, row, info, pins, removed_extras=removed_extras,
+                )
                 result["member_receipts"] = json.dumps(receipts, separators=(",", ":"))
                 result["result"] = "deleted_qbt_batch_duplicate"
                 result["detail"] = (
@@ -8548,6 +8785,10 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                         result["detail"] = f"Western staging cleanup failed: {exc}"
                     else:
                         result["result"] = "deleted_qbt_and_file"
+                        result["removed_extras"] = json.dumps([{
+                            "path": str(ws_root_for(current_source) / current_source.name),
+                            "size": int(row.get("source_size") or 0), "sha256": "",
+                        }], separators=(",", ":"))
                         result["detail"] = "detached exact qB record and removed verified duplicate through Western mount pin"
                     results.append(result)
                     continue
@@ -8638,14 +8879,19 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                 continue
 
             if row["action"] == "merge_qbt_collision":
-                apply_qbt_collision_merge(client, row)
+                collision_operations = apply_qbt_collision_merge(client, row)
+                result["index_operations"] = json.dumps(
+                    collision_operations, separators=(",", ":"),
+                )
                 result["result"] = "merged_qbt_collision"
                 result["detail"] = "qB-native staging verified, record removed without deleting files, then collision members merged"
                 results.append(result)
                 continue
 
             if row["action"] == "merge_qbt_batch":
-                member_receipts = apply_qbt_batch_mixed(client, row, info)
+                member_receipts = apply_qbt_batch_mixed(
+                    client, row, info, removed_extras=removed_extras,
+                )
                 result["member_receipts"] = json.dumps(member_receipts, separators=(",", ":"))
                 result["result"] = "merged_qbt_batch_and_qbt_removed"
                 result["detail"] = (
@@ -8823,7 +9069,9 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                 continue
             if row.get("merge_plan"):
                 try:
-                    resolved_extras = finish_qbt_merge(client, row, pins)
+                    resolved_extras = finish_qbt_merge(
+                        client, row, pins, removed_extras=removed_extras,
+                    )
                 except (OSError, QbtError, ValueError) as exc:
                     result["detail"] = f"qB content moved; merge incomplete and record retained for resume: {exc}"
                 else:
@@ -8870,6 +9118,11 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                     results.append(result)
                     continue
                 cleanup.unlink()
+                removed_extras.append({
+                    "path": str(cleanup),
+                    "size": int(row.get("cleanup_size") or 0),
+                    "sha256": "",
+                })
             deleted_extras = delete_cleanup_entries(
                 result.get("cleanup_extras", row.get("cleanup_extras", "[]")), client, receipts=removed_extras
             )
@@ -8890,7 +9143,10 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
             # Indexer retains detail, not the plan. Report only successful unlinks,
             # including the completed subset if a later operation failed.
             if removed_extras:
+                result["removed_extras"] = json.dumps(removed_extras, separators=(",", ":"))
                 result["detail"] += "; removed_extras=" + json.dumps(removed_extras, separators=(",", ":"))
+            elif "removed_extras" not in result:
+                result["removed_extras"] = "[]"
         results.append(result)
         time.sleep(1)
     return results
@@ -9494,15 +9750,24 @@ def main(argv: list[str]) -> int:
             return 1
     if len(argv) != 2 or argv[1] not in {
         "plan", "plan-stream", "apply", "apply-selected", "verify", "verify-selected", "recover-cleanup-selected",
-        "flatten-mixed-selected",
+        "flatten-mixed-selected", "sync-index-receipts",
     }:
         print(
-            "usage: sort_finished_qbt_current.py plan|plan-stream|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|inspect-hash HASH|inspect-path ABSOLUTE_PATH|remove-empty-dir ABSOLUTE_PATH|inspect-title TITLE|inspect-plan HASH|inspect-plan-summary|inspect-results HASH|inspect-errors",
+            "usage: sort_finished_qbt_current.py plan|plan-stream|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|sync-index-receipts|inspect-hash HASH|inspect-path ABSOLUTE_PATH|remove-empty-dir ABSOLUTE_PATH|inspect-title TITLE|inspect-plan HASH|inspect-plan-summary|inspect-results HASH|inspect-errors",
             file=sys.stderr,
         )
         return 2
     mode = argv[1]
     try:
+        if mode == "sync-index-receipts":
+            if not has_state(RESULTS):
+                print(f"missing SQLite sorter results: {sorter_state_db(RESULTS)}#{RESULTS.name}", file=sys.stderr)
+                return 2
+            summary = sync_index_receipts(read_rows(RESULTS))
+            print(
+                "index_receipts " + " ".join(f"{key}={value}" for key, value in sorted(summary.items()))
+            )
+            return 0 if summary["pending"] == 0 else 1
         client = QbtClient()
         if mode in {"plan", "plan-stream"}:
             infos = client.info()
@@ -9555,17 +9820,22 @@ def main(argv: list[str]) -> int:
                 results = apply_rows(client, rows, pins=pins)
                 write_results(RESULTS, results)
                 pins.recheck()
+            receipt_summary = sync_index_receipts(results)
             counts: dict[str, int] = {}
             for result in results:
                 counts[result.get("result", "error")] = counts.get(result.get("result", "error"), 0) + 1
             print(f"results=SQLite:{sorter_state_db(RESULTS)}#{RESULTS.name}")
             print(" ".join(f"{key}={value}" for key, value in sorted(counts.items())))
-            return 0 if not counts.get("error") else 1
+            print(
+                "index_receipts "
+                + " ".join(f"{key}={value}" for key, value in sorted(receipt_summary.items()))
+            )
+            return 0 if not counts.get("error") and receipt_summary["pending"] == 0 else 1
         results = read_rows(RESULTS) if has_state(RESULTS) else None
         failures = verify_rows(client, rows, results)
         print(f"verification_failures={failures}")
         return 0 if failures == 0 else 1
-    except QbtError as exc:
+    except (QbtError, OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
 
