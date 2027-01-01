@@ -671,7 +671,11 @@ def parse_compact_episode(name: str, aliases: Iterable[str], season: int | None 
     if season == 1 and name.startswith("WELSH _ SHEDAR _ Ep. "):
         if any(norm(alias) == "welshshedar" for alias in aliases):
             return WELSH_SHEDAR_PAYLOADS.get(Path(name).stem)
-    match = re.search(r"\s-\s0*(\d{1,4})(?:v\d+)?(?=\s*(?:\(|\[|$))", name, flags=re.IGNORECASE)
+    match = re.search(
+        r"\s-\s0*(\d{1,4})(?:v\d+)?(?:\s+END)?(?=\s*(?:\(|\[|$))",
+        name,
+        flags=re.IGNORECASE,
+    )
     if not match:
         return None
     normalized = norm(name)
@@ -1082,7 +1086,8 @@ def display_title(name: str) -> str:
         flags=re.IGNORECASE,
     )
     text = re.sub(
-        r"\s+\([^)]*\b(?:BD|BluRay|WEBRip|WEB-DL|DVDRip|1080p|720p|480p)\b[^)]*\)\s*$",
+        r"\s+\([^)]*(?:\b(?:BD|BluRay|WEBRip|WEB-DL|DVDRip|1080p|720p|480p)\b|"
+        r"\b\d{3,4}x\d{3,4}\b)[^)]*\)?\s*$",
         "",
         text,
         flags=re.IGNORECASE,
@@ -1495,6 +1500,53 @@ def plain_batch_wrapper(members: list[dict[str, Any]], target: Path) -> bool:
                 or item["name"] != f"{wrapper.name}/{path.name}"):
             return False
     return set(wrapper.iterdir()) == sources
+
+
+def reviewed_mixed_batch_wrapper(
+    info: dict[str, Any], members: list[dict[str, Any]],
+    rule: Rule, managed_paths: list[Path],
+) -> tuple[dict[int, Path], list[Path]] | None:
+    """Freeze a flat wrapper containing selected qB files and distinct local episodes."""
+    if not members:
+        return None
+    sources = {Path(str(item["source"])) for item in members}
+    wrapper = next(iter(sources)).parent
+    if (wrapper.is_symlink() or not wrapper.is_dir()
+            or any(path.parent != wrapper or path.is_symlink() for path in sources)):
+        return None
+    selected_episodes = {
+        episode_key_for_rule(Path(str(item["name"])), rule) for item in members
+    }
+    if None in selected_episodes or len(selected_episodes) != len(members):
+        return None
+    torrent_hash = str(info.get("hash") or "").lower()
+    if not re.fullmatch(r"[a-f0-9]{40}", torrent_hash):
+        return None
+    partfile_names = {f"{torrent_hash}.parts", f".{torrent_hash}.parts"}
+    partfiles: list[Path] = []
+    existing: dict[int, Path] = {}
+    children = list(wrapper.iterdir())
+    if any(child.is_symlink() or not child.is_file() for child in children):
+        return None
+    for child in children:
+        if child in sources:
+            continue
+        if child.name in partfile_names:
+            partfiles.append(child)
+            continue
+        if child.suffix.lower() not in VIDEO_EXTENSIONS or not merge_member_matches_rule(child, rule):
+            return None
+        episode = episode_key_for_rule(child, rule)
+        if episode is None or episode in selected_episodes or episode in existing or child.stat().st_size <= 0:
+            return None
+        if any(path_under(managed, child) or path_under(child, managed) for managed in managed_paths):
+            return None
+        existing[episode] = child
+    if len(partfiles) > 1:
+        return None
+    if set(children) != sources | set(existing.values()) | set(partfiles):
+        return None
+    return existing, partfiles
 
 
 def qbt_video_entries(client: QbtClient, info: dict[str, Any]) -> list[dict[str, Any]]:
@@ -3897,6 +3949,7 @@ def plan_qbt_batch_duplicate_keepers(
     """Plan qB batch deletion only when every member loses to an existing copy."""
     if not manifest:
         return None
+    qbt_sources = {Path(str(member.get("source") or "")).resolve() for member in manifest}
     existing_by_episode: dict[int, list[Path]] = {}
     seen_dirs: set[Path] = set()
     for folder in existing_dirs:
@@ -3905,6 +3958,8 @@ def plan_qbt_batch_duplicate_keepers(
         seen_dirs.add(folder.resolve())
         for video in iter_videos(folder):
             if not merge_member_matches_rule(video, rule):
+                continue
+            if video.resolve() in qbt_sources:
                 continue
             episode = episode_key_for_rule(video, rule)
             if episode is not None:
@@ -3952,6 +4007,7 @@ def plan_qbt_batch_source_wins(
     """Return exact old copies to remove when every matching episode loses to qB."""
     if not manifest:
         return None
+    qbt_sources = {Path(str(member.get("source") or "")).resolve() for member in manifest}
     source_by_episode: dict[int, dict[str, Any]] = {}
     for member in manifest:
         episode = episode_key_for_rule(Path(str(member.get("name") or "")), rule)
@@ -3968,6 +4024,8 @@ def plan_qbt_batch_source_wins(
         seen_dirs.add(folder.resolve())
         for video in iter_videos(folder):
             if not merge_member_matches_rule(video, rule):
+                continue
+            if video.resolve() in qbt_sources:
                 continue
             episode = episode_key_for_rule(video, rule)
             if episode in source_by_episode:
@@ -4002,11 +4060,14 @@ def is_numbered_batch_extra(name: str) -> bool:
 def plan_qbt_batch_keepers(
     manifest: list[dict[str, Any]], rule: Rule, existing_dirs: list[Path],
     managed_paths: list[Path], destination_dir: Path,
+    existing_only: dict[int, Path] | None = None,
 ) -> tuple[list[dict[str, Any]], list[Path], list[str]] | None:
     """Choose one preferred/smallest keeper per episode across qB and detached files."""
     if not manifest:
         return None
+    existing_only = existing_only or {}
     source_by_episode: dict[int, dict[str, Any]] = {}
+    qbt_sources = {Path(str(member.get("source") or "")).resolve() for member in manifest}
     extra_names: set[str] = set()
     for member in manifest:
         name = str(member.get("name") or "")
@@ -4039,8 +4100,10 @@ def plan_qbt_batch_keepers(
         for video in iter_videos(folder):
             if not merge_member_matches_rule(video, rule):
                 continue
+            if video.resolve() in qbt_sources:
+                continue
             episode = episode_key_for_rule(video, rule)
-            if episode in source_by_episode:
+            if episode in source_by_episode or episode in existing_only:
                 if owned(video):
                     return None
                 existing_by_episode.setdefault(episode, []).append(video)
@@ -4048,7 +4111,27 @@ def plan_qbt_batch_keepers(
     keepers: list[dict[str, Any]] = []
     existing_losers: set[Path] = set()
     qbt_losers: list[str] = []
-    for episode, member in sorted(source_by_episode.items()):
+    for episode in sorted(set(source_by_episode) | set(existing_only)):
+        member = source_by_episode.get(episode)
+        if member is None:
+            candidates = existing_by_episode.get(episode, [])
+            keeper = existing_only[episode]
+            if len(candidates) != 1 or candidates[0] != keeper or owned(keeper):
+                return None
+            destination = destination_dir / keeper.name
+            if destination.exists() and destination != keeper:
+                return None
+            keepers.append({
+                "episode": episode,
+                "origin": "existing",
+                "name": keeper.name,
+                "path": str(keeper),
+                "destination": str(destination),
+                "size": keeper.stat().st_size,
+                "group": group_of(keeper.name),
+                "sha256": planned_keeper_digest(keeper),
+            })
+            continue
         name = str(member["name"])
         size = int(member["size"])
         candidates = existing_by_episode.get(episode, [])
@@ -4096,7 +4179,8 @@ def plan_qbt_batch_keepers(
         existing_losers.update(discarded)
         qbt_losers.append(name)
 
-    if len(keepers) != len(source_by_episode) or len({item["episode"] for item in keepers}) != len(keepers):
+    if (len(keepers) != len(source_by_episode) + len(existing_only)
+            or len({item["episode"] for item in keepers}) != len(keepers)):
         return None
     return keepers, sorted(existing_losers, key=lambda path: str(path).casefold()), qbt_losers
 
@@ -5244,6 +5328,7 @@ def row_base(info: dict[str, Any], source: Path | None) -> dict[str, str]:
         "cleanup_extras": "[]",
         "batch_members": "[]",
         "batch_keeper_plan": "[]",
+        "batch_existing_episodes": "[]",
         "batch_cleanup_dirs": "[]",
         "group": group_of(clean_text(info.get("name"))),
         "reason": "",
@@ -5398,6 +5483,7 @@ FIELDS = [
     "cleanup_extras",
     "batch_members",
     "batch_keeper_plan",
+    "batch_existing_episodes",
     "batch_cleanup_dirs",
     "group",
     "reason",
@@ -5725,8 +5811,16 @@ def build_plan(
                     if episode is None and not is_numbered_batch_extra(str(member["name"]))
                 ]
                 episodes = [episode for episode in episode_values if episode is not None]
-                if unknown_members or not episodes or len(set(episodes)) != len(episodes):
-                    raise ValueError("multi-video qB torrent does not map to unique episodes in one season")
+                duplicate_episodes = sorted(
+                    episode for episode in set(episodes) if episodes.count(episode) > 1
+                )
+                if unknown_members or not episodes or duplicate_episodes:
+                    raise ValueError(
+                        "multi-video qB torrent does not map to unique episodes in one season; "
+                        f"unmatched={json.dumps(unknown_members, ensure_ascii=False)} "
+                        f"duplicate_episodes={duplicate_episodes} rule={rule.key} "
+                        f"season={rule.season} aliases={json.dumps(rule.aliases, ensure_ascii=False)}"
+                    )
                 episode_batch = True
                 destination_dir, destination, rename_from, _, merge_sources = destination_for(
                     rule,
@@ -5734,6 +5828,7 @@ def build_plan(
                     additional_episodes={int(episode) for episode in episodes},
                 )
             batch_source_wins = False
+            mixed_wrapper_existing: dict[int, Path] = {}
             row["destination_dir"] = str(destination_dir)
             row["destination"] = str(
                 planned_destination(client, info, rule, destination_dir, destination, source)
@@ -5793,11 +5888,22 @@ def build_plan(
                 if wrapper == rename_from or wrapper in merge_sources:
                     members = batch_with_cover(client, info, manifest, destination_dir)
                     if not plain_batch_wrapper(members, destination_dir):
-                        raise ValueError("source overlaps a season folder with unverified contents")
-                    if wrapper == rename_from:
-                        rename_from = None
-                        row["rename_from"] = ""
-                    merge_sources = [path for path in merge_sources if path != wrapper]
+                        mixed_wrapper = reviewed_mixed_batch_wrapper(
+                            info, manifest, rule, row_managed_paths,
+                        )
+                        if mixed_wrapper is None:
+                            raise ValueError("source overlaps a season folder with unverified contents")
+                        mixed_wrapper_existing, partfiles = mixed_wrapper
+                        row["batch_existing_episodes"] = json.dumps(
+                            sorted(mixed_wrapper_existing), separators=(",", ":"),
+                        )
+                        if partfiles:
+                            append_cleanup_snapshot(row, partfiles)
+                    else:
+                        if wrapper == rename_from:
+                            rename_from = None
+                            row["rename_from"] = ""
+                        merge_sources = [path for path in merge_sources if path != wrapper]
                 if rule.kind == "anime_batch":
                     row["rename_from"] = ""
                 if rename_from or merge_sources or destination_dir.is_dir():
@@ -5879,6 +5985,7 @@ def build_plan(
                             append_cleanup_snapshot(row, [partfile])
                         row["action"] = "merge_qbt_batch"
                         row["status"] = "apply"
+                        row["batch_existing_episodes"] = "[1]"
                         row["batch_keeper_plan"] = json.dumps(keepers, separators=(",", ":"))
                         row["batch_cleanup_dirs"] = json.dumps(
                             batch_empty_directory_plan(legacy_roots, [old_batch]),
@@ -5926,8 +6033,10 @@ def build_plan(
                             )
                             rows.append(row)
                             continue
-                    batch_source_losers = plan_qbt_batch_source_wins(
-                        manifest, rule, existing_dirs, row_managed_paths,
+                    batch_source_losers = (
+                        None if mixed_wrapper_existing else plan_qbt_batch_source_wins(
+                            manifest, rule, existing_dirs, row_managed_paths,
+                        )
                     )
                     if batch_source_losers is not None:
                         row["merge_sources"] = ";".join(
@@ -5949,6 +6058,7 @@ def build_plan(
                     else:
                         selection = plan_qbt_batch_keepers(
                             manifest, rule, existing_dirs, row_managed_paths, destination_dir,
+                            existing_only=mixed_wrapper_existing,
                         )
                         if selection is None:
                             row["reason"] = (
@@ -5975,6 +6085,7 @@ def build_plan(
                         files_leaving_existing = [
                             *existing_losers,
                             *(Path(str(item["path"])) for item in keepers if item["origin"] == "existing"),
+                            *(Path(str(item["source"])) for item in manifest),
                         ]
                         row["batch_cleanup_dirs"] = json.dumps(
                             batch_empty_directory_plan(
@@ -7436,27 +7547,30 @@ def flatten_mixed_qbt_keepers(
     return flattened
 
 
-def remove_robot_girls_z_qbt_partfile(client: QbtClient, row: dict[str, str]) -> int:
-    entries = cleanup_entries(row.get("cleanup_extras", "[]"))
+def remove_qbt_hash_partfile(
+    client: QbtClient, row: dict[str, str], cleanup_raw: str | None = None,
+) -> int:
+    entries = cleanup_entries(cleanup_raw if cleanup_raw is not None else row.get("cleanup_extras", "[]"))
     if not entries:
         return 0
     if len(entries) != 1:
-        raise ValueError("Robot Girls Z partfile cleanup plan is not singular")
+        raise ValueError("qB partfile cleanup plan is not singular")
     entry = entries[0]
     original = Path(str(entry["path"]))
     expected_names = {f"{row['hash']}.parts", f".{row['hash']}.parts"}
     roots = [Path(item) for item in filter(None, row.get("merge_sources", "").split(";"))]
     destination_dir = Path(row["destination_dir"])
+    containing_roots = [root for root in roots if path_under(original, root)]
     if (
         original.name not in expected_names
-        or len(roots) != 1
-        or not path_under(original, roots[0])
+        or not re.fullmatch(r"[a-f0-9]{40}", str(row.get("hash") or ""))
+        or len(containing_roots) != 1
     ):
-        raise ValueError("Robot Girls Z cleanup is not the exact qB-owned hash partfile")
+        raise ValueError("cleanup is not the exact qB-owned hash partfile under one source root")
     candidates = [original, destination_dir / original.name]
     present = [path for path in candidates if path.exists()]
     if len(present) > 1:
-        raise ValueError("Robot Girls Z qB partfile exists at both old and new paths")
+        raise ValueError("qB partfile exists at both old and new paths")
     if not present:
         return 0
     candidate = present[0]
@@ -7466,8 +7580,12 @@ def remove_robot_girls_z_qbt_partfile(client: QbtClient, row: dict[str, str]) ->
         or candidate.stat().st_size != int(entry["size"])
         or sha256_file(candidate) != entry["sha256"]
     ):
-        raise ValueError(f"Robot Girls Z qB partfile changed before exact cleanup: {candidate}")
+        raise ValueError(f"qB partfile changed before exact cleanup: {candidate}")
     return len(delete_cleanup_entries(cleanup_snapshot([candidate]), client))
+
+
+def remove_robot_girls_z_qbt_partfile(client: QbtClient, row: dict[str, str]) -> int:
+    return remove_qbt_hash_partfile(client, row)
 
 
 def rename_qbt_mixed_batch_collision_members(
@@ -7585,19 +7703,22 @@ def apply_qbt_batch_mixed(
     origins = {str(item.get("origin")) for item in keepers}
     qbt_episodes = set(episode_by_name.values())
     keeper_episodes = set(keeper_by_episode)
+    existing_episode_values = json.loads(row.get("batch_existing_episodes") or "[]")
+    if (not isinstance(existing_episode_values, list)
+            or any(type(value) is not int or value <= 0 for value in existing_episode_values)
+            or len(set(existing_episode_values)) != len(existing_episode_values)):
+        raise ValueError("mixed batch existing-episode allowlist is malformed")
+    allowed_existing_episodes = set(existing_episode_values)
+    existing_only_episodes = keeper_episodes - qbt_episodes
+    merge_roots = [Path(item) for item in filter(None, row.get("merge_sources", "").split(";"))]
     if (
         invalid_members
         or len(extra_names) != len(planned) - len(episode_by_name)
         or len(qbt_episodes) != len(episode_by_name)
         or not qbt_episodes.issubset(keeper_episodes)
-        or any(
-            int(item["episode"]) not in qbt_episodes
-            and (
-                rule.key != "robot_girls_z_s01_grouped_batch"
-                or item.get("origin") != "existing"
-            )
-            for item in keepers
-        )
+        or existing_only_episodes != allowed_existing_episodes
+        or any(keeper_by_episode[episode].get("origin") != "existing"
+               for episode in existing_only_episodes)
         or len(keeper_by_episode) != len(keepers)
         or not origins.issubset({"qbt", "existing"})
         or "qbt" not in origins
@@ -7624,7 +7745,8 @@ def apply_qbt_batch_mixed(
         size = int(keeper.get("size") or 0)
         digest = str(keeper.get("sha256") or "")
         if (
-            not source.is_file()
+            source.is_symlink()
+            or not source.is_file()
             or source.stat().st_size != size
             or sha256_file(source) != digest
             or not digest
@@ -7637,11 +7759,24 @@ def apply_qbt_batch_mixed(
             or any(path_under(managed, source) or path_under(source, managed) for managed in other_managed)
         ):
             raise ValueError(f"existing mixed keeper is missing, changed, managed, or collides: {source}")
+        if episode in allowed_existing_episodes and (
+            episode_key_for_rule(source, rule) != episode
+            or not any(source.parent == root for root in merge_roots)
+        ):
+            raise ValueError(f"existing-only episode is outside its reviewed source folder: {source}")
         if sha256_file(source) != digest:
             raise ValueError(f"existing mixed keeper changed after collision planning: {source}")
         existing_destinations.add(destination)
 
     cleanup = row.get("cleanup_extras", "[]")
+    cleanup_items = cleanup_entries(cleanup)
+    expected_partfiles = {f"{row['hash']}.parts", f".{row['hash']}.parts"}
+    partfile_items = [item for item in cleanup_items if Path(str(item["path"])).name in expected_partfiles]
+    if len(partfile_items) > 1:
+        raise ValueError("mixed batch has multiple qB hash partfiles")
+    ordinary_cleanup = json.dumps(
+        [item for item in cleanup_items if item not in partfile_items], separators=(",", ":"),
+    )
     verify_cleanup_entries(cleanup, current_qbt_paths(client))
     merge_roots = [Path(item) for item in filter(None, row.get("merge_sources", "").split(";"))]
     cleanup_dirs = json.loads(row.get("batch_cleanup_dirs") or "[]")
@@ -7650,6 +7785,9 @@ def apply_qbt_batch_mixed(
     }
     removable_existing.update(
         Path(str(item["path"])).resolve() for item in keepers if item.get("origin") == "existing"
+    )
+    removable_existing.update(
+        Path(str(item["source"])).resolve() for item in planned
     )
     for directory_text in cleanup_dirs:
         directory = Path(directory_text)
@@ -7739,11 +7877,14 @@ def apply_qbt_batch_mixed(
 
         source = Path(str(keeper["path"]))
         destination = Path(str(keeper["destination"]))
-        if not source.is_file() or (destination.exists() and destination != source):
-            raise OSError(f"mixed keeper move source/destination changed: {source} -> {destination}")
-        if source != destination:
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            source.rename(destination)
+        if source.is_file():
+            if destination.exists() and destination != source:
+                raise OSError(f"mixed keeper destination became occupied: {destination}")
+            if source != destination:
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                source.rename(destination)
+        elif not destination.is_file():
+            raise OSError(f"mixed keeper disappeared from both planned paths: {source} -> {destination}")
         if (
             not destination.is_file()
             or destination.stat().st_size != int(keeper["size"])
@@ -7776,12 +7917,10 @@ def apply_qbt_batch_mixed(
         path = Path(str(receipt["path"]))
         if receipt.get("sha256") and sha256_file(path) != receipt["sha256"]:
             raise OSError(f"final mixed keeper playback/hash verification failed: {path}")
-    removed_partfile = 0
-    if rule.key == "robot_girls_z_s01_grouped_batch":
-        removed_partfile = remove_robot_girls_z_qbt_partfile(client, row)
-        removed_existing: list[Path] = []
-    else:
-        removed_existing = delete_cleanup_entries(cleanup, client)
+    removed_partfile = remove_qbt_hash_partfile(
+        client, row, json.dumps(partfile_items, separators=(",", ":")),
+    )
+    removed_existing = delete_cleanup_entries(ordinary_cleanup, client)
     if row.get("merge_sources"):
         apply_merge_items("", row["merge_sources"])
     if rule.key == "robot_girls_z_s01_grouped_batch" and any(
@@ -8920,6 +9059,11 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
                 extra_receipts = [item for item in receipts if "episode" not in item]
                 receipt_by_episode = {int(item["episode"]): item for item in episode_receipts}
                 keeper_by_episode = {int(item["episode"]): item for item in keepers}
+                qbt_episode_set = {
+                    int(item["episode"]) for item in planned if item.get("episode") is not None
+                }
+                allowed_existing = set(json.loads(row.get("batch_existing_episodes") or "[]"))
+                existing_only = set(keeper_by_episode) - qbt_episode_set
                 planned_by_name = {str(item["name"]): item for item in planned}
                 keeper_names = {str(item["name"]) for item in keepers}
                 extra_names = set(planned_by_name) - keeper_names
@@ -8937,6 +9081,9 @@ def verify_rows(client: QbtClient, rows: list[dict[str, str]], results: list[dic
                     bool(planned)
                     and len(receipts) == len(keepers) + len(extra_names)
                     and set(receipt_by_episode) == set(keeper_by_episode)
+                    and existing_only == allowed_existing
+                    and all(keeper_by_episode[episode].get("origin") == "existing"
+                            for episode in existing_only)
                     and all(is_numbered_batch_extra(name) for name in extra_names)
                     and set(extra_receipt_by_name) == extra_names
                     and not qbt_has_hash(client, row["hash"])

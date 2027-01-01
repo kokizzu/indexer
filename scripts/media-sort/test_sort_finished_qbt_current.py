@@ -3616,6 +3616,151 @@ def test_interrupted_merge_excludes_reviewed_cleanup_duplicate() -> None:
         assert MODULE.merge_plan_is_complete({"merge_plan": filtered})
 
 
+def test_ozmafia_mixed_selected_batch_completes_existing_season() -> None:
+    assert MODULE.display_title(
+        "[Ohys-Raws] Ozmafia!! (MX 1280x720 x264 AAC)"
+    ) == "Ozmafia!!"
+    assert MODULE.parse_compact_episode(
+        "[Ohys-Raws] Ozmafia!! - 12 END (MX 1280x720 x264 AAC).mp4",
+        ("Ozmafia!!",), 1,
+    ) == 12
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        anime_final = base / "_as"
+        anime_staging = base / "_as-new"
+        anime_final.mkdir()
+        anime_staging.mkdir()
+        season = anime_staging / "Ozmafia!! S01 2016 [3of12Ew0]"
+        season.mkdir()
+        for episode in range(1, 4):
+            (season / f"[DeadFish] Ozmafia!! - {episode:02d} [720p][AAC].mp4").write_bytes(
+                bytes([episode]) * 32
+            )
+        for episode in range(4, 13):
+            suffix = " END" if episode == 12 else ""
+            name = f"[Ohys-Raws] Ozmafia!! - {episode:02d}{suffix} (MX 1280x720 x264 AAC).mp4"
+            (season / name).write_bytes(bytes([episode]) * 64)
+
+        torrent_hash = "7b4bab75575b6ed51d929e56b9e262ab24675d06"
+        partfile = season / f".{torrent_hash}.parts"
+        partfile.write_bytes(b"qB partial pieces")
+        entries = []
+        for episode in range(1, 13):
+            suffix = " END" if episode == 12 else ""
+            name = f"[Ohys-Raws] Ozmafia!! - {episode:02d}{suffix} (MX 1280x720 x264 AAC).mp4"
+            entries.append({
+                "name": name,
+                "size": (season / name).stat().st_size if episode >= 4 else 50 + episode,
+                "priority": 1 if episode >= 4 else 0,
+            })
+        info = {
+            "hash": torrent_hash,
+            "name": "[Ohys-Raws] Ozmafia!! (MX 1280x720 x264 AAC)",
+            "progress": 1,
+            "amount_left": 0,
+            "state": "stoppedUP",
+            "save_path": str(season),
+            "content_path": str(season),
+            "size": sum(int(entry["size"]) for entry in entries if entry["priority"] > 0),
+        }
+
+        class OzmafiaQbt:
+            def __init__(self) -> None:
+                self.detached = False
+
+            def info(self, _torrent_hash: str | None = None) -> list[dict[str, object]]:
+                return [] if self.detached else [info]
+
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return entries
+
+            def set_location(self, _torrent_hash: str, destination: Path) -> None:
+                destination.mkdir(parents=True, exist_ok=True)
+                for entry in entries:
+                    if entry["priority"] <= 0:
+                        continue
+                    source_path = season / str(entry["name"])
+                    target_path = destination / str(entry["name"])
+                    source_path.rename(target_path)
+                info["save_path"] = str(destination)
+                info["content_path"] = str(destination)
+
+            def delete(self, _torrent_hash: str, delete_files: bool) -> None:
+                assert delete_files is False
+                self.detached = True
+
+        old_roots = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        old_rule_for = MODULE.rule_for
+        old_duplicate_scan = MODULE.qbt_episode_duplicate_losers
+        old_alias_rows = MODULE.manual_alias_rows
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = anime_final, anime_staging
+        rule = MODULE.Rule(
+            "ozmafia_s01", "anime_episode", anime_staging,
+            "Ozmafia!!", ("Ozmafia!!",), 1, 8, year=2016, total=12,
+        )
+        MODULE.rule_for = lambda _client, _info, _source: rule
+        MODULE.qbt_episode_duplicate_losers = lambda *_args, **_kwargs: {}
+        MODULE.manual_alias_rows = lambda: []
+        try:
+            source = season / str(entries[7]["name"])
+            rows = MODULE.build_plan(
+                OzmafiaQbt(),
+                infos_override=[info],
+                managed_paths_by_hash_override={},
+                source_by_hash_override={torrent_hash: source},
+                library_index_ready=True,
+            )
+            assert len(rows) == 1
+            row = rows[0]
+            assert row["status"] == "apply", row["reason"]
+            assert row["action"] == "merge_qbt_batch", row["action"]
+            assert Path(row["destination_dir"]) == anime_final / "Ozmafia!! S01 2016 [12Ew0]"
+            keepers = json.loads(row["batch_keeper_plan"])
+            assert [int(item["episode"]) for item in keepers] == list(range(1, 13)), keepers
+            assert [item["origin"] for item in keepers[:3]] == ["existing"] * 3, keepers[:3]
+            assert [item["origin"] for item in keepers[3:]] == ["qbt"] * 9, keepers[3:]
+            assert MODULE.cleanup_entries(row["cleanup_extras"]) == [
+                {
+                    "path": str(partfile),
+                    "size": partfile.stat().st_size,
+                    "sha256": MODULE.sha256_file(partfile),
+                }
+            ]
+            unexpected = season / "unclassified.nfo"
+            unexpected.write_text("keep and require review", encoding="utf-8")
+            held = MODULE.build_plan(
+                OzmafiaQbt(),
+                infos_override=[info],
+                managed_paths_by_hash_override={},
+                source_by_hash_override={torrent_hash: source},
+                library_index_ready=True,
+            )
+            assert len(held) == 1 and held[0]["status"] == "review", held
+            unexpected.unlink()
+
+            client = OzmafiaQbt()
+            receipts = MODULE.apply_qbt_batch_mixed(client, row, info)
+            assert client.detached is True
+            assert len(receipts) == 12
+            assert {int(item["episode"]) for item in receipts} == set(range(1, 13))
+            assert not season.exists(), season
+            target = Path(row["destination_dir"])
+            assert len([path for path in target.iterdir() if path.suffix.lower() == ".mp4"]) == 12
+            assert not (target / partfile.name).exists()
+            result = {
+                "hash": torrent_hash,
+                "result": "merged_qbt_batch_and_qbt_removed",
+                "member_receipts": json.dumps(receipts, separators=(",", ":")),
+            }
+            assert MODULE.verify_rows(client, [row], [result]) == 0
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_roots
+            MODULE.rule_for = old_rule_for
+            MODULE.qbt_episode_duplicate_losers = old_duplicate_scan
+            MODULE.manual_alias_rows = old_alias_rows
+
+
 def main() -> None:
     focused_case = os.environ.get("MEDIA_SORT_TEST_CASE", "").strip()
     if focused_case == "odebu-alias":
@@ -3634,8 +3779,13 @@ def main() -> None:
         test_interrupted_merge_excludes_reviewed_cleanup_duplicate()
         print("PASS interrupted merge resumes after reviewed duplicate cleanup")
         return
+    if focused_case == "ozmafia-mixed-batch":
+        test_ozmafia_mixed_selected_batch_completes_existing_season()
+        print("PASS Ozmafia selected qB batch preserves existing episodes and routes complete season")
+        return
     test_dual_audio_beats_jpn_only_duplicate()
     test_interrupted_merge_excludes_reviewed_cleanup_duplicate()
+    test_ozmafia_mixed_selected_batch_completes_existing_season()
     test_narumi_shorts_share_bilingual_season_not_main_series()
     test_odebu_aliases_merge_english_and_japanese_season_folders()
     test_stale_index_filters_before_remote_metadata()
