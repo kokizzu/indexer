@@ -4704,7 +4704,7 @@ def apply_reviewed_directory_extras(path: Path, client: QbtClient) -> dict[str, 
     root = Path(str(plan["root"]))
     with PinnedPaths([root], write=True) as pins:
         pins.resolve(root)
-        owners = [info for info in client.info() if qbt_owns_path(info, root)]
+        owners = [info for info in client.info() if qbt_owns_path(info, root, client)]
         if owners:
             names = ", ".join(str(info.get("hash") or info.get("name") or "unknown") for info in owners)
             raise ValueError(f"cleanup root remains qB-owned; preserving files: {names}")
@@ -4750,7 +4750,7 @@ def verify_reviewed_directory_extras(path: Path, client: QbtClient) -> dict[str,
         raise ValueError(f"reviewed cleanup files remain under: {root}")
     if any(Path(directory).exists() for directory in plan.get("remove_dirs", [])):
         raise ValueError(f"reviewed empty source directories remain under: {root}")
-    if any(qbt_owns_path(info, root) for info in client.info()):
+    if any(qbt_owns_path(info, root, client) for info in client.info()):
         raise ValueError(f"qB acquired ownership of the reviewed cleanup root: {root}")
     plan["state"] = "verified"
     save_reviewed_directory_cleanup_plan(path, plan)
@@ -6686,11 +6686,54 @@ def path_under(path: Path, root: Path) -> bool:
         return False
 
 
-def qbt_owns_path(info: dict[str, Any], target: Path) -> bool:
+def qbt_member_paths(
+    info: dict[str, Any], client: QbtClient, *, include_disabled: bool = False,
+) -> list[Path] | None:
+    content = Path(str(info.get("content_path") or ""))
+    if not content.is_absolute():
+        return []
+    if is_video(content):
+        return [content]
+    try:
+        entries = client.files(str(info.get("hash") or ""))
+    except QbtError:
+        return None
+    result: list[Path] = []
+    for entry in entries:
+        try:
+            if not include_disabled and int(entry.get("priority", 1)) <= 0:
+                continue
+        except (TypeError, ValueError):
+            return None
+        name = str(entry.get("name") or "")
+        if not name:
+            return None
+        relative = Path(name)
+        if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+            return None
+        if content.name == relative.name:
+            member_path = content
+        elif relative.parts[0] == content.name:
+            member_path = content.parent / relative
+        else:
+            member_path = content / relative
+        result.append(member_path)
+    return result
+
+
+def qbt_owns_path(info: dict[str, Any], target: Path, client: QbtClient | None = None) -> bool:
     content = Path(str(info.get("content_path") or ""))
     if not content.is_absolute():
         return False
-    return path_under(target, content) or path_under(content, target)
+    overlaps_content_root = path_under(target, content) or path_under(content, target)
+    if not overlaps_content_root:
+        return False
+    if client is None:
+        return True
+    members = qbt_member_paths(info, client, include_disabled=True)
+    if members is None:
+        return True
+    return any(path_under(member, target) for member in members)
 
 
 def qbt_paths_from_infos(
@@ -6711,27 +6754,11 @@ def qbt_paths_from_infos(
         if client is None:
             result.append(content_path)
             continue
-        try:
-            entries = client.files(str(info.get("hash") or ""))
-        except QbtError:
+        entries = qbt_member_paths(info, client)
+        if entries is None:
             result.append(content_path)
             continue
-        for entry in entries:
-            if int(entry.get("priority", 1)) <= 0:
-                continue
-            name = str(entry.get("name") or "")
-            if not name:
-                continue
-            relative = Path(name)
-            if relative.is_absolute() or ".." in relative.parts or not relative.parts:
-                continue
-            if content_path.name == relative.name:
-                member_path = content_path
-            elif relative.parts[0] == content_path.name:
-                member_path = content_path.parent / relative
-            else:
-                member_path = content_path / relative
-            result.append(member_path)
+        result.extend(entries)
     return result
 
 
@@ -9294,7 +9321,7 @@ def main(argv: list[str]) -> int:
             root = Path(argv[2])
             preflight_media_paths([root], False)
             client = QbtClient()
-            if any(qbt_owns_path(info, root) for info in client.info()):
+            if any(qbt_owns_path(info, root, client) for info in client.info()):
                 raise ValueError(f"cleanup root remains qB-owned; preserving it: {root}")
             plan = plan_reviewed_directory_extras(root)
             save_reviewed_directory_cleanup_plan(Path(argv[3]), plan)
@@ -9392,7 +9419,7 @@ def main(argv: list[str]) -> int:
             if not target.is_absolute():
                 print(f"target path must be absolute: {target}", file=sys.stderr)
                 return 2
-            matches = [info for info in client.info() if qbt_owns_path(info, target)]
+            matches = [info for info in client.info() if qbt_owns_path(info, target, client)]
             print(json.dumps([
                 {
                     "hash": info.get("hash"),

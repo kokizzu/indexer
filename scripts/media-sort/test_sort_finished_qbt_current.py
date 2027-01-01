@@ -964,7 +964,10 @@ def test_reviewed_directory_extras_refuse_changed_or_qbt_owned_source() -> None:
 
         class OwningClient:
             def info(self):
-                return [{"content_path": str(extra)}]
+                return [{"hash": "owned", "content_path": str(extra)}]
+
+            def files(self, _torrent_hash: str) -> list[dict[str, object]]:
+                return [{"name": extra.name, "priority": 1}]
 
         with patch.object(MODULE, "PinnedPaths", Pins):
             try:
@@ -7694,6 +7697,30 @@ def main() -> None:
         assert MODULE.qbt_owns_path({"content_path": str(video)}, folder)
         assert not MODULE.qbt_owns_path({"content_path": str(video)}, root / "Other")
         assert not MODULE.qbt_owns_path({"content_path": "relative/path"}, root)
+
+        class ExactMembers:
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return [{"name": "[SubsPlease] VERTEX FORCE - 01 (480p).mkv", "priority": 1}]
+
+        class UnavailableMembers:
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                raise MODULE.QbtError("fixture qB file list unavailable")
+
+        class DisabledMember:
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return [{"name": "disabled.mkv", "priority": 0}]
+
+        batch = {"hash": "vertex", "content_path": str(root)}
+        vertex_file = root / "[SubsPlease] VERTEX FORCE - 01 (480p).mkv"
+        unrelated_folder = root / "Romelia Senki S01"
+        assert MODULE.qbt_owns_path(batch, vertex_file, ExactMembers())
+        assert MODULE.qbt_owns_path(batch, root, ExactMembers())
+        assert not MODULE.qbt_owns_path(batch, unrelated_folder, ExactMembers())
+        assert MODULE.qbt_owns_path(batch, unrelated_folder, UnavailableMembers())
+        assert MODULE.qbt_owns_path(batch, root / "disabled.mkv", DisabledMember())
 
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp)
