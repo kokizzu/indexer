@@ -360,83 +360,88 @@ func (d *Domain) syncMediaOpsMoves(store *mediaops.Store) error {
 	if len(moves) == 0 && len(deletes) == 0 {
 		return nil
 	}
-	mountPaths := make([]string, 0, len(moves)*2+len(deletes))
-	for _, move := range moves {
-		mountPaths = append(mountPaths, move.SourcePath, mediaOpsDestinationScope(move))
-	}
-	for _, item := range deletes {
-		mountPaths = append(mountPaths, item.SourcePath)
-	}
-	if err := d.checkMediaOpsMounts(mountPaths, true); err != nil {
-		return fmt.Errorf("media mount preflight before inventory sync: %w", err)
-	}
 	if d.Store == nil {
 		return fmt.Errorf("index store unavailable; %d media path changes await sync", len(moves)+len(deletes))
 	}
+	var syncErrors []error
 	if len(moves) > 0 {
-		sourcePaths := make([]string, 0, len(moves))
-		scopes := make(map[string]struct{}, len(moves))
+		movesByScope := make(map[string][]mediaops.Move, len(moves))
 		for _, move := range moves {
 			scope := mediaOpsDestinationScope(move)
 			_, ok := d.mediaIndexRootFor(scope)
 			if !ok {
-				return fmt.Errorf("destination is outside configured index roots: %s", scope)
+				syncErrors = append(syncErrors, fmt.Errorf("destination is outside configured index roots: %s", scope))
+				continue
 			}
-			sourcePaths = append(sourcePaths, move.SourcePath)
-			scopes[scope] = struct{}{}
+			if err := d.checkMediaOpsMounts([]string{move.SourcePath, scope}, true); err != nil {
+				syncErrors = append(syncErrors, fmt.Errorf("media mount preflight for %s: %w", move.SourcePath, err))
+				continue
+			}
+			movesByScope[scope] = append(movesByScope[scope], move)
 		}
-		if err := d.checkMediaOpsMounts(mountPaths, true); err != nil {
-			return fmt.Errorf("media mount changed before move inventory update: %w", err)
-		}
-		if err := d.Store.RemoveEntries(sourcePaths); err != nil {
-			return fmt.Errorf("remove old ClickHouse media paths: %w", err)
-		}
-		orderedScopes := make([]string, 0, len(scopes))
-		for scope := range scopes {
+		orderedScopes := make([]string, 0, len(movesByScope))
+		for scope := range movesByScope {
 			orderedScopes = append(orderedScopes, scope)
 		}
 		sort.Strings(orderedScopes)
 		for _, scope := range orderedScopes {
-			if err := d.refreshMediaOpsIndexScope(scope); err != nil {
-				return fmt.Errorf("refresh ClickHouse destination scope %s: %w", scope, err)
+			scopeMoves := movesByScope[scope]
+			sourcePaths := make([]string, 0, len(scopeMoves))
+			changedPaths := make([]string, 0, len(scopeMoves)*2)
+			for _, move := range scopeMoves {
+				sourcePaths = append(sourcePaths, move.SourcePath)
+				changedPaths = append(changedPaths, move.SourcePath, scope)
 			}
+			if err := d.checkMediaOpsMounts(append(append([]string{}, sourcePaths...), scope), true); err != nil {
+				syncErrors = append(syncErrors, fmt.Errorf("media mount changed before move inventory update for %s: %w", scope, err))
+				continue
+			}
+			if err := d.Store.RemoveEntries(sourcePaths); err != nil {
+				syncErrors = append(syncErrors, fmt.Errorf("remove old ClickHouse media paths for %s: %w", scope, err))
+				continue
+			}
+			if err := d.refreshMediaOpsIndexScope(scope); err != nil {
+				syncErrors = append(syncErrors, fmt.Errorf("refresh ClickHouse destination scope %s: %w", scope, err))
+				continue
+			}
+			if err := d.checkMediaOpsMounts(append(append([]string{}, sourcePaths...), scope), true); err != nil {
+				syncErrors = append(syncErrors, fmt.Errorf("media mount changed before move receipt update for %s: %w", scope, err))
+				continue
+			}
+			if err := d.Store.RefreshDirectoryStats(changedPaths); err != nil {
+				syncErrors = append(syncErrors, fmt.Errorf("refresh ClickHouse ancestor directory stats for %s: %w", scope, err))
+				continue
+			}
+			if err := store.MarkMovesIndexed(scopeMoves); err != nil {
+				syncErrors = append(syncErrors, fmt.Errorf("mark ClickHouse path receipts indexed for %s: %w", scope, err))
+				continue
+			}
+			d.invalidateMediaLibrarySnapshot()
+			d.startMediaFollowUps(store)
 		}
-		if err := d.checkMediaOpsMounts(mountPaths, true); err != nil {
-			return fmt.Errorf("media mount changed before move receipt update: %w", err)
-		}
-		changedPaths := make([]string, 0, len(moves)*2)
-		for _, move := range moves {
-			changedPaths = append(changedPaths, move.SourcePath, mediaOpsDestinationScope(move))
-		}
-		if err := d.Store.RefreshDirectoryStats(changedPaths); err != nil {
-			return fmt.Errorf("refresh ClickHouse ancestor directory stats: %w", err)
-		}
-		if err := store.MarkMovesIndexed(moves); err != nil {
-			return err
-		}
-		d.invalidateMediaLibrarySnapshot()
-		d.startMediaFollowUps(store)
 	}
 	if len(deletes) > 0 {
-		if _, err := d.CheckMediaMounts(mountPaths, true); err != nil {
-			return fmt.Errorf("media mount changed before delete inventory update: %w", err)
-		}
-		paths := make([]string, 0, len(deletes))
 		for _, item := range deletes {
-			paths = append(paths, item.SourcePath)
+			if err := d.checkMediaOpsMounts([]string{item.SourcePath}, true); err != nil {
+				syncErrors = append(syncErrors, fmt.Errorf("media mount preflight for delete %s: %w", item.SourcePath, err))
+				continue
+			}
+			if err := d.Store.RemoveEntries([]string{item.SourcePath}); err != nil {
+				syncErrors = append(syncErrors, fmt.Errorf("remove deleted media path from ClickHouse %s: %w", item.SourcePath, err))
+				continue
+			}
+			if err := d.Store.RefreshDirectoryStats([]string{item.SourcePath}); err != nil {
+				syncErrors = append(syncErrors, fmt.Errorf("refresh ClickHouse directory stats after delete %s: %w", item.SourcePath, err))
+				continue
+			}
+			if err := store.MarkDeletesIndexed([]mediaops.Delete{item}); err != nil {
+				syncErrors = append(syncErrors, fmt.Errorf("mark ClickHouse delete receipt indexed for %s: %w", item.SourcePath, err))
+				continue
+			}
+			d.invalidateMediaLibrarySnapshot()
 		}
-		if err := d.Store.RemoveEntries(paths); err != nil {
-			return fmt.Errorf("remove deleted media paths from ClickHouse: %w", err)
-		}
-		if err := d.Store.RefreshDirectoryStats(paths); err != nil {
-			return fmt.Errorf("refresh ClickHouse directory stats after deletes: %w", err)
-		}
-		if err := store.MarkDeletesIndexed(deletes); err != nil {
-			return err
-		}
-		d.invalidateMediaLibrarySnapshot()
 	}
-	return nil
+	return errors.Join(syncErrors...)
 }
 
 func mediaOpsDestinationScope(move mediaops.Move) string {

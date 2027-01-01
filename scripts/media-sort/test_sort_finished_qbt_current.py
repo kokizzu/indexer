@@ -2582,21 +2582,146 @@ def test_short_cartoon_title_finds_existing_western_staging():
     hints = MODULE.library_title_hints([{"name": title}, {"name": "AOTU WORLD REBORN S01E07"}])
     assert "kiffs02" in hints, hints
     root = MODULE.WESTERN_FINAL.parent / "_ws2sort"
-    peer = root / "Kiff S02 [1,3,5of_w0]"
-    row = {"path": str(peer), "is_dir": 1}
-    source = MODULE.ANIME_STAGING / (title + ".mkv")
-    rule = MODULE.rule_for(None, {"name": title}, source)
-    with patch.object(MODULE, "matching_dirs", return_value=[]), patch.object(
-        MODULE, "indexed_children", side_effect=lambda p: [row] if p == root else [],
-    ), patch.object(MODULE, "indexed_videos", return_value=[{"path": str(peer / "Kiff.S02E01.mkv")}]):
+    old = root / "Kiff S02 [1,3,5,7-8,11-12,15-32,41-43,45-48,50-54of_w0]"
+    target = root / "Kiff S02 [1-1,3,5,7-8,11-38,41-54of_w0]"
+    old_episodes = {1, 3, 5, 7, 8, 11, 12, *range(15, 33), *range(41, 44), *range(45, 49), *range(50, 55)}
+    new_episodes = {14, *range(33, 39), 44, 49}
+    rows = [
+        {"path": str(old), "is_dir": 1},
+        {"path": str(target), "is_dir": 1},
+    ]
+    episodes_by_path = {old: old_episodes, target: new_episodes}
+    source = MODULE.ANIME_STAGING / "Kiff.S02E13.New.Episode.1080p.HULU.WEB-DL.mkv"
+    rule = MODULE.rule_for(None, {"name": title.replace("E01", "E13")}, source)
+    assert MODULE.merge_member_matches_rule(
+        old / "Kiff.S02E53.Souvenir.Money.720p.HEVC.x265-MeGusta.mkv", rule,
+    )
+    assert not MODULE.merge_member_matches_rule(old / "Lanterns.S01E04.mkv", rule)
+
+    def children(path):
+        return rows if path == root else []
+
+    def videos(path):
+        return [
+            {"path": str(path / f"Kiff.S02E{episode:02d}.mkv")}
+            for episode in sorted(episodes_by_path.get(path, old_episodes))
+        ]
+
+    def indexed_episodes(path, *_args, **_kwargs):
+        return set(episodes_by_path.get(Path(path), old_episodes))
+
+    def matching(root_path, *_args, **_kwargs):
+        return []
+
+    with patch.object(MODULE, "matching_dirs", side_effect=matching), patch.object(
+        MODULE, "indexed_children", side_effect=children,
+    ), patch.object(MODULE, "indexed_videos", side_effect=videos), patch.object(
+        MODULE, "episode_set", side_effect=indexed_episodes,
+    ), patch.object(
+        MODULE, "filesystem_child_directories",
+        side_effect=lambda path: tuple(
+            Path(entry["path"]) for entry in MODULE.indexed_children(path) if entry.get("is_dir")
+        ),
+    ):
+        destination, _, _, _, _ = MODULE.destination_for(rule, source)
+        assert destination == target, destination
+        _, primary, rename_from, episodes, merge_sources = MODULE.destination_for(rule, source)
+        assert primary == target and rename_from is None
+        assert episodes == old_episodes | new_episodes
+        assert merge_sources == [old]
+
+        second_root = root.parent / "_w2sort"
+        second_peer = second_root / old.name
+        second_row = {"path": str(second_peer), "is_dir": 1}
+        with patch.object(
+            MODULE, "indexed_children",
+            side_effect=lambda path: rows if path == root else [second_row] if path == second_root else [],
+        ):
+            try:
+                MODULE.destination_for(rule, source)
+            except ValueError as exc:
+                assert "multiple library roots" in str(exc)
+                assert str(old) in str(exc) and str(second_peer) in str(exc)
+            else:
+                raise AssertionError("ambiguous legacy cartoon folders must not be routed")
+
+        s01 = root / "Kiff S01 [1of_w0]"
+        with patch.object(MODULE, "indexed_children", side_effect=lambda path: [
+            {"path": str(s01), "is_dir": 1},
+        ] if path == root else []), patch.object(
+            MODULE, "indexed_videos", return_value=[{"path": str(s01 / "Kiff.S01E01.mkv")}],
+        ):
+            destination, _, _, _, _ = MODULE.destination_for(rule, source)
+            assert destination.parent == MODULE.ANIME_STAGING
+
+        anime_peer = MODULE.ANIME_STAGING / "Kiff S02 [1,3,5of_w0]"
+        with patch.object(
+            MODULE, "matching_dirs",
+            side_effect=lambda path, *_args, **_kwargs: [anime_peer] if path == MODULE.ANIME_STAGING else [],
+        ):
+            try:
+                MODULE.destination_for(rule, source)
+            except ValueError as exc:
+                assert "multiple library roots" in str(exc)
+            else:
+                raise AssertionError("split anime/Western staging folders must not be routed")
+
+
+def test_kiff_stale_index_uses_existing_unindexed_season_directory():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        previous_roots = MODULE.WESTERN_FINAL, MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        previous_preflight = MODULE.MEDIA_MOUNT_PREFLIGHT_ACTIVE
+        MODULE.WESTERN_FINAL = root / "_ws"
+        MODULE.ANIME_FINAL = root / "_as"
+        MODULE.ANIME_STAGING = root / "_as-new"
+        MODULE.MEDIA_MOUNT_PREFLIGHT_ACTIVE = True
+        western_staging = root / "_ws2sort"
+        old = western_staging / "Kiff S02 [1,3,5,7-8,11-12,15-32,41-43,45-48,50-54of_w0]"
+        target = western_staging / "Kiff S02 [1-1,3,5,7-8,11-38,41-54of_w0]"
+        old.mkdir(parents=True)
+        target.mkdir()
+        old_episodes = {1, 3, 5, 7, 8, 11, 12, *range(15, 33), *range(41, 44), *range(45, 49), *range(50, 55)}
+        new_episodes = {14, *range(33, 39), 44, 49}
+        for episode in old_episodes:
+            name = f"Kiff.S02E{episode:02d}.mkv"
+            if episode == 53:
+                name = "Kiff.S02E53.Souvenir.Money.720p.HEVC.x265-MeGusta.mkv"
+            (old / name).write_bytes(b"old")
+        for episode in new_episodes:
+            (target / f"Kiff.S02E{episode:02d}.mkv").write_bytes(b"new")
+
+        source = MODULE.ANIME_STAGING / "Kiff.S02E13.New.Episode.1080p.HULU.WEB-DL.mkv"
+        rule = MODULE.rule_for(None, {"name": "Kiff S02E13 New Episode 1080p HULU WEB-DL"}, source)
+        assert rule is not None
         try:
-            MODULE.destination_for(rule, source)
+            with patch.object(MODULE, "indexed_children", side_effect=lambda path: [
+                {"path": str(old), "is_dir": 1},
+            ] if path == western_staging else []):
+                destination, primary, rename_from, episodes, merge_sources = MODULE.destination_for(rule, source)
+            assert destination == target, destination
+            assert primary == target and rename_from is None
+            assert episodes == old_episodes | new_episodes
+            assert merge_sources == [old]
+        finally:
+            MODULE.WESTERN_FINAL, MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = previous_roots
+            MODULE.MEDIA_MOUNT_PREFLIGHT_ACTIVE = previous_preflight
+            MODULE.reset_library_index()
+
+
+def test_occupied_season_target_requires_exact_merge_plan():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        target = root / "Kiff S02 [1-1,3,5,7-8,11-38,41-54of_w0]"
+        assert MODULE.should_rename_season_directory(target, "")
+        target.mkdir()
+        assert not MODULE.should_rename_season_directory(target, "move=>old.mkv=>new.mkv")
+        try:
+            MODULE.should_rename_season_directory(target, "")
         except ValueError as exc:
-            assert str(peer) in str(exc)
+            assert "without an exact file merge plan" in str(exc)
         else:
-            raise AssertionError("created a parallel cartoon season")
-        row["path"] = str(root / "Kiff S01 [1of_w0]")
-        assert MODULE.destination_for(rule, source)[0].parent == MODULE.ANIME_STAGING
+            raise AssertionError("occupied season target must not be overwritten or merged implicitly")
 
 
 def test_traffic_cops_does_not_alias_cops():

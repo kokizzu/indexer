@@ -171,6 +171,7 @@ _LIBRARY_INDEX_BY_PATH: dict[str, dict[str, Any]] = {}
 _LIBRARY_INDEX_CHILDREN: dict[str, tuple[dict[str, Any], ...]] = {}
 _LIBRARY_INDEX_VIDEOS: dict[str, tuple[dict[str, Any], ...]] = {}
 _LIBRARY_INDEX_FRESHNESS: dict[str, bool] = {}
+_FILESYSTEM_CHILD_DIRECTORIES: dict[str, tuple[Path, ...]] = {}
 _EPISODE_SET_CACHE: dict[tuple[str, int, tuple[str, ...]], frozenset[int]] = {}
 MEDIA_MOUNT_PREFLIGHT_ACTIVE = False
 GLOBAL_ANIME_EPISODE_NUMBERING = (
@@ -335,7 +336,7 @@ def iter_library_files(path: Path) -> list[Path]:
 
 
 def install_library_index(entries: Iterable[dict[str, Any]]) -> int:
-    global _LIBRARY_INDEX, _LIBRARY_INDEX_BY_PATH, _LIBRARY_INDEX_CHILDREN, _LIBRARY_INDEX_VIDEOS, _LIBRARY_INDEX_FRESHNESS, _EPISODE_SET_CACHE
+    global _LIBRARY_INDEX, _LIBRARY_INDEX_BY_PATH, _LIBRARY_INDEX_CHILDREN, _LIBRARY_INDEX_VIDEOS, _LIBRARY_INDEX_FRESHNESS, _FILESYSTEM_CHILD_DIRECTORIES, _EPISODE_SET_CACHE
     rows = tuple(
         row for row in entries
         if str(row.get("path") or "") and str(row.get("dir") or "")
@@ -346,6 +347,7 @@ def install_library_index(entries: Iterable[dict[str, Any]]) -> int:
         _LIBRARY_INDEX_CHILDREN = {}
         _LIBRARY_INDEX_VIDEOS = {}
         _LIBRARY_INDEX_FRESHNESS = {}
+        _FILESYSTEM_CHILD_DIRECTORIES = {}
         _EPISODE_SET_CACHE = {}
         return 0
     children: dict[str, list[dict[str, Any]]] = {}
@@ -368,6 +370,7 @@ def install_library_index(entries: Iterable[dict[str, Any]]) -> int:
     _LIBRARY_INDEX_CHILDREN = {key: tuple(value) for key, value in children.items()}
     _LIBRARY_INDEX_VIDEOS = {key: tuple(value) for key, value in videos.items()}
     _LIBRARY_INDEX_FRESHNESS = {}
+    _FILESYSTEM_CHILD_DIRECTORIES = {}
     _EPISODE_SET_CACHE = {}
     return len(rows)
 
@@ -549,6 +552,26 @@ def media_paths_in_data(value: Any) -> list[Path]:
 
 def indexed_children(path: Path) -> tuple[dict[str, Any], ...]:
     return _LIBRARY_INDEX_CHILDREN.get(str(path), ())
+
+
+def filesystem_child_directories(path: Path) -> tuple[Path, ...]:
+    """Cache a shallow directory listing to reconcile post-apply index lag."""
+    if not MEDIA_MOUNT_PREFLIGHT_ACTIVE:
+        return ()
+    key = str(path)
+    cached = _FILESYSTEM_CHILD_DIRECTORIES.get(key)
+    if cached is not None:
+        return cached
+    try:
+        with os.scandir(path) as entries:
+            result = tuple(
+                Path(entry.path) for entry in entries
+                if entry.is_dir(follow_symlinks=False)
+            )
+    except FileNotFoundError:
+        result = ()
+    _FILESYSTEM_CHILD_DIRECTORIES[key] = result
+    return result
 
 
 def indexed_entry(path: Path) -> dict[str, Any] | None:
@@ -4588,6 +4611,46 @@ def destination_for(
     }:
         return rule.root, rule.root, None, set(), []
 
+    def legacy_cartoon_dirs() -> list[Path]:
+        if rule.kind not in {"anime_episode", "anime_batch"} or rule.root != ANIME_STAGING:
+            return []
+        keys = {norm(alias) for alias in rule.aliases}
+        peers: list[Path] = []
+        for bucket in ("_ws2sort", "_w2sort"):
+            root = WESTERN_FINAL.parent / bucket
+            candidates = {
+                str(Path(entry["path"])): Path(entry["path"])
+                for entry in indexed_children(root) if entry.get("is_dir")
+            }
+            # A previous apply can create a destination before its ClickHouse
+            # path sync completes. Reconcile just this root's child names so a
+            # retry merges into that folder instead of planning a third one.
+            candidates.update({str(peer): peer for peer in filesystem_child_directories(root)})
+            for peer in candidates.values():
+                label = re.fullmatch(r"(.+) S(\d+)(?: (?:19|20)\d{2})?", folder_base(peer.name), re.I)
+                if (label and int(label[2]) == rule.season and norm(label[1]) in keys
+                        and (indexed_videos(peer) or iter_videos(peer))):
+                    peers.append(peer)
+        return peers
+
+    def legacy_cartoon_target(old: Path | None, complete: bool) -> Path | None:
+        if old is None or old.parent.name not in {"_ws2sort", "_w2sort"}:
+            return None
+        if complete:
+            raise ValueError(
+                f"completed cartoon season in western staging needs guarded cross-mount promotion: {old}"
+            )
+        return old.parent
+
+    def choose_existing_season_target(
+        target: Path, candidates: list[Path], old: Path | None,
+    ) -> tuple[Path | None, list[Path]]:
+        if target in candidates:
+            return None, [path for path in candidates if path != target]
+        return old if old is not None and old != target else None, [
+            path for path in candidates if path != old
+        ]
+
     if rule.key == "wonder_egg_special":
         target = rule.root / f"{rule.display} [1Ew0]"
         for root in (ANIME_FINAL, ANIME_STAGING):
@@ -4682,6 +4745,15 @@ def destination_for(
         matches += matching_dirs(
             ANIME_STAGING, rule.aliases, rule.season, auxiliary_scope=auxiliary_scope,
         )
+        legacy_matches = legacy_cartoon_dirs()
+        if legacy_matches:
+            if matches or len({path.parent for path in legacy_matches}) != 1:
+                folders = sorted({str(path) for path in (*matches, *legacy_matches)})
+                raise ValueError(
+                    "cartoon season exists in multiple library roots; reconcile exact folders before routing: "
+                    + ", ".join(folders)
+                )
+            matches = legacy_matches
         if source is not None:
             matches = [path for path in matches if not path_under(source, path)]
         if rule.key == "wataten_s01":
@@ -4707,14 +4779,12 @@ def destination_for(
             existing_final_marker is not None
             and covered_episodes == episode_set(old, rule.season or 1, rule.aliases)
         )
-        target_root = (
-            ANIME_FINAL
-            if (
-                rule.total is not None
-                and covered_episodes == set(range(1, rule.total + 1))
-            ) or existing_final_coverage
-            else rule.root
-        )
+        batch_complete = (
+            rule.total is not None
+            and covered_episodes == set(range(1, rule.total + 1))
+        ) or existing_final_coverage
+        legacy_root = legacy_cartoon_target(old, batch_complete)
+        target_root = ANIME_FINAL if batch_complete else legacy_root or rule.root
         year_suffix = (
             f" {rule.year}"
             if rule.key in {
@@ -4746,7 +4816,8 @@ def destination_for(
         target = target_root / (
             f"{rule.display} S{rule.season or 1:02d}{year_suffix} {marker}{suffix}"
         )
-        return target, target, old if old and old != target else None, set(), merge_sources
+        rename_from, merge_sources = choose_existing_season_target(target, matches, old)
+        return target, target, rename_from, set(), merge_sources
 
     assert rule.season is not None and rule.episode is not None
     search_roots = [rule.root]
@@ -4772,12 +4843,18 @@ def destination_for(
             matches.extend(matching_dirs(
                 search_root, rule.aliases, rule.season, auxiliary_scope=auxiliary_scope,
             ))
+    legacy_matches = legacy_cartoon_dirs()
+    if legacy_matches:
+        if matches or len({path.parent for path in legacy_matches}) != 1:
+            folders = sorted({str(path) for path in (*matches, *legacy_matches)})
+            raise ValueError(
+                "cartoon season exists in multiple library roots; reconcile exact folders before routing: "
+                + ", ".join(folders)
+            )
+        matches = legacy_matches
     if rule.key == "nested_western_gap" and (source is None or matches != [source.parent.parent]):
         raise ValueError("nested season pack requires exactly one matching parent")
-    check_cartoon = not matches and rule.kind == "anime_episode" and rule.root == ANIME_STAGING
-    if check_cartoon or rule.key in {"the_husband_2026", "high_korea", "korean_drama_2026"}:
-        # Legacy seasons can be in Western staging with live integrity claims.
-        # Do not create a second season or implicitly migrate a different root.
+    if rule.key in {"the_husband_2026", "high_korea", "korean_drama_2026"}:
         keys = {norm(alias) for alias in rule.aliases}
         for bucket in ("_ws2sort", "_w2sort"):
             for entry in indexed_children(WESTERN_FINAL.parent / bucket):
@@ -4825,6 +4902,14 @@ def destination_for(
     # Live-action E00 specials belong with the season but do not extend its regular range.
     if rule.kind == "live_action_episode" and 0 in all_eps and len(all_eps) > 1:
         all_eps.discard(0)
+    total, watch_state, suffix = folder_marker_metadata(old.name) if old else (None, "w0", "")
+    if rule.total is not None:
+        total = rule.total
+        if all_eps and max(all_eps) > total:
+            raise ValueError(f"episode {max(all_eps)} exceeds known season total {total}; verify numbering")
+    elif rule.kind == "anime_episode" and total is not None and rule.episode > total:
+        # A new episode invalidates an older folder's completion claim.
+        total = None
     completed_final_duplicate = (
         rule.kind == "anime_episode"
         and old is not None
@@ -4833,10 +4918,16 @@ def destination_for(
         and all_eps == existing_eps
         and re.search(r"\[\d+Ew[A-Za-z0-9]+\]", old.name, flags=re.IGNORECASE) is not None
     )
+    anime_complete = (
+        rule.kind == "anime_episode"
+        and total is not None
+        and all_eps == set(range(1, total + 1))
+    )
+    legacy_root = legacy_cartoon_target(old, anime_complete)
     if completed_final_duplicate:
         target_root = ANIME_FINAL
     elif rule.kind == "anime_episode":
-        target_root = ANIME_STAGING
+        target_root = legacy_root or ANIME_STAGING
     else:
         target_root = old.parent if old else rule.root
     year = rule.year
@@ -4848,19 +4939,6 @@ def destination_for(
             existing_year = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", old.name)
         if existing_year:
             year = int(existing_year.group(0))
-    total, watch_state, suffix = folder_marker_metadata(old.name) if old else (None, "w0", "")
-    if rule.total is not None:
-        total = rule.total
-        if all_eps and max(all_eps) > total:
-            raise ValueError(f"episode {max(all_eps)} exceeds known season total {total}; verify numbering")
-    elif rule.kind == "anime_episode" and total is not None and rule.episode > total:
-        # A new episode invalidates an older folder's completion claim.
-        total = None
-    anime_complete = (
-        rule.kind == "anime_episode"
-        and total is not None
-        and all_eps == set(range(1, total + 1))
-    )
     western_complete = (
         rule.kind == "live_action_episode"
         and rule.root.name in {"_ws2sort", "_w2sort"}
@@ -4942,10 +5020,7 @@ def destination_for(
             and parse_marker(old.name) == all_eps
         ):
             target = old
-    if old == target:
-        rename_from = None
-    else:
-        rename_from = old
+    rename_from, merge_sources = choose_existing_season_target(target, matches, old)
     legacy_western = rule.key == "the_husband_2026" and old is not None and old.parent in {
         WESTERN_FINAL.parent / "_ws2sort", WESTERN_FINAL.parent / "_w2sort",
     }
@@ -6517,6 +6592,7 @@ def merge_member_matches_rule(path: Path, rule: Rule) -> bool:
         if marker is None:
             marker = re.search(r"\s[-–—]\s*0*\d{1,3}(?:v\d+)?(?:\s|$)", text)
         prefix_norm = norm(text[:marker.start()] if marker else "")
+        exact_alias = False
         if prefix_norm and prefix_norm not in {"episode", "episodes", "ep"}:
             numbered_stem = re.fullmatch(r"(?:episode|episodes|ep|e)?\d{1,3}(?:v\d+)?", prefix_norm)
             exact_alias = prefix_norm in {norm(alias) for alias in rule.aliases}
@@ -6526,8 +6602,13 @@ def merge_member_matches_rule(path: Path, rule: Rule) -> bool:
             ) and not exact_alias:
                 return False
 
-        context_matches = False
+        # A short alias is unsafe as a substring (for example, "Kiff"), but
+        # an exact title prefix plus an explicit matching season marker is
+        # sufficient identity evidence for an existing season member.
+        context_matches = exact_alias and parsed is not None and parsed[0] == rule.season
         for parent in path.parents:
+            if context_matches:
+                break
             parent_norm = norm(parent.name)
             if not any(alias in parent_norm for alias in alias_norms):
                 continue
@@ -7960,6 +8041,17 @@ def check_season_rename_members(folder: Path, row: dict[str, str], rule: Rule) -
                     raise ValueError(f"unplanned file in season rename: {path}")
 
 
+def should_rename_season_directory(destination_dir: Path, merge_plan: str) -> bool:
+    """Never rename a populated season onto an occupied target directory."""
+    if not destination_dir.exists():
+        return True
+    if destination_dir.is_symlink() or not destination_dir.is_dir():
+        raise ValueError(f"planned season target is not a real directory: {destination_dir}")
+    if merge_plan:
+        return False
+    raise ValueError(f"planned season target appeared without an exact file merge plan: {destination_dir}")
+
+
 def verify_duplicate_keeper_cached(path: Path) -> None:
     """Reject known bad keepers without starting a decode during duplicate cleanup."""
     try:
@@ -8302,7 +8394,8 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                     rename_rule = expand_manual_rule_aliases(rename_rule)
                     check_season_rename_members(rename_from, row, rename_rule)
                     destination_dir.parent.mkdir(parents=True, exist_ok=True)
-                    rename_from.rename(destination_dir)
+                    if should_rename_season_directory(destination_dir, row.get("merge_plan", "")):
+                        rename_from.rename(destination_dir)
             destination_dir.mkdir(parents=True, exist_ok=True)
             if destination.exists() and destination != current_source:
                 result["detail"] = "destination filename exists at apply time"

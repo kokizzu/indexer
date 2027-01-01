@@ -120,6 +120,80 @@ func TestMediaOpsMoveRefreshesDestinationSubtreeIncrementally(t *testing.T) {
 	}
 }
 
+func TestMediaOpsMoveSyncContinuesPastUnconfiguredDestination(t *testing.T) {
+	root := t.TempDir()
+	validScope := filepath.Join(root, "Example S01 [1of_w0]")
+	if err := os.MkdirAll(validScope, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	validVideo := filepath.Join(validScope, "Example S01E01.mkv")
+	if err := os.WriteFile(validVideo, []byte("fixture video payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	blockedScope := filepath.Join(t.TempDir(), "Outside S01 [1of_w0]")
+
+	var requests []string
+	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			http.Error(w, "bad request", http.StatusInternalServerError)
+			return
+		}
+		requests = append(requests, string(query))
+		if strings.HasPrefix(string(query), "SELECT ancestor,") {
+			_, _ = io.WriteString(w, `{"ancestor":"`+root+`","subtreeSize":21,"subtreeFiles":1,"subtreeDirs":1}`)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer clickhouse.Close()
+
+	ops, err := mediaops.Open(filepath.Join(t.TempDir(), "progress.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ops.Close()
+	for _, item := range []struct {
+		id, source, destination, scope string
+	}{
+		{"valid", filepath.Join(root, "incoming", "Example S01E01.mkv"), validVideo, validScope},
+		{"blocked", filepath.Join(root, "incoming", "Outside S01E01.mkv"), filepath.Join(blockedScope, "Outside S01E01.mkv"), blockedScope},
+	} {
+		if err := ops.UpsertPlan(mediaops.Run{ID: "mixed-scope-sync", Task: "external-path-change", Status: "completed"}, []mediaops.PlanItem{{
+			ID: item.id, Title: item.id, State: "pending", SourcePath: item.source,
+			DestinationPath: item.destination, DestinationScope: item.scope,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := ops.RecordMoveScoped("mixed-scope-sync", item.id, item.source, item.destination, item.scope); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	d := New(conf.Config{
+		MediaOpsDB: filepath.Join(t.TempDir(), "unused.sqlite"), ClickHouseURL: clickhouse.URL,
+		SortedRoots: []string{root}, MoviesExts: []string{"mkv"},
+	})
+	d.Store = model.NewStore(conf.Config{ClickHouseURL: clickhouse.URL, ClickHouseDB: "indexer"}, clickhouse.Client())
+	err = d.syncMediaOpsMoves(ops)
+	if err == nil || !strings.Contains(err.Error(), "outside configured index roots") {
+		t.Fatalf("sync error = %v, want blocked-scope error", err)
+	}
+
+	pending, err := ops.PendingMoves(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || pending[0].ItemID != "blocked" {
+		t.Fatalf("pending moves = %+v, want only blocked receipt", pending)
+	}
+	allQueries := strings.Join(requests, "\n")
+	if !strings.Contains(allQueries, modelSQLQuote(filepath.Join(root, "incoming", "Example S01E01.mkv"))) ||
+		strings.Contains(allQueries, modelSQLQuote(filepath.Join(root, "incoming", "Outside S01E01.mkv"))) {
+		t.Fatalf("valid move was not independently synced, or blocked path was touched: %s", allQueries)
+	}
+}
+
 func TestRootsIncludesCanonicalHnimeRoot(t *testing.T) {
 	root := t.TempDir()
 	d := New(conf.Config{HnimeRoot: root})
