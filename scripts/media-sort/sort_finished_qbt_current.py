@@ -2070,6 +2070,31 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
         return Rule("ko_beast_ova", "anime_batch", ANIME_STAGING, ", ".join(aliases[:3]) + " OVA",
                     aliases, 1, 7, year=1992, total=7, episodes=tuple(sorted(episodes)))
 
+    if client is not None and norm(name) == norm("Future GPX Cyber Formula [480p DVD] unofficial batch"):
+        wrapper = "Future GPX Cyber Formula TV [480p,12.2GB] (1991)"
+        entries = qbt_video_entries(client, info)
+        episodes = []
+        for entry in entries:
+            relative = Path(str(entry.get("name") or ""))
+            match = re.fullmatch(
+                r"\[Exiled-Destiny\] Future GPX Cyber Formula Ep(\d{2}) "
+                r"(?:\([A-F0-9]{8}\)|\[[A-F0-9]{8}\])\.mkv",
+                relative.name,
+                flags=re.IGNORECASE,
+            )
+            if relative.parent != Path(wrapper) or match is None:
+                return None
+            episodes.append(int(match.group(1)))
+        if (source.parent.name != wrapper or len(entries) != 37
+                or sorted(episodes) != list(range(1, 38))):
+            return None
+        aliases = ("Future GPX Cyber Formula", "Shinseiki GPX Cyber Formula")
+        return Rule(
+            "future_gpx_cyber_formula_s01", "anime_batch", ANIME_FINAL,
+            ", ".join(aliases), aliases, 1, 37,
+            year=1991, total=37, episodes=tuple(episodes),
+        )
+
     if parsed and lower.startswith("miraculous"):
         title = "Miraculous Tales of Ladybug and Cat Noir"
         aliases = (title, "Miraculous Tales of Ladybug Cat Noir")
@@ -4817,6 +4842,7 @@ def destination_for(
                 "robot_girls_z_plus_s01",
                 "wataten_s01",
                 "ko_beast_ova",
+                "future_gpx_cyber_formula_s01",
             } and rule.year is not None
             else ""
         )
@@ -6658,6 +6684,9 @@ def episode_key_for_rule(path: Path, rule: Rule) -> int | None:
     if rule.key == "robot_girls_z_s01_grouped_batch":
         span = robot_girls_z_group_range(path.name)
         return span[0] if span is not None else None
+    if rule.key == "future_gpx_cyber_formula_s01":
+        match = re.search(r"\bEp0*(\d{1,2})(?!\d)", path.name, flags=re.IGNORECASE)
+        return int(match.group(1)) if match and 1 <= int(match.group(1)) <= 37 else None
     parsed = parse_season_episode(path.name)
     if parsed is not None:
         return parsed[1] if rule.season is None or parsed[0] == rule.season else None

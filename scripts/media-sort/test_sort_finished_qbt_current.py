@@ -3343,6 +3343,121 @@ def test_ko_beast_exact_ova():
                 assert MODULE.rule_for(object(), info, source) is None
 
 
+def test_future_gpx_complete_nested_batch_routes_and_flattens():
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        final = base / "_as"
+        staging = base / "_as-new"
+        old = final / "Future GPX Cyber Formula S01 1991, Shinseiki GPX Cyber Formula [37Ew0]"
+        wrapper = old / "Future GPX Cyber Formula TV [480p,12.2GB] (1991)"
+        wrapper.mkdir(parents=True)
+        final.mkdir(exist_ok=True)
+        staging.mkdir()
+        entries = []
+        for episode in range(1, 38):
+            checksum = f"{episode:08X}"
+            name = f"[Exiled-Destiny] Future GPX Cyber Formula Ep{episode:02d} ({checksum}).mkv"
+            path = wrapper / name
+            path.write_bytes(f"episode {episode}".encode())
+            entries.append({
+                "name": f"{wrapper.name}/{name}", "size": path.stat().st_size,
+                "priority": 1, "progress": 1,
+            })
+
+        digest = "c" * 40
+        title = "Future GPX Cyber Formula [480p DVD] unofficial batch"
+        info = {
+            "hash": digest, "name": title, "state": "stoppedUP", "progress": 1,
+            "amount_left": 0, "save_path": str(old), "content_path": str(wrapper),
+            "size": sum(int(entry["size"]) for entry in entries),
+        }
+
+        class FutureGPXQbt:
+            def __init__(self) -> None:
+                self.removed = False
+                self.set_location_calls = 0
+
+            def info(self, torrent_hash: str | None = None) -> list[dict[str, object]]:
+                if self.removed or torrent_hash not in (None, digest):
+                    return []
+                return [dict(info)]
+
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return entries
+
+            def set_location(self, _torrent_hash: str, location: Path) -> None:
+                self.set_location_calls += 1
+                location.mkdir(parents=True, exist_ok=True)
+                wrapper.rename(location / wrapper.name)
+                info["save_path"] = str(location)
+                info["content_path"] = str(location / wrapper.name)
+
+            def delete(self, _torrent_hash: str, delete_files: bool) -> None:
+                assert delete_files is False
+                self.removed = True
+
+        qbt = FutureGPXQbt()
+        old_final, old_staging = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        old_results, old_preflight = MODULE.RESULTS, MODULE.MEDIA_MOUNT_PREFLIGHT_ACTIVE
+        old_episode_set_cache = MODULE._EPISODE_SET_CACHE
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = final, staging
+        MODULE.RESULTS = base / "sort-results.tsv"
+        MODULE.MEDIA_MOUNT_PREFLIGHT_ACTIVE = False
+        MODULE._EPISODE_SET_CACHE = {}
+        try:
+            source = wrapper / Path(entries[0]["name"]).name
+            rule = MODULE.rule_for(qbt, info, source)
+            assert rule and rule.kind == "anime_batch" and rule.total == 37, rule
+            with patch.object(MODULE, "manual_alias_rows", return_value=[]), \
+                    patch.object(MODULE, "qbt_episode_duplicate_losers", return_value={}):
+                planned = MODULE.build_plan(
+                    qbt, infos_override=[info], managed_paths_by_hash_override={},
+                    source_by_hash_override={digest: source}, library_index_ready=True,
+                    plan_hashes=digest,
+                )
+            assert len(planned) == 1 and planned[0]["status"] == "apply", planned
+            row = planned[0]
+            assert row["action"] == "move_remove_qbt", row
+            target = Path(row["destination_dir"])
+            assert target == final / (
+                "Future GPX Cyber Formula, Shinseiki GPX Cyber Formula S01 1991 [37Ew0]"
+            ), target
+            members = json.loads(row["batch_members"])
+            assert len(members) == 37 and all("flat_destination" in item for item in members), members
+
+            class FixturePins:
+                def __init__(self, _paths, write=False) -> None:
+                    self.write = write
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_args):
+                    return False
+
+                @staticmethod
+                def resolve(path):
+                    return Path(path)
+
+                @staticmethod
+                def recheck():
+                    return None
+
+            with patch.object(MODULE, "PinnedPaths", FixturePins):
+                applied = MODULE.apply_rows(qbt, planned)
+                assert MODULE.verify_rows(qbt, planned, applied) == 0
+            assert applied[0]["result"] == "moved_and_qbt_removed", applied[0]
+            assert qbt.removed and qbt.set_location_calls == 1
+            assert not old.exists(), f"old release wrapper remains: {old}"
+            assert len(list(target.glob("*.mkv"))) == 37
+            assert all(path.is_file() for path in target.iterdir())
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_final, old_staging
+            MODULE.RESULTS, MODULE.MEDIA_MOUNT_PREFLIGHT_ACTIVE = old_results, old_preflight
+            MODULE._EPISODE_SET_CACHE = old_episode_set_cache
+
+
 def test_stale_index_filters_before_remote_metadata() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3454,10 +3569,15 @@ def main() -> None:
         test_odebu_aliases_merge_english_and_japanese_season_folders()
         print("PASS ODEBU English/Japanese aliases converge on one staging season")
         return
+    if focused_case == "future-gpx":
+        test_future_gpx_complete_nested_batch_routes_and_flattens()
+        print("PASS Future GPX complete batch routes and flattens into one canonical season")
+        return
     test_narumi_shorts_share_bilingual_season_not_main_series()
     test_odebu_aliases_merge_english_and_japanese_season_folders()
     test_stale_index_filters_before_remote_metadata()
     test_ko_beast_exact_ova()
+    test_future_gpx_complete_nested_batch_routes_and_flattens()
     test_batch_owner_paths_resolved_once_per_preview()
     test_batch_preview_hash_is_never_a_playback_receipt()
     test_batch_keeper_digest_reuses_exact_receipt_only()
