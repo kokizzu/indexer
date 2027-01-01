@@ -3593,6 +3593,15 @@ def english_subtitle_status(path: Path, *, check_untagged: bool = False) -> bool
     return bool(streams) if isinstance(streams, list) else None
 
 
+def explicit_audio_edition(name: str) -> str | None:
+    tokens = set(re.findall(r"[a-z0-9]+", name.casefold()))
+    if "dual" in tokens:
+        return "dual"
+    if "jpn" in tokens and not (tokens & {"multi", "multiaudio"}):
+        return "jpn-only"
+    return None
+
+
 def choose_episode_keeper(
     source_group: str, source_size: int, existing: list[Path], source_name: str = "",
     source_path: Path | None = None, *, judas_expanded_title: bool = True,
@@ -3631,6 +3640,18 @@ def choose_episode_keeper(
         return "existing", keeper, [path for path in existing if path != keeper]
 
     original_existing = list(existing)
+    source_audio = explicit_audio_edition(source_name)
+    existing_audio = {path: explicit_audio_edition(path.name) for path in existing}
+    if source_audio == "dual" and existing and all(
+        edition == "jpn-only" for edition in existing_audio.values()
+    ):
+        return "source", None, original_existing
+    if source_audio == "jpn-only":
+        dual_existing = [path for path, edition in existing_audio.items() if edition == "dual"]
+        if dual_existing:
+            keeper = min(dual_existing, key=lambda path: (path.stat().st_size, str(path).casefold()))
+            return "existing", keeper, [path for path in original_existing if path != keeper]
+
     source_subtitles = english_subtitle_status(source_path) if source_path is not None else None
     existing_subtitles = {path: english_subtitle_status(path) for path in existing}
     english_existing = [path for path in existing if existing_subtitles[path] is True]
@@ -4411,7 +4432,9 @@ def rebase_cleanup_snapshot(raw: str, old_root: Path, new_root: Path, require_un
     return json.dumps(rebased, separators=(",", ":"))
 
 
-def rebase_merge_cleanup_snapshot(raw: str, old_roots: Iterable[Path], new_root: Path) -> str:
+def rebase_merge_cleanup_snapshot(
+    raw: str, old_roots: Iterable[Path], new_root: Path, *, allow_missing: bool = False,
+) -> str:
     roots = tuple(dict.fromkeys(Path(root) for root in old_roots if Path(root).is_absolute()))
     rebased: list[dict[str, Any]] = []
     for original in cleanup_entries(raw):
@@ -4420,9 +4443,31 @@ def rebase_merge_cleanup_snapshot(raw: str, old_roots: Iterable[Path], new_root:
         old_root = next((root for root in roots if path_under(old_path, root)), None)
         if old_root is not None:
             frozen = json.dumps([entry], separators=(",", ":"))
-            entry = cleanup_entries(rebase_cleanup_snapshot(frozen, old_root, new_root))[0]
+            relative = old_path.relative_to(old_root)
+            candidate = old_path if old_path.is_file() else new_root / relative
+            if allow_missing and not candidate.exists() and not candidate.is_symlink():
+                entry["path"] = str(candidate)
+            else:
+                entry = cleanup_entries(rebase_cleanup_snapshot(frozen, old_root, new_root))[0]
         rebased.append(entry)
     return json.dumps(rebased, separators=(",", ":"))
+
+
+def exclude_merge_cleanup_items(serialized: str, cleanup_raw: str) -> str:
+    """Do not move a reviewed duplicate that the same apply will delete."""
+    cleanup_paths = {
+        os.path.normpath(str(entry["path"]))
+        for entry in cleanup_entries(cleanup_raw)
+    }
+    kept = []
+    for item in filter(None, serialized.split("|")):
+        mode, source_text, destination_text = item.split("=>", 2)
+        source = os.path.normpath(source_text)
+        destination = os.path.normpath(destination_text)
+        if source in cleanup_paths or (mode == "move" and destination in cleanup_paths):
+            continue
+        kept.append(item)
+    return "|".join(kept)
 
 
 def delete_cleanup_entries(raw: str, client: QbtClient, *,
@@ -8015,7 +8060,7 @@ def merge_plan_is_complete(row: dict[str, str]) -> bool:
 
 def finish_qbt_merge(
     client: QbtClient, row: dict[str, str], pins: PinnedPaths | None,
-) -> list[dict[str, Any]]:
+) -> list[Path]:
     torrent_hash = row["hash"]
     destination = Path(row["destination"])
     deadline = time.monotonic() + 30
@@ -8038,13 +8083,25 @@ def finish_qbt_merge(
     merge_roots = [Path(value) for value in filter(None, row.get("merge_sources", "").split(";"))]
     if any(path_under(path, root) for path in other_managed for root in merge_roots):
         raise ValueError("another qB item still owns the planned merge source")
-    apply_merge_items(row.get("merge_plan", ""), row.get("merge_sources", ""), pins)
     cleanup_roots = [Path(row["rename_from"])] if row.get("rename_from") else []
     cleanup_roots.extend(merge_roots)
     cleanup_extras = rebase_merge_cleanup_snapshot(
-        row.get("cleanup_extras", "[]"), cleanup_roots, destination.parent,
+        row.get("cleanup_extras", "[]"), cleanup_roots, destination.parent, allow_missing=True,
     )
-    deleted_extras = delete_cleanup_entries(cleanup_extras, client)
+    resolved_cleanup = cleanup_entries(cleanup_extras)
+    cleanup_paths = [Path(str(entry["path"])) for entry in resolved_cleanup]
+    merge_plan = exclude_merge_cleanup_items(row.get("merge_plan", ""), cleanup_extras)
+    apply_merge_items(merge_plan, row.get("merge_sources", ""), pins)
+    remaining_cleanup = []
+    for entry in resolved_cleanup:
+        path = Path(str(entry["path"]))
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError(f"reviewed cleanup target is not a regular file: {path}")
+        if path.is_file():
+            remaining_cleanup.append(entry)
+    delete_cleanup_entries(json.dumps(remaining_cleanup, separators=(",", ":")), client)
+    if any(path.exists() or path.is_symlink() for path in cleanup_paths):
+        raise OSError("reviewed cleanup target remains after merge")
     apply_merge_items("", row.get("merge_sources", ""), pins)
     cleanup = Path(row["cleanup_path"]) if row.get("cleanup_path") else None
     if cleanup and cleanup.exists():
@@ -8053,7 +8110,7 @@ def finish_qbt_merge(
         if any(path_under(path, cleanup) for path in current_qbt_paths(client)):
             raise ValueError("preferred duplicate is qB-managed; left it in place")
         cleanup.unlink()
-    if not merge_plan_is_complete(row):
+    if not merge_plan_is_complete(dict(row, merge_plan=merge_plan)):
         raise OSError("planned merge did not verify; qB record retained")
     if any(Path(path).exists() for path in merge_roots):
         raise OSError("planned merge left files in a source directory; qB record retained")
@@ -8068,7 +8125,7 @@ def finish_qbt_merge(
         raise QbtError("qB record-only removal after verified merge did not complete")
     if not destination.is_file() or destination.stat().st_size != int(row["source_size"]):
         raise OSError("qB record removed but its retained episode failed final path/size verification")
-    return deleted_extras
+    return cleanup_paths
 
 
 def check_season_rename_members(folder: Path, row: dict[str, str], rule: Rule) -> None:
@@ -8227,12 +8284,12 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                         and current_source == destination and destination.is_file()
                         and destination.stat().st_size == int(row.get("source_size") or 0)):
                     try:
-                        deleted_extras = finish_qbt_merge(client, row, pins)
+                        resolved_extras = finish_qbt_merge(client, row, pins)
                     except (OSError, QbtError, ValueError) as exc:
                         result["detail"] = f"resumed qB-owned merge; retained record: {exc}"
                     else:
                         result["result"] = "moved_and_qbt_removed"
-                        result["detail"] = f"resumed exact qB move, verified merge, and detached record; removed {len(deleted_extras)} planned extra(s)"
+                        result["detail"] = f"resumed exact qB move, verified merge, and detached record; resolved {len(resolved_extras)} cleanup target(s)"
                     results.append(result)
                     continue
                 result["detail"] = f"source changed since plan: {current_source}"
@@ -8586,14 +8643,14 @@ def apply_rows(client: QbtClient, rows: list[dict[str, str]], *,
                 continue
             if row.get("merge_plan"):
                 try:
-                    deleted_extras = finish_qbt_merge(client, row, pins)
+                    resolved_extras = finish_qbt_merge(client, row, pins)
                 except (OSError, QbtError, ValueError) as exc:
                     result["detail"] = f"qB content moved; merge incomplete and record retained for resume: {exc}"
                 else:
                     result["result"] = "moved_and_qbt_removed"
                     result["detail"] = (
                         f"qB move verified; cross-volume merge verified before record-only removal; "
-                        f"removed {len(deleted_extras)} planned extra(s)"
+                        f"resolved {len(resolved_extras)} cleanup target(s)"
                     )
                 results.append(result)
                 continue

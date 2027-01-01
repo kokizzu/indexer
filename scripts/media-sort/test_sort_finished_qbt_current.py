@@ -3563,6 +3563,59 @@ def test_odebu_aliases_merge_english_and_japanese_season_folders() -> None:
             MODULE.existing_season_folders.cache_clear()
 
 
+def test_dual_audio_beats_jpn_only_duplicate() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        dual = root / "Welsh.and.Shedar.S01E10.1080p.NF.WEB-DL.DUAL.AAC2.0.H.264.mkv"
+        jpn = root / "Welsh.and.Shedar.S01E10.1080p.AMZN.WEB-DL.JPN.DDP2.0.H.264.mkv"
+        dual.write_bytes(bytes(90))
+        jpn.write_bytes(bytes(50))
+        assert MODULE.choose_episode_keeper(
+            "ToonHub", dual.stat().st_size, [jpn], dual.name, source_path=dual,
+        ) == ("source", None, [jpn])
+        assert MODULE.choose_episode_keeper(
+            "ToonHub", jpn.stat().st_size, [dual], jpn.name, source_path=jpn,
+        ) == ("existing", dual, [])
+
+
+def test_interrupted_merge_excludes_reviewed_cleanup_duplicate() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        old_root = root / "old-season"
+        destination = root / "new-season"
+        old_root.mkdir()
+        destination.mkdir()
+        duplicate = old_root / "Welsh.and.Shedar.S01E10.JPN.mkv"
+        retained_source = old_root / "Welsh.and.Shedar.S01E11.mkv"
+        duplicate.write_bytes(b"reviewed smaller duplicate")
+        retained_source.write_bytes(b"retained episode")
+        cleanup = MODULE.cleanup_snapshot([duplicate])
+        merge_plan = "|".join((
+            f"move=>{duplicate}=>{destination / duplicate.name}",
+            f"move=>{retained_source}=>{destination / retained_source.name}",
+        ))
+        before_apply = MODULE.rebase_merge_cleanup_snapshot(
+            cleanup, [old_root], destination, allow_missing=True,
+        )
+        assert MODULE.exclude_merge_cleanup_items(merge_plan, before_apply) == (
+            f"move=>{retained_source}=>{destination / retained_source.name}"
+        )
+
+        (destination / retained_source.name).write_bytes(retained_source.read_bytes())
+        retained_source.unlink()
+        duplicate.unlink()
+        old_root.rmdir()
+        after_interruption = MODULE.rebase_merge_cleanup_snapshot(
+            cleanup, [old_root], destination, allow_missing=True,
+        )
+        cleanup_path = Path(MODULE.cleanup_entries(after_interruption)[0]["path"])
+        assert cleanup_path == destination / duplicate.name
+        assert not cleanup_path.exists()
+        filtered = MODULE.exclude_merge_cleanup_items(merge_plan, after_interruption)
+        assert filtered == f"move=>{retained_source}=>{destination / retained_source.name}"
+        assert MODULE.merge_plan_is_complete({"merge_plan": filtered})
+
+
 def main() -> None:
     focused_case = os.environ.get("MEDIA_SORT_TEST_CASE", "").strip()
     if focused_case == "odebu-alias":
@@ -3573,6 +3626,16 @@ def main() -> None:
         test_future_gpx_complete_nested_batch_routes_and_flattens()
         print("PASS Future GPX complete batch routes and flattens into one canonical season")
         return
+    if focused_case == "dual-audio-edition":
+        test_dual_audio_beats_jpn_only_duplicate()
+        print("PASS explicit dual-audio editions beat JPN-only copies")
+        return
+    if focused_case == "merge-cleanup-resume":
+        test_interrupted_merge_excludes_reviewed_cleanup_duplicate()
+        print("PASS interrupted merge resumes after reviewed duplicate cleanup")
+        return
+    test_dual_audio_beats_jpn_only_duplicate()
+    test_interrupted_merge_excludes_reviewed_cleanup_duplicate()
     test_narumi_shorts_share_bilingual_season_not_main_series()
     test_odebu_aliases_merge_english_and_japanese_season_folders()
     test_stale_index_filters_before_remote_metadata()
