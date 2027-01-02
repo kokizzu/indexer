@@ -3776,6 +3776,97 @@ def test_stale_index_filters_before_remote_metadata() -> None:
             assert {record[4] for record in records} == {str(season), str(nested)}
 
 
+def test_stale_indexed_season_alias_cannot_be_selected() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "_as-new"
+        root.mkdir()
+        title = "Akame ga Kill! Theater, Akame ga Kill! Gekijou, AkaKill! Theater"
+        existing = root / f"{title} S01 2014 [2-2,4-8of24Ew0]"
+        missing = root / f"{title} S01 2014 [1-1,3,10-19,21-24of24Ew0]"
+        existing.mkdir()
+        video = existing / "[DeadFish] Akame ga Kill! Theater - 02 - ONA [480p][AAC].mp4"
+        video.write_bytes(b"existing episode")
+        rows = [
+            {
+                "path": str(root), "dir": str(root.parent), "base": root.name,
+                "ext": "", "root": str(root), "rootKind": "staging",
+                "is_dir": 1, "size": 0, "modifiedAt": 0,
+            },
+            {
+                "path": str(existing), "dir": str(root), "base": existing.name,
+                "ext": "", "root": str(root), "rootKind": "staging",
+                "is_dir": 1, "size": 0, "modifiedAt": 0,
+            },
+            {
+                "path": str(missing), "dir": str(root), "base": missing.name,
+                "ext": "", "root": str(root), "rootKind": "staging",
+                "is_dir": 1, "size": 0, "modifiedAt": 0,
+            },
+            {
+                "path": str(video), "dir": str(existing), "base": video.name,
+                "ext": video.suffix, "root": str(root), "rootKind": "staging",
+                "is_dir": 0, "size": video.stat().st_size, "modifiedAt": 0,
+            },
+            {
+                "path": str(missing / "[Vivid-Asenshi] Akame ga Kill Theater - 01.mkv"),
+                "dir": str(missing), "base": "[Vivid-Asenshi] Akame ga Kill Theater - 01.mkv",
+                "ext": ".mkv", "root": str(root), "rootKind": "staging",
+                "is_dir": 0, "size": 100, "modifiedAt": 0,
+            },
+        ]
+        MODULE.install_library_index(rows)
+        MODULE.existing_season_folders.cache_clear()
+        try:
+            with patch.object(MODULE, "indexed_path_is_fresh", return_value=True):
+                aliases = (title, "Akame ga Kill Theater")
+                assert MODULE.matching_dirs(root, aliases, 1) == [existing]
+                records = MODULE.existing_season_folders(
+                    ((str(root), "anime", 1),), frozenset(MODULE.title_keys(title)),
+                )
+                assert {record[4] for record in records} == {str(existing)}
+        finally:
+            MODULE.existing_season_folders.cache_clear()
+            MODULE.reset_library_index()
+
+
+def test_akame_ona_episode_files_are_included_in_season_marker() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        staging = base / "_as-new"
+        final = base / "_as"
+        staging.mkdir()
+        final.mkdir()
+        title = "Akame ga Kill! Theater, Akame ga Kill! Gekijou, AkaKill! Theater"
+        existing = staging / f"{title} S01 2014 [2-2,4-8of24Ew0]"
+        existing.mkdir()
+        files = [
+            *(f"[DeadFish] Akame ga Kill! Theater - {episode:02d} - ONA [480p][AAC].mp4"
+              for episode in (2, 4, 5, 6, 7, 8)),
+            *(f"[Vivid-Asenshi] Akame ga Kill Theater - {episode:02d} [{episode:08X}].mkv"
+              for episode in (1, 3, *range(10, 20), *range(21, 25))),
+        ]
+        for name in files:
+            (existing / name).write_bytes(b"video")
+        old_roots = (MODULE.ANIME_FINAL, MODULE.ANIME_STAGING)
+        try:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = final, staging
+            MODULE.reset_library_index()
+            source = existing / "[Vivid-Asenshi] Akame ga Kill Theater - 01 [00000001].mkv"
+            rule = MODULE.Rule(
+                "akame_ga_kill_theater", "anime_episode", staging, title,
+                ("Akame ga Kill Theater", "Akame ga Kill! Gekijou", "AkaKill! Theater"),
+                season=1, episode=1, year=2014, total=24,
+            )
+            target, _, rename_from, episodes, _ = MODULE.destination_for(rule, source)
+            expected = set(range(1, 9)) | set(range(10, 20)) | set(range(21, 25))
+            assert episodes == expected, (sorted(episodes), sorted(expected))
+            assert rename_from == existing, rename_from
+            assert target == staging / f"{title} S01 2014 [-8,10-19,21-24of24Ew0]", target
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_roots
+            MODULE.reset_library_index()
+
+
 def test_narumi_shorts_share_bilingual_season_not_main_series() -> None:
     source = "Kaiju.No.8.Original.Short.Anime.Narumis.Week.at.Work.S01E01.1080p.BILI.WEB-DL.JPN.AAC2.0.H.265.MSubs-ToonsHub.mkv"
     japanese = "Kaijuu 8-gou - Narumi no Heijitsu"
@@ -4136,6 +4227,14 @@ def main() -> None:
         test_sorter_index_receipt_queue_retries_idempotently()
         print("PASS qB sorter index receipts persist, retry and deduplicate")
         return
+    if focused_case == "stale-indexed-season":
+        test_stale_indexed_season_alias_cannot_be_selected()
+        print("PASS stale indexed season aliases are excluded from routing")
+        return
+    if focused_case == "akame-marker":
+        test_akame_ona_episode_files_are_included_in_season_marker()
+        print("PASS ONA episode names contribute to the existing season marker")
+        return
     if focused_case == "odebu-alias":
         test_odebu_aliases_merge_english_and_japanese_season_folders()
         print("PASS ODEBU English/Japanese aliases converge on one staging season")
@@ -4180,6 +4279,8 @@ def main() -> None:
     test_narumi_shorts_share_bilingual_season_not_main_series()
     test_odebu_aliases_merge_english_and_japanese_season_folders()
     test_stale_index_filters_before_remote_metadata()
+    test_stale_indexed_season_alias_cannot_be_selected()
+    test_akame_ona_episode_files_are_included_in_season_marker()
     test_ko_beast_exact_ova()
     test_hyakko_complete_batch_routes_episodes_and_keeps_ova_as_extra()
     test_future_gpx_complete_nested_batch_routes_and_flattens()
@@ -4359,41 +4460,48 @@ def main() -> None:
         MODULE.write_results(results, failed_rows)
         assert MODULE.failed_result_rows(results) == [failed_rows[0], failed_rows[2]]
 
-    indexed_root = Path("/not-mounted/_as")
-    indexed_folder = indexed_root / "Indexed Show S01 [2of_w0]"
-    MODULE.install_library_index([
-        {
-            "path": str(indexed_root), "dir": str(indexed_root.parent),
-            "base": indexed_root.name, "ext": "", "root": str(indexed_root),
-            "rootKind": "sorted", "is_dir": 1, "size": 0, "modifiedAt": 0,
-        },
-        {
-            "path": str(indexed_folder), "dir": str(indexed_root),
-            "base": indexed_folder.name, "ext": "", "root": str(indexed_root),
-            "rootKind": "sorted", "is_dir": 1, "size": 0, "modifiedAt": 0,
-        },
-        {
-            "path": str(indexed_folder / "Indexed.Show.S01E01.mkv"),
-            "dir": str(indexed_folder), "base": "Indexed.Show.S01E01.mkv",
-            "ext": ".mkv", "root": str(indexed_root), "rootKind": "sorted",
-            "is_dir": 0, "size": 100, "modifiedAt": 0,
-        },
-        {
-            "path": str(indexed_folder / "Indexed.Show.S01E02.mkv"),
-            "dir": str(indexed_folder), "base": "Indexed.Show.S01E02.mkv",
-            "ext": ".mkv", "root": str(indexed_root), "rootKind": "sorted",
-            "is_dir": 0, "size": 110, "modifiedAt": 0,
-        },
-    ])
-    original_indexed_path_is_fresh = MODULE.indexed_path_is_fresh
-    MODULE.indexed_path_is_fresh = lambda _path: True
-    try:
-        assert MODULE.matching_dirs(indexed_root, ("Indexed Show",), 1) == [indexed_folder]
-        assert MODULE.episode_set(indexed_folder, 1, ("Indexed Show",)) == {1, 2}
-        assert MODULE.library_video_count(indexed_folder) == 2
-    finally:
-        MODULE.indexed_path_is_fresh = original_indexed_path_is_fresh
-        MODULE.reset_library_index()
+    with tempfile.TemporaryDirectory() as indexed_tmp:
+        indexed_root = Path(indexed_tmp) / "_as"
+        indexed_root.mkdir()
+        indexed_folder = indexed_root / "Indexed Show S01 [2of_w0]"
+        indexed_folder.mkdir()
+        first = indexed_folder / "Indexed.Show.S01E01.mkv"
+        second = indexed_folder / "Indexed.Show.S01E02.mkv"
+        first.write_bytes(b"1" * 100)
+        second.write_bytes(b"2" * 110)
+        MODULE.install_library_index([
+            {
+                "path": str(indexed_root), "dir": str(indexed_root.parent),
+                "base": indexed_root.name, "ext": "", "root": str(indexed_root),
+                "rootKind": "sorted", "is_dir": 1, "size": 0, "modifiedAt": 0,
+            },
+            {
+                "path": str(indexed_folder), "dir": str(indexed_root),
+                "base": indexed_folder.name, "ext": "", "root": str(indexed_root),
+                "rootKind": "sorted", "is_dir": 1, "size": 0, "modifiedAt": 0,
+            },
+            {
+                "path": str(first),
+                "dir": str(indexed_folder), "base": first.name,
+                "ext": ".mkv", "root": str(indexed_root), "rootKind": "sorted",
+                "is_dir": 0, "size": first.stat().st_size, "modifiedAt": 0,
+            },
+            {
+                "path": str(second),
+                "dir": str(indexed_folder), "base": second.name,
+                "ext": ".mkv", "root": str(indexed_root), "rootKind": "sorted",
+                "is_dir": 0, "size": second.stat().st_size, "modifiedAt": 0,
+            },
+        ])
+        original_indexed_path_is_fresh = MODULE.indexed_path_is_fresh
+        MODULE.indexed_path_is_fresh = lambda _path: True
+        try:
+            assert MODULE.matching_dirs(indexed_root, ("Indexed Show",), 1) == [indexed_folder]
+            assert MODULE.episode_set(indexed_folder, 1, ("Indexed Show",)) == {1, 2}
+            assert MODULE.library_video_count(indexed_folder) == 2
+        finally:
+            MODULE.indexed_path_is_fresh = original_indexed_path_is_fresh
+            MODULE.reset_library_index()
 
     original_urlopen = MODULE.urlopen
     original_media_ops_url = os.environ.get("MEDIA_OPS_URL")

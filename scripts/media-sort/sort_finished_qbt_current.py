@@ -674,7 +674,7 @@ def parse_compact_episode(name: str, aliases: Iterable[str], season: int | None 
         if any(norm(alias) == "welshshedar" for alias in aliases):
             return WELSH_SHEDAR_PAYLOADS.get(Path(name).stem)
     match = re.search(
-        r"\s-\s0*(\d{1,4})(?:v\d+)?(?:\s+END)?(?=\s*(?:\(|\[|$))",
+        r"\s-\s0*(\d{1,4})(?:v\d+)?(?:\s+END)?(?=\s*(?:\(|\[|[-–—]\s*ONA\b|$))",
         name,
         flags=re.IGNORECASE,
     )
@@ -1747,7 +1747,7 @@ def existing_season_folders(
                     continue
                 if query_keys is not None and query_keys.isdisjoint(title_keys(display_title(child.name))):
                     continue
-            elif not child.is_dir():
+            if not child.is_dir():
                 continue
             child_season = season_number(child.name)
             if child_season is not None:
@@ -1771,7 +1771,7 @@ def existing_season_folders(
                     season_row = indexed_entry(season_dir)
                     if season_row is None or int(season_row.get("is_dir") or 0) != 1:
                         continue
-                elif not season_dir.is_dir():
+                if not season_dir.is_dir():
                     continue
                 season = season_number(season_dir.name)
                 if season is None:
@@ -3528,7 +3528,7 @@ def matching_dirs(
         }
         if not alias_keys.intersection(title_keys):
             continue
-        if not indexed and not child.is_dir():
+        if not child.is_dir():
             continue
         matches.append(child)
     return sorted(matches, key=lambda path: path.name)
