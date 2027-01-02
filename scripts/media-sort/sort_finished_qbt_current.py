@@ -2121,6 +2121,37 @@ def rule_for(client: QbtClient, info: dict[str, Any], source: Path) -> Rule | No
     lower = name.lower()
     parsed = parse_season_episode(name)
 
+    if (client is not None
+            and name == "[project-gxs] Hyakko [10bit 720p]"
+            and source.parent.name == "[project-gxs] Hyakko [10bit 720p]"):
+        episodes: set[int] = set()
+        extras = 0
+        for entry in qbt_video_entries(client, info):
+            relative = Path(str(entry.get("name") or ""))
+            if relative.parent != Path("[project-gxs] Hyakko [10bit 720p]"):
+                return None
+            member = relative.name
+            match = re.fullmatch(
+                r"\[project-gxs\] Hyakko - 0*(\d{1,2}) \[10bit 720p\] \[[0-9A-F]{8}\]\.mkv",
+                member,
+                flags=re.IGNORECASE,
+            )
+            if match:
+                episode = int(match.group(1))
+                if not 1 <= episode <= 13 or episode in episodes:
+                    return None
+                episodes.add(episode)
+            elif member == "[project-gxs] Hyakko - OVA [10bit DVD 480p] [6C5A8CAF].mkv":
+                extras += 1
+            else:
+                return None
+        if episodes != set(range(1, 14)) or extras != 1:
+            return None
+        return Rule(
+            "hyakko_s01", "anime_batch", ANIME_FINAL, "Hyakko", ("Hyakko",),
+            season=1, total=13, episodes=tuple(sorted(episodes)),
+        )
+
     if lower == "ko seiki beast sanjuushi (ko century beast warriors) (k.o. beast)":
         if client is None or source.parent != ANIME_STAGING / "KO Seiki Beast Sanjuushi":
             return None
@@ -4066,6 +4097,9 @@ def plan_qbt_batch_source_wins(
 
 def is_numbered_batch_extra(name: str) -> bool:
     path = Path(name)
+    if (path.parts[:-1] == ("[project-gxs] Hyakko [10bit 720p]",)
+            and path.name == "[project-gxs] Hyakko - OVA [10bit DVD 480p] [6C5A8CAF].mkv"):
+        return True
     return (
         len(path.parts) > 1
         and path.parts[0].casefold() in {"extra", "extras"}
@@ -7093,6 +7127,16 @@ def episode_key_for_rule(path: Path, rule: Rule) -> int | None:
     if rule.key == "robot_girls_z_s01_grouped_batch":
         span = robot_girls_z_group_range(path.name)
         return span[0] if span is not None else None
+    if rule.key == "hyakko_s01":
+        match = re.fullmatch(
+            r"\[project-gxs\] Hyakko - 0*(\d{1,2}) \[10bit 720p\] \[[0-9A-F]{8}\]\.mkv",
+            path.name,
+            flags=re.IGNORECASE,
+        )
+        if match:
+            episode = int(match.group(1))
+            return episode if 1 <= episode <= 13 else None
+        return None
     if rule.key == "future_gpx_cyber_formula_s01":
         match = re.search(r"\bEp0*(\d{1,2})(?!\d)", path.name, flags=re.IGNORECASE)
         return int(match.group(1)) if match and 1 <= int(match.group(1)) <= 37 else None

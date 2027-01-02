@@ -3559,6 +3559,70 @@ def test_ko_beast_exact_ova():
                 assert MODULE.rule_for(object(), info, source) is None
 
 
+def test_hyakko_complete_batch_routes_episodes_and_keeps_ova_as_extra():
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        final = base / "_as"
+        staging = base / "_as-new"
+        final.mkdir()
+        staging.mkdir()
+        wrapper = staging / "[project-gxs] Hyakko [10bit 720p]"
+        wrapper.mkdir()
+        entries = []
+        for episode in range(1, 14):
+            name = f"[project-gxs] Hyakko - {episode:02d} [10bit 720p] [{episode:08X}].mkv"
+            path = wrapper / name
+            path.write_bytes(f"episode {episode}".encode())
+            entries.append({
+                "name": f"{wrapper.name}/{name}", "size": path.stat().st_size,
+                "priority": 1, "progress": 1,
+            })
+        ova_name = "[project-gxs] Hyakko - OVA [10bit DVD 480p] [6C5A8CAF].mkv"
+        ova = wrapper / ova_name
+        ova.write_bytes(b"OVA")
+        entries.append({
+            "name": f"{wrapper.name}/{ova_name}", "size": ova.stat().st_size,
+            "priority": 1, "progress": 1,
+        })
+
+        digest = "d" * 40
+        info = {
+            "hash": digest, "name": "[project-gxs] Hyakko [10bit 720p]",
+            "state": "stoppedUP", "progress": 1, "amount_left": 0,
+            "save_path": str(staging), "content_path": str(wrapper),
+            "size": sum(int(entry["size"]) for entry in entries),
+        }
+
+        class HyakkoQbt:
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return entries
+
+        old_roots = MODULE.ANIME_FINAL, MODULE.ANIME_STAGING
+        old_episode_set_cache = MODULE._EPISODE_SET_CACHE
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = final, staging
+        MODULE._EPISODE_SET_CACHE = {}
+        try:
+            with patch.object(MODULE, "manual_alias_rows", return_value=[]), \
+                    patch.object(MODULE, "qbt_episode_duplicate_losers", return_value={}):
+                planned = MODULE.build_plan(
+                    HyakkoQbt(), infos_override=[info], managed_paths_by_hash_override={},
+                    source_by_hash_override={digest: wrapper / Path(entries[0]["name"]).name},
+                    library_index_ready=True, plan_hashes=digest,
+                )
+            assert len(planned) == 1 and planned[0]["status"] == "apply", planned
+            row = planned[0]
+            target = final / "Hyakko S01 [13Ew0]"
+            assert row["action"] == "move_remove_qbt" and Path(row["destination_dir"]) == target, row
+            members = json.loads(row["batch_members"])
+            assert len(members) == 14, members
+            assert {item["episode"] for item in members if item["episode"] is not None} == set(range(1, 14))
+            assert [item for item in members if item["episode"] is None] == [members[-1]], members
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_roots
+            MODULE._EPISODE_SET_CACHE = old_episode_set_cache
+
+
 def test_future_gpx_complete_nested_batch_routes_and_flattens():
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp)
@@ -4080,6 +4144,10 @@ def main() -> None:
         test_future_gpx_complete_nested_batch_routes_and_flattens()
         print("PASS Future GPX complete batch routes and flattens into one canonical season")
         return
+    if focused_case == "hyakko-batch":
+        test_hyakko_complete_batch_routes_episodes_and_keeps_ova_as_extra()
+        print("PASS Hyakko 13-episode batch routes with its OVA uncounted")
+        return
     if focused_case == "dual-audio-edition":
         test_dual_audio_beats_jpn_only_duplicate()
         print("PASS explicit dual-audio editions beat JPN-only copies")
@@ -4113,6 +4181,7 @@ def main() -> None:
     test_odebu_aliases_merge_english_and_japanese_season_folders()
     test_stale_index_filters_before_remote_metadata()
     test_ko_beast_exact_ova()
+    test_hyakko_complete_batch_routes_episodes_and_keeps_ova_as_extra()
     test_future_gpx_complete_nested_batch_routes_and_flattens()
     test_batch_owner_paths_resolved_once_per_preview()
     test_batch_preview_hash_is_never_a_playback_receipt()
