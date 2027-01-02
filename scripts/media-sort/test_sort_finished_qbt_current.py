@@ -221,6 +221,18 @@ def test_inspect_index_receipts_reports_pending_receipt_details() -> None:
                 "attempts": "1",
                 "last_error": "",
             },
+            {
+                "id": "move-superseded",
+                "kind": "move",
+                "source": str(root / "Downloads" / "Already imported.mkv"),
+                "destination": str(root / "library" / "Already imported.mkv"),
+                "destination_scope": str(root / "library"),
+                "endpoint": "/api/media-ops/record-external-move",
+                "state": "superseded",
+                "attempts": "4",
+                "last_error": "HTTPError: HTTP Error 400: source outside configured index roots",
+                "resolution": "destination already present in ClickHouse",
+            },
         ]
         with patch.object(MODULE, "STATE_DIR", root / "state"):
             MODULE.write_rows(MODULE.index_receipt_state_path(), ledger)
@@ -230,7 +242,43 @@ def test_inspect_index_receipts_reports_pending_receipt_details() -> None:
 
         report = json.loads(captured.getvalue())
         assert report["accepted"] == 1 and report["pending"] == 1, report
+        assert report["superseded"] == 1, report
         assert report["receipts"] == [ledger[0]], report
+        assert report["superseded_receipts"] == [ledger[2]], report
+
+
+def test_supersede_index_receipt_is_exact_idempotent_and_never_retried() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        pending = {
+            "id": "move-exact",
+            "kind": "move",
+            "source": str(root / "Downloads" / "Imported.mkv"),
+            "destination": str(root / "library" / "Imported.mkv"),
+            "destination_scope": str(root / "library"),
+            "endpoint": "/api/media-ops/record-external-move",
+            "state": "pending",
+            "attempts": "16",
+            "last_error": "HTTPError: HTTP Error 400: source outside configured index roots",
+        }
+        reason = "verified destination is already indexed; source is outside configured roots"
+        with patch.object(MODULE, "STATE_DIR", root / "state"):
+            MODULE.write_rows(MODULE.index_receipt_state_path(), [pending])
+            first = MODULE.supersede_index_receipt("move-exact", reason)
+            second = MODULE.supersede_index_receipt("move-exact", reason)
+            assert first == second, (first, second)
+            assert first["state"] == "superseded" and first["resolution"] == reason, first
+            with patch.object(
+                MODULE, "urlopen", side_effect=AssertionError("superseded receipt must not be retried"),
+            ):
+                summary = MODULE.sync_index_receipts([])
+            assert summary == {"queued": 0, "accepted": 0, "pending": 0, "superseded": 1}, summary
+            try:
+                MODULE.supersede_index_receipt("move-other", reason)
+            except ValueError as exc:
+                assert "not found" in str(exc), exc
+            else:
+                raise AssertionError("unknown receipt ID was superseded")
 
 
 def test_pinned_file_check_accepts_resolved_mount_alias() -> None:
@@ -4267,6 +4315,10 @@ def main() -> None:
         test_inspect_index_receipts_reports_pending_receipt_details()
         print("PASS qB sorter pending index receipts are inspectable without replay")
         return
+    if focused_case == "index-receipt-supersede":
+        test_supersede_index_receipt_is_exact_idempotent_and_never_retried()
+        print("PASS superseded qB sorter receipt is terminal and never retried")
+        return
     if focused_case == "index-receipt-retry":
         test_sorter_index_receipt_queue_retries_idempotently()
         print("PASS qB sorter index receipts persist, retry and deduplicate")
@@ -4315,6 +4367,9 @@ def main() -> None:
         test_single_episode_markers_use_explicit_range()
         print("PASS singleton and contiguous-prefix episode markers")
         return
+    test_sorter_index_receipt_queue_retries_idempotently()
+    test_inspect_index_receipts_reports_pending_receipt_details()
+    test_supersede_index_receipt_is_exact_idempotent_and_never_retried()
     test_gakkatsu_ordinal_batch_joins_existing_season_two()
     test_single_episode_markers_use_explicit_range()
     test_dual_audio_beats_jpn_only_duplicate()

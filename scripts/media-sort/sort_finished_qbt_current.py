@@ -6765,7 +6765,9 @@ def sync_index_receipts(results: list[dict[str, str]]) -> dict[str, int]:
     api_url = os.environ.get("MEDIA_OPS_URL", "").strip().rstrip("/")
     if api_url:
         for receipt in ledger:
-            if receipt.get("state") == "accepted":
+            if receipt.get("state") in {"accepted", "superseded"}:
+                continue
+            if receipt.get("state") != "pending":
                 continue
             receipt["attempts"] = str(int(receipt.get("attempts") or 0) + 1)
             if receipt["kind"] == "move":
@@ -6799,8 +6801,37 @@ def sync_index_receipts(results: list[dict[str, str]]) -> dict[str, int]:
     return {
         "queued": new_count,
         "accepted": sum(item.get("state") == "accepted" for item in ledger),
-        "pending": sum(item.get("state") != "accepted" for item in ledger),
+        "pending": sum(item.get("state") not in {"accepted", "superseded"} for item in ledger),
+        "superseded": sum(item.get("state") == "superseded" for item in ledger),
     }
+
+
+def supersede_index_receipt(receipt_id: str, resolution: str) -> dict[str, str]:
+    receipt_id = receipt_id.strip()
+    resolution = resolution.strip()
+    if not receipt_id or not resolution:
+        raise ValueError("receipt ID and resolution are required")
+    if len(resolution) > 1024:
+        raise ValueError("receipt resolution exceeds 1024 characters")
+    path = index_receipt_state_path()
+    ledger = read_rows(path)
+    matches = [item for item in ledger if item.get("id") == receipt_id]
+    if len(matches) != 1:
+        raise ValueError(f"receipt ID not found exactly once: {receipt_id}")
+    receipt = matches[0]
+    state = receipt.get("state", "")
+    if state == "accepted":
+        raise ValueError(f"accepted receipt cannot be superseded: {receipt_id}")
+    if state == "superseded":
+        if receipt.get("resolution") != resolution:
+            raise ValueError(f"receipt already has a different resolution: {receipt_id}")
+        return dict(receipt)
+    if state != "pending":
+        raise ValueError(f"receipt is not pending: {receipt_id}")
+    receipt["state"] = "superseded"
+    receipt["resolution"] = resolution
+    write_rows(path, ledger)
+    return dict(receipt)
 
 
 def inspect_index_receipts() -> dict[str, Any]:
@@ -6813,12 +6844,21 @@ def inspect_index_receipts() -> dict[str, Any]:
             "id", "kind", "state", "attempts", "source", "destination",
             "destination_scope", "endpoint", "last_error",
         )}
-        for item in ledger if item.get("state") != "accepted"
+        for item in ledger if item.get("state") not in {"accepted", "superseded"}
+    ]
+    superseded = [
+        {key: item.get(key, "") for key in (
+            "id", "kind", "state", "attempts", "source", "destination",
+            "destination_scope", "endpoint", "last_error", "resolution",
+        )}
+        for item in ledger if item.get("state") == "superseded"
     ]
     return {
         "accepted": sum(item.get("state") == "accepted" for item in ledger),
         "pending": len(pending),
+        "superseded": len(superseded),
         "receipts": pending,
+        "superseded_receipts": superseded,
     }
 
 
@@ -9685,6 +9725,14 @@ def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[1] == "inspect-index-receipts":
         print(json.dumps(inspect_index_receipts(), ensure_ascii=False, indent=2))
         return 0
+    if len(argv) == 4 and argv[1] == "supersede-index-receipt":
+        try:
+            receipt = supersede_index_receipt(argv[2], argv[3])
+            print(json.dumps(receipt, ensure_ascii=False, indent=2))
+            return 0
+        except (OSError, ValueError) as exc:
+            print(f"index receipt supersede refused: {exc}", file=sys.stderr)
+            return 1
     if len(argv) == 3 and argv[1] in ("inspect-plan", "inspect-results"):
         plan = argv[1] == "inspect-plan"
         if plan and not re.fullmatch(r"[a-fA-F0-9]{40}", argv[2]):
@@ -9820,7 +9868,7 @@ def main(argv: list[str]) -> int:
         "flatten-mixed-selected", "sync-index-receipts",
     }:
         print(
-            "usage: sort_finished_qbt_current.py plan|plan-stream|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|sync-index-receipts|inspect-index-receipts|inspect-hash HASH|inspect-path ABSOLUTE_PATH|remove-empty-dir ABSOLUTE_PATH|inspect-title TITLE|inspect-plan HASH|inspect-plan-summary|inspect-results HASH|inspect-errors",
+            "usage: sort_finished_qbt_current.py plan|plan-stream|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|sync-index-receipts|inspect-index-receipts|supersede-index-receipt ID RESOLUTION|inspect-hash HASH|inspect-path ABSOLUTE_PATH|remove-empty-dir ABSOLUTE_PATH|inspect-title TITLE|inspect-plan HASH|inspect-plan-summary|inspect-results HASH|inspect-errors",
             file=sys.stderr,
         )
         return 2

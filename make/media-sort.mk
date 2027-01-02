@@ -15,6 +15,7 @@ MEDIA_REVIEWED_CLEANUP_PLAN ?= $(MEDIA_SORT_STATE_DIR)/reviewed-directory-cleanu
 .PHONY: media-sort-qbt-search media-sort-qbt-search-queue media-sort-qbt-search-queue-selected media-sort-qbt-set-location media-sort-qbt-set-category-path media-sort-qbt-detach-completed-keep-files media-sort-qbt-remove-empty-metadata media-sort-qbt-remove-empty-source-dir media-sort-qbt-remove-verified-duplicate media-sort-qbt-remove-identified-duplicate media-sort-qbt-search-release-metadata-limit media-sort-qbt-search-test media-sort-qbt-inspect-collection
 .PHONY: media-ops-record-external-delete
 .PHONY: media-sort-sorter-sync-index-receipts
+.PHONY: media-sort-sorter-supersede-index-receipt
 .PHONY: media-sort-hgame-priority-plan media-sort-hgame-priority-apply media-sort-hgame-priority-verify media-sort-hgame-priority-test
 .PHONY: media-sort-movie-raw-plan media-sort-movie-raw-apply media-sort-movie-raw-verify media-sort-movie-raw-stage-subtitle media-sort-movie-raw-test
 .PHONY: media-sort-movie-ops-relocation-plan media-sort-movie-ops-relocation-copy media-sort-movie-ops-relocation-verify-copy media-sort-movie-ops-relocation-retire media-sort-movie-ops-relocation-verify media-sort-movie-ops-relocation-test media-sort-movie-ops-service-test media-sort-movie-ops-service-install
@@ -235,6 +236,13 @@ media-sort-sorter-apply-selected:
 
 media-sort-sorter-sync-index-receipts:
 	MEDIA_OPS_URL="$(MEDIA_OPS_URL)" MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" python3 -u scripts/media-sort/sort_finished_qbt_current.py sync-index-receipts
+
+MEDIA_INDEX_RECEIPT_ID ?=
+MEDIA_INDEX_RECEIPT_RESOLUTION ?=
+media-sort-sorter-supersede-index-receipt:
+	@test -n "$(MEDIA_INDEX_RECEIPT_ID)" || { printf '%s\n' 'Set MEDIA_INDEX_RECEIPT_ID to one exact pending receipt ID'; exit 2; }
+	@test -n "$(MEDIA_INDEX_RECEIPT_RESOLUTION)" || { printf '%s\n' 'Set MEDIA_INDEX_RECEIPT_RESOLUTION to verified reconciliation evidence'; exit 2; }
+	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" python3 -B scripts/media-sort/sort_finished_qbt_current.py supersede-index-receipt "$(MEDIA_INDEX_RECEIPT_ID)" "$(MEDIA_INDEX_RECEIPT_RESOLUTION)"
 
 media-sort-sorter-verify-selected:
 	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" MEDIA_INTEGRITY_ROOT="$(MEDIA_INTEGRITY_ROOT)" python3 -u scripts/media-sort/sort_finished_qbt_current.py verify-selected
