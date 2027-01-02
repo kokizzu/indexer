@@ -193,6 +193,46 @@ def test_sorter_index_receipt_queue_retries_idempotently() -> None:
             MODULE.urlopen = original_urlopen
 
 
+def test_inspect_index_receipts_reports_pending_receipt_details() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        source = root / "staging" / "Example S01E01.mkv"
+        destination = root / "library" / "Example S01E01.mkv"
+        ledger = [
+            {
+                "id": "move-pending",
+                "kind": "move",
+                "source": str(source),
+                "destination": str(destination),
+                "destination_scope": str(destination.parent),
+                "endpoint": "/api/media-ops/record-external-move",
+                "state": "pending",
+                "attempts": "3",
+                "last_error": "HTTPError: HTTP Error 404: Not Found",
+            },
+            {
+                "id": "delete-accepted",
+                "kind": "delete",
+                "source": str(root / "staging" / "Already removed.mkv"),
+                "destination": "",
+                "destination_scope": "",
+                "endpoint": "/api/media-ops/record-external-delete",
+                "state": "accepted",
+                "attempts": "1",
+                "last_error": "",
+            },
+        ]
+        with patch.object(MODULE, "STATE_DIR", root / "state"):
+            MODULE.write_rows(MODULE.index_receipt_state_path(), ledger)
+            captured = io.StringIO()
+            with redirect_stdout(captured):
+                assert MODULE.main([str(SCRIPT), "inspect-index-receipts"]) == 0
+
+        report = json.loads(captured.getvalue())
+        assert report["accepted"] == 1 and report["pending"] == 1, report
+        assert report["receipts"] == [ledger[0]], report
+
+
 def test_pinned_file_check_accepts_resolved_mount_alias() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -4223,6 +4263,10 @@ def test_ameiro_batch_uses_existing_season_context() -> None:
 
 def main() -> None:
     focused_case = os.environ.get("MEDIA_SORT_TEST_CASE", "").strip()
+    if focused_case == "index-receipt-inspect":
+        test_inspect_index_receipts_reports_pending_receipt_details()
+        print("PASS qB sorter pending index receipts are inspectable without replay")
+        return
     if focused_case == "index-receipt-retry":
         test_sorter_index_receipt_queue_retries_idempotently()
         print("PASS qB sorter index receipts persist, retry and deduplicate")

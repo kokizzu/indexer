@@ -247,9 +247,12 @@ QBT_SORT_HASH ?=
 media-sort-sorter-inspect-plan:
 	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" python3 -B scripts/media-sort/sort_finished_qbt_current.py inspect-plan "$$QBT_SORT_HASH"
 
-.PHONY: media-sort-sorter-inspect-plan-summary
+.PHONY: media-sort-sorter-inspect-plan-summary media-sort-sorter-inspect-index-receipts
 media-sort-sorter-inspect-plan-summary:
 	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" python3 -B scripts/media-sort/sort_finished_qbt_current.py inspect-plan-summary
+
+media-sort-sorter-inspect-index-receipts:
+	MEDIA_SORT_STATE_DIR="$(MEDIA_SORT_STATE_DIR)" python3 -B scripts/media-sort/sort_finished_qbt_current.py inspect-index-receipts
 
 media-sort-sorter-inspect-hash:
 	@test -n "$(QBT_SORT_HASH)" || { printf '%s\n' 'Set QBT_SORT_HASH to a torrent hash'; exit 2; }

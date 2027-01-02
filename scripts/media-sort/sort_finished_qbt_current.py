@@ -6803,6 +6803,25 @@ def sync_index_receipts(results: list[dict[str, str]]) -> dict[str, int]:
     }
 
 
+def inspect_index_receipts() -> dict[str, Any]:
+    try:
+        ledger = read_rows(index_receipt_state_path())
+    except FileNotFoundError:
+        ledger = []
+    pending = [
+        {key: item.get(key, "") for key in (
+            "id", "kind", "state", "attempts", "source", "destination",
+            "destination_scope", "endpoint", "last_error",
+        )}
+        for item in ledger if item.get("state") != "accepted"
+    ]
+    return {
+        "accepted": sum(item.get("state") == "accepted" for item in ledger),
+        "pending": len(pending),
+        "receipts": pending,
+    }
+
+
 PLAN_SUMMARY_FIELDS = (
     "hash",
     "qbt_name",
@@ -9663,6 +9682,9 @@ def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[1] == "inspect-errors":
         print(json.dumps(failed_result_rows(RESULTS), ensure_ascii=False, indent=2))
         return 0
+    if len(argv) == 2 and argv[1] == "inspect-index-receipts":
+        print(json.dumps(inspect_index_receipts(), ensure_ascii=False, indent=2))
+        return 0
     if len(argv) == 3 and argv[1] in ("inspect-plan", "inspect-results"):
         plan = argv[1] == "inspect-plan"
         if plan and not re.fullmatch(r"[a-fA-F0-9]{40}", argv[2]):
@@ -9798,7 +9820,7 @@ def main(argv: list[str]) -> int:
         "flatten-mixed-selected", "sync-index-receipts",
     }:
         print(
-            "usage: sort_finished_qbt_current.py plan|plan-stream|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|sync-index-receipts|inspect-hash HASH|inspect-path ABSOLUTE_PATH|remove-empty-dir ABSOLUTE_PATH|inspect-title TITLE|inspect-plan HASH|inspect-plan-summary|inspect-results HASH|inspect-errors",
+            "usage: sort_finished_qbt_current.py plan|plan-stream|apply|apply-selected|verify|verify-selected|recover-cleanup-selected|flatten-mixed-selected|sync-index-receipts|inspect-index-receipts|inspect-hash HASH|inspect-path ABSOLUTE_PATH|remove-empty-dir ABSOLUTE_PATH|inspect-title TITLE|inspect-plan HASH|inspect-plan-summary|inspect-results HASH|inspect-errors",
             file=sys.stderr,
         )
         return 2
