@@ -146,6 +146,58 @@ def snapshot(raw_path: str) -> tuple[Path, dict[str, Any]]:
         os.close(root_fd)
 
 
+def snapshot_file(raw_path: str) -> tuple[Path, dict[str, Any]]:
+    path = Path(raw_path)
+    if not path.is_absolute() or path.parent != Path("/tmp") or not path.name.startswith("indexer-"):
+        raise CleanupError("scratch file must be one exact direct child of /tmp named indexer-*")
+    try:
+        before = path.lstat()
+    except OSError as exc:
+        raise CleanupError(f"cannot inspect scratch file: {exc}") from exc
+    if not stat.S_ISREG(before.st_mode) or path.is_symlink():
+        raise CleanupError("scratch path is not a regular file")
+    if before.st_uid != os.getuid() or before.st_mode & 0o077:
+        raise CleanupError("scratch file must be owned by this user and private (0600 or stricter)")
+    if path.resolve(strict=True) != path:
+        raise CleanupError("scratch file path is not canonical")
+
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise CleanupError(f"cannot open scratch file: {exc}") from exc
+    digest = hashlib.sha256()
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or not _same_identity(before, opened):
+            raise CleanupError("scratch file changed while opening")
+        while True:
+            block = os.read(fd, 1024 * 1024)
+            if not block:
+                break
+            digest.update(block)
+        after = os.fstat(fd)
+        current = path.lstat()
+        if not _same_identity(opened, after) or not _same_identity(after, current):
+            raise CleanupError("scratch file changed while hashing")
+    finally:
+        os.close(fd)
+
+    payload = {
+        "path": str(path),
+        "device": before.st_dev,
+        "inode": before.st_ino,
+        "size": before.st_size,
+        "mtime_ns": before.st_mtime_ns,
+        "sha256": digest.hexdigest(),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return path, {
+        **payload,
+        "manifest_sha256": hashlib.sha256(encoded).hexdigest(),
+    }
+
+
 def apply(raw_path: str, expected_digest: str) -> dict[str, Any]:
     if len(expected_digest) != 64 or any(char not in "0123456789abcdef" for char in expected_digest):
         raise CleanupError("apply requires the exact lowercase 64-character plan digest")
@@ -176,9 +228,52 @@ def apply(raw_path: str, expected_digest: str) -> dict[str, Any]:
     }
 
 
+def apply_file(raw_path: str, expected_digest: str) -> dict[str, Any]:
+    if len(expected_digest) != 64 or any(char not in "0123456789abcdef" for char in expected_digest):
+        raise CleanupError("apply-file requires the exact lowercase 64-character plan digest")
+    path, plan = snapshot_file(raw_path)
+    if plan["manifest_sha256"] != expected_digest:
+        raise CleanupError("scratch file changed after review; no file removed")
+
+    parent = Path("/tmp")
+    parent_info = parent.lstat()
+    if not stat.S_ISDIR(parent_info.st_mode) or parent.is_symlink():
+        raise CleanupError("scratch parent is not a real directory")
+    parent_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    parent_fd = os.open(parent, parent_flags)
+    try:
+        opened_parent = os.fstat(parent_fd)
+        if (opened_parent.st_dev, opened_parent.st_ino) != (parent_info.st_dev, parent_info.st_ino):
+            raise CleanupError("scratch parent changed while opening")
+        current = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
+        if not stat.S_ISREG(current.st_mode) or (
+            current.st_dev,
+            current.st_ino,
+            current.st_size,
+            current.st_mtime_ns,
+        ) != (
+            plan["device"],
+            plan["inode"],
+            plan["size"],
+            plan["mtime_ns"],
+        ):
+            raise CleanupError("scratch file changed after review; no file removed")
+        os.unlink(path.name, dir_fd=parent_fd)
+    finally:
+        os.close(parent_fd)
+    return {
+        "path": str(path),
+        "manifest_sha256": expected_digest,
+        "removed_bytes": plan["size"],
+    }
+
+
 def main(argv: list[str]) -> int:
     if len(argv) not in (3, 4):
-        print("usage: reviewed_scratch_cleanup.py secure|plan|apply|verify ABSOLUTE_DIRECTORY [MANIFEST_SHA256]", file=sys.stderr)
+        print(
+            "usage: reviewed_scratch_cleanup.py secure|plan|apply|verify|plan-file|apply-file|verify-file ABSOLUTE_PATH [MANIFEST_SHA256]",
+            file=sys.stderr,
+        )
         return 2
     mode, directory = argv[1], argv[2]
     digest = argv[3] if len(argv) == 4 else ""
@@ -192,16 +287,31 @@ def main(argv: list[str]) -> int:
                 raise CleanupError("plan does not accept a digest")
             root, plan = snapshot(directory)
             print(json.dumps(plan, indent=2, sort_keys=True))
+        elif mode == "plan-file":
+            if digest:
+                raise CleanupError("plan-file does not accept a digest")
+            _, plan = snapshot_file(directory)
+            print(json.dumps(plan, indent=2, sort_keys=True))
         elif mode == "apply":
             if os.environ.get("SCRATCH_CONSUMERS_CHECKED") != "1":
                 raise CleanupError("apply requires SCRATCH_CONSUMERS_CHECKED=1 after an external active-consumer check")
             result = apply(directory, digest)
+            print(json.dumps(result, sort_keys=True))
+        elif mode == "apply-file":
+            if os.environ.get("SCRATCH_CONSUMERS_CHECKED") != "1":
+                raise CleanupError("apply-file requires SCRATCH_CONSUMERS_CHECKED=1 after an external active-consumer check")
+            result = apply_file(directory, digest)
             print(json.dumps(result, sort_keys=True))
         elif mode == "verify":
             path = Path(directory)
             if os.path.lexists(path):
                 raise CleanupError(f"scratch directory still exists: {path}")
             print(json.dumps({"directory": str(path), "manifest_sha256": digest, "verified": True}, sort_keys=True))
+        elif mode == "verify-file":
+            path = Path(directory)
+            if os.path.lexists(path):
+                raise CleanupError(f"scratch file still exists: {path}")
+            print(json.dumps({"path": str(path), "manifest_sha256": digest, "verified": True}, sort_keys=True))
         else:
             raise CleanupError(f"unknown mode: {mode}")
     except (CleanupError, OSError) as exc:

@@ -31,6 +31,35 @@ def run(
 
 
 class ReviewedScratchCleanupTests(unittest.TestCase):
+    def test_apply_removes_only_one_unchanged_reviewed_private_scratch_file(self) -> None:
+        with tempfile.NamedTemporaryFile(
+            prefix="indexer-scratch-file-", dir="/tmp", delete=False
+        ) as temporary:
+            target = Path(temporary.name)
+            temporary.write(b"private status response")
+        try:
+            planned = run("plan-file", target)
+            self.assertEqual(planned.returncode, 0, planned.stderr)
+            manifest = json.loads(planned.stdout)
+            self.assertEqual(manifest["path"], str(target))
+            self.assertEqual(manifest["size"], 23)
+
+            no_consumer_check = run("apply-file", target, manifest["manifest_sha256"])
+            self.assertNotEqual(no_consumer_check.returncode, 0)
+            self.assertTrue(target.exists())
+
+            applied = run(
+                "apply-file", target, manifest["manifest_sha256"], consumers_checked=True
+            )
+            self.assertEqual(applied.returncode, 0, applied.stderr)
+            self.assertFalse(target.exists())
+
+            verified = run("verify-file", target, manifest["manifest_sha256"])
+            self.assertEqual(verified.returncode, 0, verified.stderr)
+            self.assertIn('"verified": true', verified.stdout)
+        finally:
+            target.unlink(missing_ok=True)
+
     def test_secure_locks_owned_direct_child_scratch_directory(self) -> None:
         with tempfile.TemporaryDirectory(prefix="indexer-scratch-cleanup-") as temporary:
             root = Path(temporary)
@@ -43,6 +72,26 @@ class ReviewedScratchCleanupTests(unittest.TestCase):
 
             planned = run("plan", root)
             self.assertEqual(planned.returncode, 0, planned.stderr)
+
+    def test_apply_file_refuses_changed_reviewed_scratch(self) -> None:
+        with tempfile.NamedTemporaryFile(
+            prefix="indexer-scratch-file-", dir="/tmp", delete=False
+        ) as temporary:
+            target = Path(temporary.name)
+            temporary.write(b"before")
+        try:
+            planned = run("plan-file", target)
+            self.assertEqual(planned.returncode, 0, planned.stderr)
+            manifest = json.loads(planned.stdout)
+
+            target.write_bytes(b"after")
+            applied = run(
+                "apply-file", target, manifest["manifest_sha256"], consumers_checked=True
+            )
+            self.assertNotEqual(applied.returncode, 0)
+            self.assertEqual(target.read_bytes(), b"after")
+        finally:
+            target.unlink(missing_ok=True)
 
     def test_apply_removes_only_the_unchanged_reviewed_private_files(self) -> None:
         with tempfile.TemporaryDirectory(prefix="indexer-scratch-cleanup-") as temporary:
