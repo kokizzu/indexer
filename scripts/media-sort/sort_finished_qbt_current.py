@@ -79,6 +79,7 @@ KNOWN_COMPLETED_FILM_ROUTES = (
         "borat2subsequentmoviefilm", 2020, "western", "Borat Subsequent Moviefilm",
         ("Borat Subsequent Moviefilm", "Borat 2 Subsequent Moviefilm"),
     ),
+    ("foolsgold", 2008, "western", "Fool's Gold", ("Fool's Gold", "Fools Gold")),
     (
         "indianajonesandthedialofdestiny", 2023, "western",
         "Indiana Jones and the Dial of Destiny",

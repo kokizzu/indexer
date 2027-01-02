@@ -8749,6 +8749,7 @@ def main() -> None:
             ("Ballerina From the World of John Wick 2025", "western", "Ballerina, From the World of John Wick 2025"),
             ("Beavis.and.Butthead.Do.the.Universe.2022", "anime", "Beavis and Butt-Head Do the Universe 2022"),
             ("Borat.2.Subsequent.Moviefilm.2020", "western", "Borat Subsequent Moviefilm 2020"),
+            ("Fools.Gold.2008", "western", "Fool's Gold 2008"),
             ("Indiana Jones And The Dial Of Destiny (2023)", "western", "Indiana Jones and the Dial of Destiny 2023"),
             ("Jackass.The.Movie.2002", "western", "Jackass The Movie 2002"),
             ("Jackass.2.5.2007.iNTERNAL.WEB.h264-ELEVATE", "western", "Jackass 2.5 2007"),
