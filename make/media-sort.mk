@@ -785,7 +785,7 @@ media-ops-record-external-move:
 	@test -n "$(MEDIA_OPS_MOVE_SOURCE)" || { printf '%s\n' 'Set MEDIA_OPS_MOVE_SOURCE to the old indexed path'; exit 2; }
 	@test -n "$(MEDIA_OPS_MOVE_DESTINATION)" || { printf '%s\n' 'Set MEDIA_OPS_MOVE_DESTINATION to the current path'; exit 2; }
 	@test -n "$(MEDIA_OPS_MOVE_SCOPE)" || { printf '%s\n' 'Set MEDIA_OPS_MOVE_SCOPE to the current destination scope'; exit 2; }
-	curl --fail --silent --show-error --request POST --header 'Content-Type: application/json' --data-binary "$$(jq -cn --arg source "$(MEDIA_OPS_MOVE_SOURCE)" --arg destination "$(MEDIA_OPS_MOVE_DESTINATION)" --arg scope "$(MEDIA_OPS_MOVE_SCOPE)" '{sourcePath:$$source,destinationPath:$$destination,destinationScope:$$scope}')" "$(MEDIA_OPS_URL)/api/media-ops/record-external-move"
+	curl --fail-with-body --silent --show-error --request POST --header 'Content-Type: application/json' --data-binary "$$(jq -cn --arg source "$(MEDIA_OPS_MOVE_SOURCE)" --arg destination "$(MEDIA_OPS_MOVE_DESTINATION)" --arg scope "$(MEDIA_OPS_MOVE_SCOPE)" '{sourcePath:$$source,destinationPath:$$destination,destinationScope:$$scope}')" "$(MEDIA_OPS_URL)/api/media-ops/record-external-move"
 
 MEDIA_OPS_DELETE_SOURCE ?=
 media-ops-record-external-delete:
