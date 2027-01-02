@@ -1084,14 +1084,14 @@ def display_title(name: str) -> str:
     if metadata_match:
         text = text[: metadata_match.start()]
     text = re.sub(
-        r"\s+(?:1080p|720p|480p|2160p|WEB|HEVC|x264|x265|DVDrip|HDTS|CAM|AAC|DDP).*$",
+        r"\s+\([^)]*(?:\b(?:BD|BluRay|WEBRip|WEB-DL|DVDRip|1080p|720p|480p)\b|"
+        r"\b\d{3,4}x\d{3,4}\b)[^)]*\)?\s*$",
         "",
         text,
         flags=re.IGNORECASE,
     )
     text = re.sub(
-        r"\s+\([^)]*(?:\b(?:BD|BluRay|WEBRip|WEB-DL|DVDRip|1080p|720p|480p)\b|"
-        r"\b\d{3,4}x\d{3,4}\b)[^)]*\)?\s*$",
+        r"\s+(?:1080p|720p|480p|2160p|WEB|HEVC|x264|x265|DVDrip|HDTS|CAM|AAC|DDP).*$",
         "",
         text,
         flags=re.IGNORECASE,

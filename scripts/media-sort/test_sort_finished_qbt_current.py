@@ -4000,6 +4000,72 @@ def test_ozmafia_mixed_selected_batch_completes_existing_season() -> None:
             MODULE.manual_alias_rows = old_alias_rows
 
 
+def test_ameiro_batch_uses_existing_season_context() -> None:
+    release = "[Fumei] Ame-iro Cocoa in Hawaii (CR 1080p)"
+    assert MODULE.display_title(release) == "Ame-iro Cocoa in Hawaii"
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        anime_final = base / "_as"
+        anime_staging = base / "_as-new"
+        eastern_final = base / "_es"
+        eastern_staging = base / "_es2sort"
+        western_final = base / "_ws"
+        for root in (anime_final, anime_staging, eastern_final, eastern_staging, western_final):
+            root.mkdir()
+        season = anime_staging / "Ame-iro Cocoa in Hawaii, Rainy Cocoa in Hawaii S03 2016 [2of12Ew0]"
+        season.mkdir()
+        for episode in (1, 2):
+            path = season / f"[DeadFish] Ame-iro Cocoa in Hawaii - {episode:02d} [720p][AAC].mp4"
+            path.write_bytes(bytes([episode]) * 32)
+        entries = []
+        for episode in range(3, 13):
+            name = f"[Fumei] Ame-iro Cocoa in Hawaii - {episode:02d} (CR 1080p).mp4"
+            path = season / name
+            path.write_bytes(bytes([episode]) * 64)
+            entries.append({"name": name, "size": path.stat().st_size, "priority": 1})
+        info = {
+            "hash": "a" * 40,
+            "name": release,
+            "progress": 1,
+            "amount_left": 0,
+            "save_path": str(anime_staging),
+            "content_path": str(season),
+            "size": sum(int(entry["size"]) for entry in entries),
+        }
+
+        class AmeiroQbt:
+            @staticmethod
+            def files(_torrent_hash: str) -> list[dict[str, object]]:
+                return entries
+
+        old_roots = (
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING,
+            MODULE.EASTERN_FINAL, MODULE.EASTERN_STAGING, MODULE.WESTERN_FINAL,
+        )
+        MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = anime_final, anime_staging
+        MODULE.EASTERN_FINAL, MODULE.EASTERN_STAGING = eastern_final, eastern_staging
+        MODULE.WESTERN_FINAL = western_final
+        MODULE.reset_library_index()
+        try:
+            source = season / str(entries[0]["name"])
+            rule = MODULE.rule_for(AmeiroQbt(), info, source)
+            assert rule is not None, "Ame-iro qB batch was not routed"
+            assert rule.season == 3 and rule.episode == 3 and rule.total == 12, rule
+            assert rule.root == anime_staging, rule
+            assert MODULE.episode_key_for_rule(Path(str(entries[0]["name"])), rule) == 3
+            target, _, rename_from, existing, _ = MODULE.destination_for(
+                rule, source, additional_episodes=set(range(3, 13)),
+            )
+            assert rename_from == season, rename_from
+            assert existing == set(range(1, 13)), existing
+            assert target == anime_final / "Ame-iro Cocoa in Hawaii, Rainy Cocoa in Hawaii S03 2016 [12Ew0]", target
+        finally:
+            MODULE.ANIME_FINAL, MODULE.ANIME_STAGING = old_roots[:2]
+            MODULE.EASTERN_FINAL, MODULE.EASTERN_STAGING = old_roots[2:4]
+            MODULE.WESTERN_FINAL = old_roots[4]
+            MODULE.reset_library_index()
+
+
 def main() -> None:
     focused_case = os.environ.get("MEDIA_SORT_TEST_CASE", "").strip()
     if focused_case == "index-receipt-retry":
@@ -4025,6 +4091,10 @@ def main() -> None:
     if focused_case == "ozmafia-mixed-batch":
         test_ozmafia_mixed_selected_batch_completes_existing_season()
         print("PASS Ozmafia selected qB batch preserves existing episodes and routes complete season")
+        return
+    if focused_case == "ameiro-season-context":
+        test_ameiro_batch_uses_existing_season_context()
+        print("PASS Ame-iro batch uses existing S03 context and completed-season destination")
         return
     if focused_case == "gakkatsu-ordinal":
         test_gakkatsu_ordinal_batch_joins_existing_season_two()
