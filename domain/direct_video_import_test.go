@@ -85,3 +85,38 @@ func TestDirectVideoImport(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectVideoWesternMovieScope(t *testing.T) {
+	root := RootInfo{Path: "/library/_w2008", Kind: "sorted"}
+	scope := "/library/_w2008/Fool's Gold 2008 [w0]"
+	videoPath := scope + "/Fools Gold 2008 720p H264 AAC-Rx(Phoenix-RG)/Fools Gold 2008 720p H264 AAC-Rx(Phoenix-RG).mp4"
+	entries := []model.FileEntry{
+		{Path: scope, Dir: root.Path, Base: "Fool's Gold 2008 [w0]", Root: root.Path, RootKind: root.Kind, IsDir: 1},
+		{Path: scope + "/Fools Gold 2008 720p H264 AAC-Rx(Phoenix-RG)", Dir: scope, Base: "Fools Gold 2008 720p H264 AAC-Rx(Phoenix-RG)", Root: root.Path, RootKind: root.Kind, IsDir: 1},
+		{Path: scope + "/Fools Gold 2008 720p H264 AAC-Rx(Phoenix-RG)/Cover", Dir: scope + "/Fools Gold 2008 720p H264 AAC-Rx(Phoenix-RG)", Base: "Cover", Root: root.Path, RootKind: root.Kind, IsDir: 1},
+		{Path: scope + "/Fools Gold 2008 720p H264 AAC-Rx(Phoenix-RG)/Sites, Info, Tracker", Dir: scope + "/Fools Gold 2008 720p H264 AAC-Rx(Phoenix-RG)", Base: "Sites, Info, Tracker", Root: root.Path, RootKind: root.Kind, IsDir: 1},
+		{Path: videoPath, Dir: scope + "/Fools Gold 2008 720p H264 AAC-Rx(Phoenix-RG)", Base: "Fools Gold 2008 720p H264 AAC-Rx(Phoenix-RG).mp4", Ext: ".mp4", Root: root.Path, RootKind: root.Kind, Size: 1_959_363_948, Fingerprint: "qf"},
+	}
+	if err := validateWesternMovieImport(scope, videoPath, 1_959_363_948, root, entries); err != nil {
+		t.Fatalf("valid nested movie import rejected: %v", err)
+	}
+	for _, bad := range []struct {
+		scope string
+		path  string
+		size  int64
+		root  RootInfo
+		rows  []model.FileEntry
+	}{
+		{scope: "/library/_w2008/Another/Too Deep", path: videoPath, size: 1_959_363_948, root: root, rows: entries},
+		{scope: "/library/_wxx/Fool's Gold 2008 [w0]", path: videoPath, size: 1_959_363_948, root: root, rows: entries},
+		{scope: scope, path: scope + "/elsewhere.mp4", size: 1_959_363_948, root: root, rows: entries},
+		{scope: scope, path: videoPath, size: 10, root: root, rows: entries},
+		{scope: scope, path: videoPath, size: 1_959_363_948, root: RootInfo{Path: root.Path, Kind: "unsorted"}, rows: entries},
+		{scope: scope, path: videoPath, size: 1_959_363_948, root: root, rows: append(entries, entries[len(entries)-1])},
+		{scope: scope, path: videoPath, size: 1_959_363_948, root: root, rows: append(entries, model.FileEntry{Path: scope + "/another.mkv", Dir: scope, Base: "another.mkv", Ext: ".mkv", Root: root.Path, RootKind: root.Kind, Size: 2, Fingerprint: "other"})},
+	} {
+		if err := validateWesternMovieImport(bad.scope, bad.path, bad.size, bad.root, bad.rows); err == nil {
+			t.Fatalf("unsafe nested movie import accepted: scope=%s path=%s", bad.scope, bad.path)
+		}
+	}
+}

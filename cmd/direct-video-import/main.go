@@ -13,15 +13,27 @@ import (
 func main() {
 	if len(os.Args) > 1 {
 		repair := os.Args[1] == "integrity-repair-plan" || os.Args[1] == "integrity-repair-apply"
-		if len(os.Args) != 2 || (!repair && os.Args[1] != "plan" && os.Args[1] != "apply" && os.Args[1] != "review-plan" && os.Args[1] != "review-apply") {
-			log.Fatal("expected plan, apply, review-plan, review-apply, integrity-repair-plan or integrity-repair-apply")
+		westernImport := os.Args[1] == "western-movie-plan" || os.Args[1] == "western-movie-apply"
+		if len(os.Args) != 2 || (!repair && !westernImport && os.Args[1] != "plan" && os.Args[1] != "apply" && os.Args[1] != "review-plan" && os.Args[1] != "review-apply") {
+			log.Fatal("expected plan, apply, review-plan, review-apply, western-movie-plan, western-movie-apply, integrity-repair-plan or integrity-repair-apply")
 		}
 		cfg, err := conf.LoadConfig(".env")
 		if err != nil {
 			log.Fatal(err)
 		}
 		src, dst := os.Getenv("MEDIA_OPS_SOURCE"), os.Getenv("MEDIA_OPS_NEW_PATH")
-		if repair {
+		if westernImport {
+			size, parseErr := strconv.ParseInt(os.Getenv("MEDIA_VIDEO_SIZE"), 10, 64)
+			if parseErr != nil {
+				log.Fatal("MEDIA_VIDEO_SIZE must be a positive byte count")
+			}
+			result, importErr := domain.ImportWesternMovieScope(cfg, os.Getenv("MEDIA_INDEX_SCOPE"), os.Getenv("MEDIA_VIDEO_PATH"), size, os.Args[1] == "western-movie-apply")
+			if importErr != nil {
+				log.Fatal(importErr)
+			}
+			log.Printf("%s: %s", os.Args[1], result)
+			return
+		} else if repair {
 			var ids []string
 			if err := json.Unmarshal([]byte(os.Getenv("MEDIA_INTEGRITY_IDS")), &ids); err != nil {
 				log.Fatal(err)

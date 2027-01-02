@@ -760,6 +760,14 @@ MEDIA_OPS_MOVE_SCOPE ?=
 media-ops-import-video:
 	go run ./cmd/direct-video-import
 
+# Import one exact nested western movie title; never scan the year lane.
+.PHONY: media-ops-import-western-movie-plan media-ops-import-western-movie-apply
+media-ops-import-western-movie-plan media-ops-import-western-movie-apply:
+	@test -n "$$MEDIA_INDEX_SCOPE" || { printf '%s\n' 'Set MEDIA_INDEX_SCOPE to the exact movie title folder'; exit 2; }
+	@test -n "$$MEDIA_VIDEO_PATH" || { printf '%s\n' 'Set MEDIA_VIDEO_PATH to the exact video path'; exit 2; }
+	@test -n "$$MEDIA_VIDEO_SIZE" || { printf '%s\n' 'Set MEDIA_VIDEO_SIZE to the exact video byte count'; exit 2; }
+	go run ./cmd/direct-video-import western-movie-$(@:media-ops-import-western-movie-%=%)
+
 # Reconcile a verified sibling title rename without restarting the live indexer.
 .PHONY: media-ops-folder-index-plan media-ops-folder-index-apply media-ops-folder-index-test
 media-ops-folder-index-plan media-ops-folder-index-apply:

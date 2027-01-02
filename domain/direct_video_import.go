@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -394,6 +395,210 @@ func directVideoPresent(rows []model.FileEntry, video model.FileEntry) (bool, er
 		return false, fmt.Errorf("destination directory is not indexed")
 	}
 	return found, nil
+}
+
+func westernMovieImportScope(scope string, root RootInfo) bool {
+	if root.Kind != "sorted" || !filepath.IsAbs(scope) || filepath.Clean(scope) != scope ||
+		!filepath.IsAbs(root.Path) || filepath.Clean(root.Path) != root.Path || scope == root.Path {
+		return false
+	}
+	yearLane := root.Path
+	if filepath.Dir(scope) != root.Path {
+		if filepath.Dir(filepath.Dir(scope)) != root.Path {
+			return false
+		}
+		yearLane = filepath.Dir(scope)
+	}
+	yearDir := filepath.Base(yearLane)
+	if len(yearDir) != 6 || !strings.HasPrefix(yearDir, "_w") {
+		return false
+	}
+	for _, digit := range yearDir[2:] {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func validateWesternMovieImportPath(scope, videoPath string, size int64, root RootInfo) error {
+	if !westernMovieImportScope(scope, root) || size <= 0 || !filepath.IsAbs(videoPath) || filepath.Clean(videoPath) != videoPath {
+		return errors.New("expected one exact video in a sorted western year/title scope")
+	}
+	rel, err := filepath.Rel(scope, videoPath)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return errors.New("expected video is outside the reviewed title scope")
+	}
+	return nil
+}
+
+func validateWesternMovieImport(scope, videoPath string, size int64, root RootInfo, entries []model.FileEntry) error {
+	if err := validateWesternMovieImportPath(scope, videoPath, size, root); err != nil {
+		return err
+	}
+	seen := make(map[string]struct{}, len(entries))
+	rootSeen, videoSeen := false, false
+	videoCount := 0
+	for _, entry := range entries {
+		if _, exists := seen[entry.Path]; exists {
+			return fmt.Errorf("duplicate scanned path: %s", entry.Path)
+		}
+		seen[entry.Path] = struct{}{}
+		if (entry.Path != scope && !strings.HasPrefix(entry.Path, scope+string(os.PathSeparator))) ||
+			entry.Dir != filepath.Dir(entry.Path) || entry.Base != filepath.Base(entry.Path) ||
+			entry.Root != root.Path || entry.RootKind != root.Kind {
+			return fmt.Errorf("scanned entry is outside the reviewed title scope: %s", entry.Path)
+		}
+		if entry.Path == scope {
+			if entry.IsDir != 1 {
+				return errors.New("reviewed title scope is not an indexed directory")
+			}
+			rootSeen = true
+			continue
+		}
+		if entry.IsDir == 1 {
+			continue
+		}
+		if entry.IsDir != 0 || entry.Size <= 0 {
+			return fmt.Errorf("invalid video inventory entry: %s", entry.Path)
+		}
+		videoCount++
+		if entry.Path == videoPath && entry.Size == size {
+			videoSeen = true
+		} else {
+			return fmt.Errorf("unexpected video or size in reviewed title scope: %s", entry.Path)
+		}
+	}
+	if !rootSeen || !videoSeen || videoCount != 1 {
+		return fmt.Errorf("expected one video in reviewed title scope; found %d", videoCount)
+	}
+	return nil
+}
+
+func sameImportedInventory(current, scanned []model.FileEntry) bool {
+	if len(current) != len(scanned) {
+		return false
+	}
+	byPath := make(map[string]model.FileEntry, len(current))
+	for _, row := range current {
+		if _, exists := byPath[row.Path]; exists {
+			return false
+		}
+		byPath[row.Path] = row
+	}
+	for _, row := range scanned {
+		old, exists := byPath[row.Path]
+		if !exists || old.IsDir != row.IsDir || old.Size != row.Size ||
+			old.ModifiedAt.UnixMilli() != row.ModifiedAt.UnixMilli() || old.Fingerprint != row.Fingerprint {
+			return false
+		}
+	}
+	return true
+}
+
+func rejectSymlinks(scope string) error {
+	return filepath.WalkDir(scope, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink in reviewed import scope: %s", path)
+		}
+		return nil
+	})
+}
+
+// ImportWesternMovieScope imports one exact nested western movie folder without
+// scanning its year root or replacing any existing inventory.
+func ImportWesternMovieScope(cfg conf.Config, scope, videoPath string, size int64, apply bool) (string, error) {
+	d := &Domain{Cfg: cfg, Store: model.NewStore(cfg, &http.Client{Timeout: time.Minute}),
+		mediaMountGuard: mediamount.New(cfg.MediaMountExpectationsPath)}
+	root, ok := d.mediaIndexRootFor(scope)
+	if !ok || !westernMovieImportScope(scope, root) || !d.mediaMountGuard.Enabled() || cfg.ClickHouseURL == "" {
+		return "", errors.New("expected a bounded title folder below a sorted western _wYYYY lane")
+	}
+	if err := validateWesternMovieImportPath(scope, videoPath, size, root); err != nil {
+		return "", err
+	}
+	pin, err := d.mediaMountGuard.Pin(scope, true)
+	if err != nil {
+		return "", err
+	}
+	defer pin.Close()
+	walkScope, err := pin.Resolve(scope)
+	if err != nil {
+		return "", err
+	}
+	videoFile, err := pin.Resolve(videoPath)
+	if err != nil {
+		return "", err
+	}
+	before, err := os.Lstat(videoFile)
+	if err != nil || !before.Mode().IsRegular() || before.Size() != size {
+		return "", fmt.Errorf("expected regular video of %d bytes at %s", size, videoPath)
+	}
+	if err := rejectSymlinks(walkScope); err != nil {
+		return "", err
+	}
+	result := ""
+	err = d.scanMediaOpsIndexScope(scope, func(scannedScope string, entries []model.FileEntry) error {
+		if scannedScope != scope {
+			return errors.New("scanner returned an unexpected scope")
+		}
+		if err := validateWesternMovieImport(scope, videoPath, size, root, entries); err != nil {
+			return err
+		}
+		if err := pin.Recheck(scope, true); err != nil {
+			return err
+		}
+		after, err := os.Lstat(videoFile)
+		if err != nil || !os.SameFile(before, after) || after.Size() != size || !after.ModTime().Equal(before.ModTime()) {
+			return errors.New("expected video changed during import")
+		}
+		current, err := d.Store.LoadEntriesUnder(scope)
+		if err != nil {
+			return err
+		}
+		if len(current) != 0 && !sameImportedInventory(current, entries) {
+			return errors.New("existing ClickHouse inventory conflicts with the reviewed title folder")
+		}
+		if len(current) == 0 {
+			result = fmt.Sprintf("planned import of %d indexed entries", len(entries))
+			if !apply {
+				return nil
+			}
+			if err := pin.Recheck(scope, true); err != nil {
+				return err
+			}
+			if err := d.Store.InsertNewSubtree(scope, entries); err != nil {
+				return err
+			}
+			result = fmt.Sprintf("imported %d indexed entries", len(entries))
+		} else {
+			result = fmt.Sprintf("already indexed %d entries", len(entries))
+			if !apply {
+				return nil
+			}
+		}
+		if err := d.Store.RefreshDirectoryStats([]string{scope}); err != nil {
+			return err
+		}
+		verified, err := d.Store.LoadEntriesUnder(scope)
+		if err != nil {
+			return err
+		}
+		if !sameImportedInventory(verified, entries) {
+			return errors.New("post-import ClickHouse inventory mismatch")
+		}
+		if err := pin.Recheck(scope, true); err != nil {
+			return err
+		}
+		if apply && result == fmt.Sprintf("already indexed %d entries", len(entries)) {
+			result = fmt.Sprintf("refreshed %d indexed entries", len(entries))
+		}
+		return nil
+	})
+	return result, err
 }
 
 // A qB-created title folder can precede its first index row. Never bootstrap
